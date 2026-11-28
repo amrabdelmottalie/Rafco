@@ -1,0 +1,357 @@
+/* RAFCO ERP — built-in RAFCO Word quotation (same template, constants and variables) + Claude spec extraction */
+'use strict';
+
+const loadScript = src => new Promise((res, rej) => {
+  if (document.querySelector(`script[data-lz="${src}"]`)) return res();
+  const s = document.createElement('script'); s.src = src; s.dataset.lz = src; s.onload = res; s.onerror = () => rej(new Error('تعذر تحميل ' + src)); document.head.appendChild(s);
+});
+const needQuoteLibs = () => Promise.all([loadScript('pizzip.min.js'), loadScript('docxtemplater.min.js'), loadScript('quote_template.js')]);
+
+// ---------------- constants of the RAFCO quotation (from the issued quotations) ----------------
+const QT_NOTES = [
+  'All dimensions provided according to RFQ.',
+  'The above contract price is by Lumpsum & SQM based on the received BOQ.',
+  'Method of Assembling the plates will be determined with the client after the acceptance of the quotation.',
+  'All provided prices above are on Lumpsum & SQM basis, according to the received drawings, any additional work not indicated required variation.',
+  '3rd parties tests & inspections are out of price estimation, “RAFCO” committed to factory ITP and provided MTC’s & data sheet submitted by suppliers ONLY.',
+  'All surveying works will be done by RAFCO.',
+  'Transportation included.',
+  'Unloading at site is your scope.',
+  'Electricity at the site must be provided by your side.',
+  'Cancellation Clause: 80% of total order value if cancelled after fabrication.',
+  "Any dispute between Client's P.O and RAFCO Quotation shall be solved based on RAFCO quotation's terms & conditions, otherwise variation is required.",
+  'Default Ral for sheeting panels is 9003, any change of colour requires a variation.',
+  'Sandwich panel thickness is 50 mm.',
+  "Steel colour is as per the client's choice, with no effect on the price.",
+  'Seismic loads are considered in the design.',
+  'Erection equipment (cranes and manlifts) is provided by RAFCO within the price. Scaffolding is by the client.'
+];
+const QT_PAYMENT = ['Fabrication Amount: 50% advance payment with PO, 50% upon material readiness at factory before delivery.',
+  'Erection Amount: 50% upon erection start, 50% upon erection completion.', 'All payments may be partial.'];
+const QT_DEF = {
+  scope_title: 'DESIGN, DETAILING, FABRICATION, SUPPLY & ERECTION OF', finish_cold: 'Cold formed galvanized.', finish_main: '1 coat primer.',
+  supply_days: '20-30 Working days', supply_period: '20-30 working days from PO issuing, shop drawing approval and second payment.',
+  erection_period: '15-20 working days, from readiness material delivery & MIR approval.',
+  validity: '7 days (because of the current Geopolitical circumstances, all prices will be reviewed once P.O will be issued)'
+};
+const QT_BLD = {
+  frame_type: 'Clear Span', frames_types: '1', remarks_params: 'All Base Connection will be Pinned', roof_slope: '1:10', min_thk: 'Web: 4.00 mm\nFlange: 5.00 mm', remarks2: '',
+  dead_load: 'Self-weight', collateral: '0.15', live_load: '0.60', seismic: 'As per SBC 301-2018', wind: '46*', other_loads: '**',
+  loads_remarks: '*-3 Sec. Gust Wind Speed (Exposure B)\n**Temperature Load +30 (max.) and -30(min.) degree Celsius',
+  few_len: 'Full', few_h: 'Full', few_desc: 'Sandwich panel', bew_len: 'Full', bew_h: 'Full', bew_desc: 'Sandwich panel',
+  rsw_len: 'Full', rsw_h: 'Full', rsw_desc: 'Sandwich panel', lsw_len: 'Full', lsw_h: 'Full', lsw_desc: 'Sandwich panel',
+  roof_panel: 'Sandwich panel', roof_thk: '0.40', roof_ral: '9003', roof_ins: 'PIR', roof_ins_thk: '50',
+  wall_panel: 'Sandwich panel', wall_thk: '0.40', wall_ral: '9003', wall_ins: 'PIR', wall_ins_thk: '50', panel_remarks: ''
+};
+// building description table (RAFCO standard) — [key, label, optional]
+const QB_FIELDS = [
+  ['§', '1) Building Parameters'], ['name', 'Building'], ['frame_type', 'Frame Type'], ['width', 'Width (mm)'], ['width_module', 'Width Module (mm)'],
+  ['frames_types', 'No. of diff. type of Rigid Frames'], ['length', 'Length (mm)'], ['bay_spacing', 'Bay Spacing (mm)'], ['eave_height', 'Eave Height (mm)'],
+  ['roof_slope', 'Roof Slope'], ['min_thk', 'Minimum thickness', 0, 1], ['remarks_params', 'Remarks', 1], ['remarks2', 'Remarks (2)', 1],
+  ['§', '2) Building Loads'], ['dead_load', 'Dead Load (kN/m2)'], ['collateral', 'Collateral Load (kN/m2)'], ['live_load', 'Roof Live Load (kN/m2)'],
+  ['seismic', 'Seismic Base Shear'], ['wind', 'Wind Speed (m/sec)'], ['other_loads', 'Other Loads'], ['loads_remarks', 'Remarks', 1, 1],
+  ['§', '3) Side walls & End walls'], ['few_len', 'FEW Length'], ['few_h', 'FEW Height'], ['few_desc', 'FEW Description'],
+  ['bew_len', 'BEW Length'], ['bew_h', 'BEW Height'], ['bew_desc', 'BEW Description'], ['rsw_len', 'RSW Length'], ['rsw_h', 'RSW Height'], ['rsw_desc', 'RSW Description'],
+  ['lsw_len', 'LSW Length'], ['lsw_h', 'LSW Height'], ['lsw_desc', 'LSW Description'],
+  ['§', '4) Panel and Insulation'], ['roof_panel', 'Roof Type'], ['roof_thk', 'Roof Thk (mm)'], ['roof_ral', 'Roof RAL'], ['roof_ins', 'Roof Insulation'], ['roof_ins_thk', 'Roof Ins. Thk (mm)'],
+  ['wall_panel', 'Wall Type'], ['wall_thk', 'Wall Thk (mm)'], ['wall_ral', 'Wall RAL'], ['wall_ins', 'Wall Insulation'], ['wall_ins_thk', 'Wall Ins. Thk (mm)'], ['panel_remarks', 'Remarks', 1]
+];
+const QT_SUB = {
+  mezz: { t: 'Mezzanine', cols: [['dead', 'Dead Load kN/m2'], ['live', 'Live Load kN/m2'], ['area', 'Area m2'], ['height', 'Height (mm)'], ['loc', 'Location'], ['notes', 'Notes', 1]] },
+  ladders: { t: 'Ladder', cols: [['type', 'Type'], ['qty', 'Qty'], ['height', 'Height (mm)'], ['remark', 'Remark', 1]] },
+  fascia: { t: 'Fascia', cols: [['gl', 'Location / GL'], ['height', 'Height (mm)'], ['length', 'Length (mm)'], ['type', 'Panel Type'], ['thk', 'Thk (mm)'], ['ins', 'Insulation'], ['ins_thk', 'Ins. Thk'], ['eave', 'Eave'], ['cant', 'Cantilever']] }
+};
+const n2 = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const mm = m => (m === null || m === undefined || m === '' || isNaN(Number(m))) ? '' : Math.round(Number(m) * 1000).toLocaleString('en-US') + ' O/O';
+const revS = n => String(n).padStart(2, '0');
+const dotDate = d => { const [y, m, dd] = String(d).slice(0, 10).split('-'); return `${dd}.${m}.${y}`; };
+
+// ---------------- prefill a new revision ----------------
+function buildQuoteDraft(r, client, blds, ests, prev, rev) {
+  if (prev) return { ...JSON.parse(JSON.stringify(prev.data)), rev: revS(rev), date: dotDate(today()) };
+  const names = [...new Set(ests.map(e => e.building).concat(blds.map(b => b.name)))];
+  const buildings = names.map(nm => {
+    const b = blds.find(x => x.name === nm) || {}, e = ests.find(x => x.building === nm)?.results || {};
+    return { ...QT_BLD, name: nm, frame_type: b.frame_type || QT_BLD.frame_type, width: mm(b.width || e.width), length: mm(b.length || e.length), eave_height: b.eave_height || e.height ? Math.round((b.eave_height || e.height) * 1000).toLocaleString('en-US') : '',
+      width_module: b.spans || '', bay_spacing: b.bay_spacing || '', roof_slope: b.roof_slope || QT_BLD.roof_slope,
+      dead_load: b.dead_load || QT_BLD.dead_load, live_load: b.live_load || QT_BLD.live_load, collateral: b.collateral || QT_BLD.collateral, wind: b.wind_speed || QT_BLD.wind,
+      few_desc: b.end_walls || QT_BLD.few_desc, bew_desc: b.end_walls || QT_BLD.bew_desc, rsw_desc: b.side_walls || QT_BLD.rsw_desc, lsw_desc: b.side_walls || QT_BLD.lsw_desc,
+      roof_panel: e.roof_type ? String(e.roof_type) : QT_BLD.roof_panel, wall_panel: e.wall_type ? String(e.wall_type) : QT_BLD.wall_panel };
+  });
+  // price lines from the built-in estimate (same lines as RAFCO's quotations)
+  const sum = k => ests.reduce((a, e) => a + nz(e.results?.[k]?.total), 0), q = k => ests.reduce((a, e) => a + nz(e.results?.[k]?.qty), 0);
+  const area = ests.reduce((a, e) => a + nz(e.results?.area), 0);
+  const geo = buildings.map(b => `${b.name}:\n(Length = ${b.length.replace(' O/O', '')} mm o/o,\nWidth = ${b.width.replace(' O/O', '')} mm o/o,\nEave Height = ${b.eave_height} mm).`).join('\n');
+  const items = [];
+  const supply = sum('supply') + sum('deck');
+  items.push({ desc: `Fabrication, supply for: -\n- Pre-engineered Building as above mentioned.\n1. Building Geometry:\n${geo}\nThe design is in our scope, and the detailing will be ready for fabrication by us.${area ? `\nTotal Area = ${fmt(area, 1)} m2` : ''}`, unit: 'No.', qty: 1, unit_price: supply, amount: supply });
+  if (sum('erection')) items.push({ desc: 'Erection', unit: 'No.', qty: 1, unit_price: sum('erection'), amount: sum('erection') });
+  if (sum('roof')) items.push({ desc: 'Roof to be covered with ' + (buildings[0]?.roof_panel || 'sandwich panels') + ' with accessories, gutter, and downspouts for all Buildings.', unit: 'M2', qty: Math.round(q('roof')), unit_price: q('roof') ? sum('roof') / q('roof') : 0, amount: sum('roof') });
+  if (sum('wall')) items.push({ desc: 'Walls to be covered with ' + (buildings[0]?.wall_panel || 'sandwich panels') + ' with accessories.', unit: 'M2', qty: Math.round(q('wall')), unit_price: q('wall') ? sum('wall') / q('wall') : 0, amount: sum('wall') });
+  const D0 = {
+    ...QT_DEF, ref: (r.pcode || r.job_no), project_title: r.project_name || '', rev: revS(rev), date: dotDate(today()), client: client.name || '', attn: client.contact_person || '',
+    location: r.location || '', scope_subtitle: (r.scope || 'PEB') + (r.project_name ? ' - ' + r.project_name : ''),
+    buildings, mezz: [], ladders: [], fascia: [], fascia_remarks: '', items, notes: QT_NOTES.slice(), payment: QT_PAYMENT.slice()
+  };
+  return applyCharter(D0, r);
+}
+// the Project Charter Sales filled → quotation texts
+function applyCharter(D, r) {
+  const C = r.charter; if (!C || !C.buildings) return D;
+  const sc = C.scope || {};
+  const parts = [sc.design && 'DESIGN', sc.shop && 'DETAILING', sc.fabrication && 'FABRICATION', (sc.delivery || sc.purchasing) && 'SUPPLY', sc.installation && 'ERECTION'].filter(Boolean);
+  if (parts.length) D.scope_title = (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' & ' + parts[parts.length - 1] : parts[0]) + ' OF';
+  if (C.painting) D.finish_main = C.painting.split('\n').map(x => x.trim()).filter(x => x && !/^touch-up/i.test(x)).join(' ');
+  const num = v => { const n = Number(String(v || '').replace(/[^\d.]/g, '')); return n ? Math.round(n > 300 ? n : n * 1000).toLocaleString('en-US') : ''; };
+  const real = v => v && !/^as per drawing$/i.test(String(v).trim());
+  for (const cb of C.buildings) {
+    let b = D.buildings.find(x => x.name === cb.name); if (!b) { b = { ...QT_BLD, name: cb.name }; D.buildings.push(b); }
+    if (num(cb.width)) b.width = num(cb.width) + ' O/O'; if (num(cb.length)) b.length = num(cb.length) + ' O/O'; if (num(cb.eave_height)) b.eave_height = num(cb.eave_height);
+    for (const [k, t] of [['main_frames', 'frame_type'], ['width_module', 'width_module'], ['bay_spacing', 'bay_spacing'], ['roof_slope', 'roof_slope']]) if (cb[k]) b[t] = cb[k];
+    if (cb.roof_cladding) b.roof_panel = cb.roof_cladding;
+    if (C.wp && !C.wp.wall) { for (const k of ['wall_panel', 'wall_thk', 'wall_ral', 'wall_ins', 'wall_ins_thk']) b[k] = '--'; for (const w of ['few', 'bew', 'rsw', 'lsw']) b[w + '_desc'] = 'Open / by others'; }
+    else if (cb.wall_cladding) { b.wall_panel = cb.wall_cladding; for (const w of ['few', 'bew', 'rsw', 'lsw']) b[w + '_desc'] = /sandwich/i.test(cb.wall_cladding) ? 'Sandwich panel' : cb.wall_cladding; }
+    if (C.wp && !C.wp.roof) for (const k of ['roof_panel', 'roof_thk', 'roof_ral', 'roof_ins', 'roof_ins_thk']) b[k] = '--';
+    if (real(cb.int_bracing) || real(cb.ext_bracing)) b.remarks2 = [real(cb.int_bracing) && 'Internal bracing: ' + cb.int_bracing, real(cb.ext_bracing) && 'External bracing: ' + cb.ext_bracing].filter(Boolean).join('; ');
+  }
+  if (!sc.installation) { D.items = D.items.filter(i => !/^erection$/i.test(i.desc)); D.erection_period = 'Not included'; }
+  if (C.wp && !C.wp.roof) D.items = D.items.filter(i => !/^roof to be covered/i.test(i.desc));
+  if (C.wp && !C.wp.wall) D.items = D.items.filter(i => !/^walls to be covered/i.test(i.desc));
+  return D;
+}
+
+// ---------------- quotations tab ----------------
+async function tabWordQuotes(B, r, blds, legacy) {
+  const ed = ['engineering', 'admin'].includes(S.profile.role);
+  const [docs, ests] = await Promise.all([fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false })),
+    fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building'))]);
+  const next = docs.length ? docs[0].rev + 1 : 0;
+  B.innerHTML = `${ed ? `<div style="margin-bottom:10px;display:flex;gap:8px;align-items:center"><button class="btn green" id="wq-new">+ عرض سعر Word — Rev${revS(next)}</button>
+      <span class="muted">${docs.length ? 'الريفيجن الجديد بيبدأ من آخر عرض' : 'العرض بيتملي من الاستيميشن والمباني وثوابت عروض رافكو'}</span></div>` : ''}
+    <div id="wq-grid"></div>${legacy.length ? '<h3 class="sec">عروض قديمة (PDF)</h3><div id="wq-legacy"></div>' : ''}`;
+  grid($('#wq-grid', B), { footer: false, rows: docs, onRow: d => editQuote(r, blds, ests, d),
+    cols: [{ key: 'rev', label: 'Rev', f: d => `<b class="ltr">Rev${revS(d.rev)}</b>` }, { key: 'updated_at', label: 'التاريخ', f: d => `<span class="num">${esc(String(d.updated_at || d.created_at || '').slice(0, 10))}</span>` },
+      { key: 'attn', label: 'Attn', f: d => esc(d.data?.attn || '') }, { key: 'total', label: 'قبل الضريبة', num: true },
+      { key: 'status', label: 'الحالة', f: d => `<span class="pill ${d.status === 'accepted' ? 'in' : d.status === 'rejected' ? 'out' : 'gray'}">${esc(Q_ST[d.status] || d.status)}</span>` },
+      { key: 'released_at', label: 'الإصدار', f: d => d.released_at ? `<span class="pill in">صدر ${esc(String(d.released_at).slice(0, 10))}</span>` : '<span class="pill ret">مسودة</span>' },
+      { key: 'pdf_path', label: 'الملف', f: d => d.pdf_path || d.docx_path ? `<span class="link" data-qf="${d.id}">${d.pdf_path ? 'PDF' : 'Word'}</span>` : '' }] });
+  $$('[data-qf]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); const d = docs.find(x => String(x.id) === a.dataset.qf); downloadPath(d.pdf_path || d.docx_path); });
+  if (legacy.length) grid($('#wq-legacy', B), { footer: false, rows: legacy, onRow: q => quoteActions(r, q),
+    cols: [{ key: 'rev', label: 'Rev', f: q => `<span class="ltr">Rev${revS(q.rev)}</span>` }, { key: 'quote_date', label: 'التاريخ' }, { key: 'total', label: 'الإجمالي شامل الضريبة', num: true }] });
+  if (ed) $('#wq-new', B).onclick = () => editQuote(r, blds, ests, null, docs[0], next);
+  if (S._openQuoteDraft === r.id && docs[0]) { S._openQuoteDraft = null; editQuote(r, blds, ests, docs[0]); }
+}
+
+// ---------------- the editor ----------------
+async function editQuote(r, blds, ests, doc, prev, rev) {
+  const ed = ['sales', 'engineering', 'admin'].includes(S.profile.role), rel = ['engineering', 'admin'].includes(S.profile.role);
+  const client = (S.clients || []).find(c => c.id === r.client_id) || {};
+  const D = doc ? JSON.parse(JSON.stringify(doc.data)) : buildQuoteDraft(r, client, blds, ests, prev, rev);
+  const theRev = doc ? doc.rev : rev;
+  let bi = 0;
+  const B = $('#w-body');
+  const inp = (path, v, opt = {}) => opt.area ? `<textarea data-p="${path}" rows="${opt.rows || 2}" class="ltr" ${ed ? '' : 'disabled'}>${esc(v ?? '')}</textarea>` : `<input data-p="${path}" class="ltr" value="${esc(v ?? '')}" ${ed ? '' : 'disabled'}>`;
+  const H = [['ref', 'Ref (Job No.)'], ['rev', 'Rev'], ['date', 'Date'], ['client', 'Client'], ['attn', 'Attn', 1], ['project_title', 'Project', 1], ['location', 'Location'],
+    ['scope_title', 'Scope title'], ['scope_subtitle', 'Scope subtitle'], ['finish_cold', 'Finishing — cold formed'], ['finish_main', 'Finishing — main members'],
+    ['supply_days', 'Supply period (Section 4)'], ['supply_period', 'Fabrication & Supply time'], ['erection_period', 'Erection time'], ['validity', 'Validity']];
+  function totals() { const t = D.items.reduce((a, i) => a + nz(i.amount), 0); return { t, v: t * 0.15, g: t * 1.15 }; }
+  function draw() {
+    const T = totals(), b = D.buildings[bi];
+    B.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <span class="link" id="qe-back">→ عروض الأسعار</span><h3 style="margin:0" class="ltr">RAFCO_Quotation_${esc((r.pcode || r.job_no))} — Rev${esc(D.rev)}</h3><div class="grow"></div>
+        ${ed ? '<button class="btn ai" id="qe-ai" title="Claude يقرأ ملفات المشروع ويملأ المواصفات">✨ Claude — المواصفات</button><button class="btn ghost" id="qe-save">حفظ مسودة</button><button class="btn ghost" id="qe-word">تحميل Word</button>' : '<button class="btn ghost" id="qe-word">تحميل Word</button>'}
+        ${rel ? '<button class="btn green" id="qe-rel">📄 إصدار الكوتيشن PDF وإرساله للسيلز</button>' : ''}${doc?.pdf_path ? '<button class="btn ghost" id="qe-pdf">PDF</button>' : ''}
+        ${doc && ed ? `<select id="qe-st" class="btn ghost" style="padding:6px">${['draft', 'sent', 'accepted', 'rejected', 'superseded'].map(s => `<option value="${s}" ${doc.status === s ? 'selected' : ''}>${Q_ST[s]}</option>`).join('')}</select>` : ''}
+      </div>
+      <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">بيانات العرض</h3><div class="form-grid">${H.map(([k, l]) => `<div class="field ${['supply_period', 'erection_period', 'validity', 'scope_title'].includes(k) ? 'span2' : ''}"><label>${l}</label>${inp(k, D[k])}</div>`).join('')}</div></div>
+      <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">10) Building description</h3>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${D.buildings.map((x, i) => `<button class="btn ${i === bi ? '' : 'ghost'} sm" data-b="${i}">${esc(x.name || '?')}</button>`).join('')}
+          ${ed ? '<button class="btn ghost sm" id="qe-badd">+ مبنى</button>' + (D.buildings.length > 1 ? '<button class="btn red sm" id="qe-bdel">حذف المبنى</button>' : '') : ''}</div>
+        ${b ? `<div class="form-grid">${QB_FIELDS.map(([k, l, , area]) => k === '§' ? `<div class="span2" style="grid-column:1/-1"><b>${esc(l)}</b></div>` : `<div class="field ${area ? 'span2' : ''}"><label>${esc(l)}</label>${inp('b.' + k, b[k], { area })}</div>`).join('')}</div>` : ''}
+      </div>
+      ${Object.entries(QT_SUB).map(([k, s]) => `<div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">${s.t} ${D[k].length ? '' : '<span class="muted">(مش موجود — مش هيظهر في العرض)</span>'}</h3>
+        ${D[k].length ? `<table class="lines"><thead><tr><th>#</th>${s.cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${D[k].map((row, i) => `<tr><td>${i + 1}</td>${s.cols.map(c => `<td>${inp(`${k}.${i}.${c[0]}`, row[c[0]])}</td>`).join('')}<td>${ed ? `<span class="del-line" data-del="${k}.${i}">✕</span>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+        ${k === 'fascia' && D.fascia.length ? `<div class="field"><label>Fascia remarks</label>${inp('fascia_remarks', D.fascia_remarks)}</div>` : ''}
+        ${ed ? `<button class="btn ghost sm" data-add="${k}">+ ${s.t}</button>` : ''}</div>`).join('')}
+      <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">Section 11 — Prices</h3>
+        <table class="lines"><thead><tr><th>#</th><th>Description</th><th style="width:70px">Unit</th><th style="width:80px">Qty</th><th style="width:120px">Price / Unit</th><th style="width:130px">Total Price</th><th></th></tr></thead>
+        <tbody>${D.items.map((it, i) => `<tr><td>${i + 1}</td><td>${inp(`items.${i}.desc`, it.desc, { area: true, rows: Math.min(10, String(it.desc || '').split('\n').length + 1) })}</td>
+          <td>${inp(`items.${i}.unit`, it.unit)}</td><td>${inp(`items.${i}.qty`, it.qty)}</td><td>${inp(`items.${i}.unit_price`, it.unit_price === '' ? '' : Math.round(nz(it.unit_price) * 10000) / 10000)}</td>
+          <td class="num"><b data-amt="${i}">${n2(it.amount)}</b></td><td>${ed ? `<span class="del-line" data-del="items.${i}">✕</span>` : ''}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td></td><td>TOTAL (SAR)</td><td></td><td></td><td></td><td class="num" id="qe-t">${n2(T.t)}</td><td></td></tr>
+          <tr><td></td><td>Vat 15% (SAR)</td><td></td><td></td><td></td><td class="num" id="qe-v">${n2(T.v)}</td><td></td></tr>
+          <tr><td></td><td>Total with Vat 15% (SAR)</td><td></td><td></td><td></td><td class="num" id="qe-g">${n2(T.g)}</td><td></td></tr></tfoot></table>
+        <div class="muted ltr" id="qe-w" style="margin:6px 0">Only / ${esc(numWords(T.g))} SAR</div>
+        ${ed ? '<button class="btn ghost sm" data-add="items">+ بند</button>' : ''}</div>
+      <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">الملاحظات بعد جدول الأسعار (كل سطر = ملاحظة)</h3>${inp('notes', D.notes.join('\n'), { area: true, rows: 12 })}
+        <h3 class="sec">شروط الدفع (كل سطر = بند)</h3>${inp('payment', D.payment.join('\n'), { area: true, rows: 4 })}</div>`;
+    wire();
+  }
+  function setPath(p, v) {
+    const ps = p.split('.');
+    if (ps[0] === 'b') { D.buildings[bi][ps[1]] = v; return; }
+    if (p === 'notes' || p === 'payment') { D[p] = v.split('\n').map(s => s.trim()).filter(Boolean); return; }
+    if (ps.length === 1) { D[p] = v; return; }
+    const row = D[ps[0]][Number(ps[1])]; row[ps[2]] = v;
+    if (ps[0] === 'items' && (ps[2] === 'qty' || ps[2] === 'unit_price')) {
+      row.amount = nz(row.qty) * nz(row.unit_price); const el = $(`[data-amt="${ps[1]}"]`, B); if (el) el.textContent = n2(row.amount);
+      const T = totals(); $('#qe-t', B).textContent = n2(T.t); $('#qe-v', B).textContent = n2(T.v); $('#qe-g', B).textContent = n2(T.g); $('#qe-w', B).textContent = `Only / ${numWords(T.g)} SAR`;
+    }
+  }
+  function wire() {
+    $('#qe-back', B).onclick = () => openRfq(r.id, 'quotes');
+    $$('[data-p]', B).forEach(el => el.addEventListener('input', () => setPath(el.dataset.p, el.value)));
+    $$('[data-b]', B).forEach(x => x.onclick = () => { bi = Number(x.dataset.b); draw(); });
+    $('#qe-word', B).onclick = () => issue();
+    const rb = $('#qe-rel', B); if (rb) rb.onclick = () => release();
+    const pb = $('#qe-pdf', B); if (pb) pb.onclick = () => downloadPath(doc.pdf_path);
+    if (!ed) return;
+    $('#qe-badd', B).onclick = () => { D.buildings.push({ ...QT_BLD, name: 'B' + revS(D.buildings.length + 1) }); bi = D.buildings.length - 1; draw(); };
+    const bd = $('#qe-bdel', B); if (bd) bd.onclick = async () => { if (await confirmBox(`حذف ${D.buildings[bi].name} من العرض؟`)) { D.buildings.splice(bi, 1); bi = 0; draw(); } };
+    $$('[data-add]', B).forEach(x => x.onclick = () => { const k = x.dataset.add; D[k].push(k === 'items' ? { desc: '', unit: 'No.', qty: 1, unit_price: 0, amount: 0 } : k === 'ladders' ? { type: 'With cage', qty: 1 } : {}); draw(); });
+    $$('[data-del]', B).forEach(x => x.onclick = () => { const [k, i] = x.dataset.del.split('.'); D[k].splice(Number(i), 1); draw(); });
+    $('#qe-save', B).onclick = () => save().then(ok => ok && toast('تم حفظ المسودة'));
+    $('#qe-ai', B).onclick = () => askClaude(D, r, () => draw());
+    const st = $('#qe-st', B); if (st) st.onchange = async () => {
+      const { error } = await S.sb.from('quote_docs').update({ status: st.value }).eq('id', doc.id); if (error) return fail(error); doc.status = st.value;
+      if (st.value === 'rejected') await S.sb.from('rfqs').update({ status: 'lost' }).eq('id', r.id);
+      toast('تم'); if (st.value === 'accepted') winRfq({ ...r }, [{ total: totals().g, status: 'accepted', id: null }]);
+    };
+  }
+  function missing() {
+    const out = [];
+    for (const [k, l, opt] of H) if (!opt && !String(D[k] ?? '').trim()) out.push(l);
+    D.buildings.forEach(b => QB_FIELDS.forEach(([k, l, opt]) => { if (k !== '§' && !opt && !String(b[k] ?? '').trim()) out.push(`${b.name || 'Building'}: ${l}`); }));
+    if (!D.buildings.length) out.push('Building description');
+    if (!D.items.length) out.push('Prices');
+    D.items.forEach((it, i) => { if (!String(it.desc || '').trim()) out.push(`Item ${i + 1}: Description`); if (!nz(it.amount)) out.push(`Item ${i + 1}: Price`); });
+    for (const [k, s] of Object.entries(QT_SUB)) D[k].forEach((row, i) => s.cols.forEach(([c, l, opt]) => { if (!opt && !String(row[c] ?? '').trim()) out.push(`${s.t} ${i + 1}: ${l}`); }));
+    if (!D.payment.length) out.push('Payment terms');
+    return out;
+  }
+  async function save() {
+    const row = { rfq_id: r.id, rev: theRev, data: D, total: totals().t, updated_at: new Date().toISOString() };
+    if (doc) { const { error } = await S.sb.from('quote_docs').update(row).eq('id', doc.id); if (error) { fail(error); return false; } }
+    else { const { data, error } = await S.sb.from('quote_docs').insert({ ...row, status: 'draft' }).select().single(); if (error) { fail(error); return false; } doc = data;
+      await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']); }
+    return true;
+  }
+  async function release() {
+    const miss = missing();
+    if (miss.length && !TEST_MODE()) return modal({ title: 'خانات ناقصة في العرض', body: `<p>لازم تتملي قبل الإصدار (لو مش معروفة اكتب "To be agreed" أو "--"):</p><ul class="ltr" style="max-height:50vh;overflow:auto">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` });
+    if (miss.length && !(await confirmBox(`تيست: في ${miss.length} خانة ناقصة في العرض. تكمل الإصدار برضه؟`))) return;
+    if (!(await save())) return;
+    const base = qName();
+    const st = toast ? toast('جاري إصدار العرض…') : null;
+    try {
+      await needQuoteLibs();
+      const blob = renderQuoteDocx(D);
+      const docxPath = await putFile(r.pcode, 'quotation', base + '.docx', new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+      let pdfPath = null, error;
+      if (window.desktop?.docxToPdf) {
+        const res = await window.desktop.docxToPdf(new Uint8Array(await blob.arrayBuffer()), base + '.pdf');
+        if (res?.error) throw new Error('تحويل PDF: ' + res.error);
+        pdfPath = await putFile(r.pcode, 'quotation', base + '.pdf', new Blob([res.pdf], { type: 'application/pdf' }));
+      } else { download(blob, base + '.docx'); toast('النسخة المثبتة قديمة — اتحمل Word؛ ثبّت RAFCO ERP 1.5.0 عشان يطلع PDF أوتوماتيك', true); }
+      ({ error } = await S.sb.from('quote_docs').update({ docx_path: docxPath, pdf_path: pdfPath, released_at: new Date().toISOString() }).eq('id', doc.id)); if (error) throw error;
+      await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']);
+      if (!['won', 'contract_review'].includes(r.status)) await S.sb.from('rfqs').update({ status: 'quote_ready' }).eq('id', r.id);
+      await logEvent(r, 'note', `Quotation Rev${D.rev} released`);
+      refreshInbox(); toast('تم إصدار العرض واتبعت للسيلز ✔'); openRfq(r.id, 'quotes');
+    } catch (e) { fail(e); }
+  }
+  async function issue() {
+    const miss = missing();
+    if (miss.length && !TEST_MODE()) return modal({ title: 'خانات ناقصة في العرض', body: `<p>لازم تتملي قبل الإصدار (لو مش معروفة اكتب "To be agreed" أو "--"):</p><ul class="ltr" style="max-height:50vh;overflow:auto">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` });
+    if (miss.length && !(await confirmBox(`تيست: في ${miss.length} خانة ناقصة في العرض. تكمل الإصدار برضه؟`))) return;
+    if (ed && !(await save())) return;
+    try {
+      await needQuoteLibs();
+      const blob = renderQuoteDocx(D);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = qName() + '.docx';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast('تم تحميل Word');
+    } catch (e) { fail(e); }
+  }
+  function qName() { return `RAFCO_Quotation_${(r.pcode || r.job_no)}_${String(D.project_title || r.project_name || '').replace(/[^A-Za-z0-9 _.-]+/g, ' ').trim().replace(/\s+/g, '_')}_Rev${D.rev}`; }
+  function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+  draw();
+}
+
+function renderQuoteDocx(D) {
+  const bin = atob(window.QUOTE_TEMPLATE_B64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const zip = new PizZip(u8);
+  const doc = new docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => '' });
+  const t = D.items.reduce((a, i) => a + nz(i.amount), 0);
+  const sn = a => a.map((x, i) => ({ ...x, sn: i + 1 }));
+  doc.render({
+    ...D, buildings: D.buildings,
+    has_mezz: D.mezz.length > 0, mezz: sn(D.mezz), has_ladder: D.ladders.length > 0, ladders: sn(D.ladders), has_fascia: D.fascia.length > 0, fascia: D.fascia,
+    items: D.items.map((it, i) => ({ sn: i + 1, desc: it.desc, unit: it.unit, qty: it.qty, unit_price: nz(it.unit_price) ? Number(it.unit_price).toLocaleString('en-US', { maximumFractionDigits: 4, minimumFractionDigits: 2 }) : '', amount: n2(it.amount) })),
+    total: n2(t), vat: n2(t * 0.15), grand: n2(t * 1.15), words: numWords(t * 1.15) + ' SAR'
+  });
+  return doc.getZip().generate({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
+}
+
+// ---------------- Claude: read the project files and fill the specs ----------------
+function askClaude(D, r, after) {
+  const m = modal({ title: '✨ Claude — استنتاج مواصفات المشروع', wide: true,
+    body: `<p>اختار ملفات المشروع (PDF رسومات / مواصفات / BOQ، أو صور). Claude هيقرأها ويملأ وصف المباني والأحمال والحوائط والتغطية والميزانين والسلالم والفاشيا.
+      الأسعار ومدد التوريد والتركيب وشروط الدفع والتشطيب مش بتتغير — دي بتاعتك.</p>
+      <input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp">
+      <div class="field" style="margin-top:8px"><label>ملاحظة لـ Claude (اختياري) — مثلاً: "المبنى B02 بس" أو "الحوائط بلوك من الغير"</label><input id="ai-h"></div>
+      <div class="muted" style="font-size:12px">الحد الأقصى ~20MB لكل مرة. الملفات بتتبعت للسيرفر بتاعنا وهو اللي بيكلم Claude (المفتاح مش موجود على الجهاز).</div>
+      <div id="ai-st" style="margin-top:10px"></div>`,
+    foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
+  $('#ai-go', m.el).onclick = async () => {
+    const fs = [...$('#ai-f', m.el).files]; if (!fs.length) return toast('اختار ملف على الأقل', true);
+    const size = fs.reduce((a, f) => a + f.size, 0); if (size > 20 * 1024 * 1024) return toast('الملفات أكبر من 20MB — اختار الأهم (رسومات المعماري والإنشائي)', true);
+    const st = $('#ai-st', m.el); $('#ai-go', m.el).disabled = true; st.innerHTML = '<div class="loading">Claude بيقرأ الملفات… (ممكن ياخد دقيقة)</div>';
+    try {
+      const files = await Promise.all(fs.map(f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res({ name: f.name, type: f.type || (f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'), data: String(fr.result).split(',')[1] }); fr.onerror = rej; fr.readAsDataURL(f); })));
+      const { data, error } = await S.sb.functions.invoke('extract-specs', { body: { files, hint: $('#ai-h', m.el).value, current: { project_title: D.project_title, location: D.location, buildings: D.buildings.map(b => b.name) } } });
+      if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+      if (data?.error) throw new Error(data.error);
+      const x = data.specs || {};
+      applySpecs(D, x);
+      m.close(); after();
+      modal({ title: 'Claude ملأ المواصفات', body: `<p>راجع الخانات قبل الإصدار.</p>${x.summary ? `<div class="card ltr" style="white-space:pre-wrap">${esc(x.summary)}</div>` : ''}${(x.questions || []).length ? `<h3 class="sec">أسئلة / تعارضات لازم تتأكد منها</h3><ul class="ltr">${x.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}` });
+    } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
+  };
+}
+function applySpecs(D, x) {
+  const keep = v => v !== null && v !== undefined && String(v).trim() !== '';
+  for (const k of ['project_title', 'location', 'scope_subtitle']) if (keep(x[k])) D[k] = String(x[k]);
+  if (keep(x.client) && !D.client) D.client = x.client;
+  if (Array.isArray(x.buildings) && x.buildings.length) {
+    D.buildings = x.buildings.map((nb, i) => {
+      const old = D.buildings.find(b => String(b.name).trim().toLowerCase() === String(nb.name || '').trim().toLowerCase()) || D.buildings[i] || QT_BLD;
+      const out = { ...QT_BLD, ...old };
+      for (const [k] of QB_FIELDS) if (k !== '§' && keep(nb[k])) out[k] = String(nb[k]);
+      return out;
+    });
+  }
+  for (const k of Object.keys(QT_SUB)) if (Array.isArray(x[k])) D[k] = x[k].map(row => Object.fromEntries(QT_SUB[k].cols.map(([c]) => [c, keep(row[c]) ? String(row[c]) : ''])));
+  if (keep(x.fascia_remarks)) D.fascia_remarks = x.fascia_remarks;
+  if (Array.isArray(x.extra_notes)) for (const n of x.extra_notes) if (keep(n) && !D.notes.includes(n)) D.notes.push(String(n));
+  // first price line: refresh the building geometry text
+  if (D.items[0] && /Building Geometry/.test(D.items[0].desc)) {
+    const geo = D.buildings.map(b => `${b.name}:\n(Length = ${String(b.length).replace(' O/O', '')} mm o/o,\nWidth = ${String(b.width).replace(' O/O', '')} mm o/o,\nEave Height = ${b.eave_height} mm).`).join('\n');
+    D.items[0].desc = D.items[0].desc.replace(/1\. Building Geometry:\n[\s\S]*?(\nThe design is in our scope)/, `1. Building Geometry:\n${geo}$1`);
+  }
+}
+
+// Sales: released quotations only — view / download / send, no editing (note 5)
+async function tabReleasedQuotes(B, r) {
+  const docs = (await fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }))).filter(d => d.released_at);
+  B.innerHTML = docs.length ? `<div class="muted" style="margin-bottom:8px">${L('العروض اللي صدرت من الاستيميشن — للاطلاع والتحميل والإرسال للعميل', 'Quotations released by Estimation — view, download and send')}</div><div id="rq-grid"></div>`
+    : `<div class="empty">⏳ ${L('لسه مفيش عرض سعر صادر — هيظهر هنا أول ما الاستيميشن يصدره', 'No released quotation yet — it will appear here once Estimation releases it')}</div>`;
+  if (!docs.length) return;
+  grid($('#rq-grid', B), { footer: false, rows: docs,
+    cols: [{ key: 'rev', label: 'Rev', f: d => `<b class="ltr">Rev${revS(d.rev)}</b>` }, { key: 'released_at', label: L('تاريخ الإصدار', 'Released'), f: d => `<span class="num">${esc(String(d.released_at).slice(0, 10))}</span>` },
+      { key: 'total', label: L('قبل الضريبة', 'Before VAT'), num: true }, { key: 'status', label: L('الحالة', 'Status'), f: d => `<span class="pill ${d.status === 'sent' ? 'in' : 'gray'}">${esc(Q_ST[d.status] || d.status)}</span>` },
+      { key: 'f', label: L('الملف', 'File'), f: d => `${d.pdf_path ? `<span class="link" data-rqp="${d.id}">PDF</span>` : ''} ${d.docx_path ? `<span class="link" data-rqw="${d.id}">Word</span>` : ''}` }] });
+  $$('[data-rqp]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); downloadPath(docs.find(x => String(x.id) === a.dataset.rqp).pdf_path); });
+  $$('[data-rqw]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); downloadPath(docs.find(x => String(x.id) === a.dataset.rqw).docx_path); });
+}
