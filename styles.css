@@ -448,3 +448,9 @@ td.stk { font-size: 11px; min-width: 120px; } td.stk .pill { font-size: 10.5px; 
 .ew-tabs { margin-bottom: 12px; }
 details.card summary { cursor: pointer; }
 details.card { margin-top: 8px; }
+/* ---------- round 4 ---------- */
+.qa-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:6px 10px;margin:0 0 10px}
+.qa-bar b{color:#0369a1}
+.eq-grid td,.eq-grid th{white-space:nowrap}
+.eq-grid input[type=checkbox]{margin:0;width:14px;height:14px}
+#misc-card input{min-width:60px}

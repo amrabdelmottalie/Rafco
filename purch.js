@@ -166,11 +166,11 @@ function prForm(h, lines) {
   const doSave = async status => {
     const pno = $('#pf-p', m.el).value; if (!pno) return toast(L('اختار المشروع', 'Choose the project'), true);
     const rows = D.filter(l => nz(l.qty) > 0); if (!rows.length) return toast(L('اكتب الكميات المطلوبة', 'Enter the quantities'), true);
-    if (cat !== 'consumables' && !['equipment', 'tools', 'material'].includes(cat) && rows.some(l => !l.acc && !calc(l).descr)) return toast(L('كمّل بيانات كل سطر', 'Complete every line'), true);
+    if (cat !== 'consumables' && !['equipment', 'tools', 'material', 'paint', 'apartment', 'vehicle_rent'].includes(cat) && rows.some(l => !l.acc && !calc(l).descr)) return toast(L('كمّل بيانات كل سطر', 'Complete every line'), true);
     $$('.modal-f .btn', m.el).forEach(b => b.disabled = true);
     try {
       const pr = await savePR({ id: h.id || null, project_no: pno, category: cat, sub: sub || null, dept: $('#pf-dept', m.el).value, required_date: $('#pf-d', m.el).value || null, note: $('#pf-n', m.el).value.trim() || null,
-        props: cat === 'sheeting' || h.props ? P : null, source_file: h.source_file || null, nest_id: h.nest_id || null, deliver_to: h.deliver_to || (cat === 'sheeting' ? 'site' : 'factory'), rent: !!h.rent, rent_days: h.rent_days || null, status }, rows.map(l => ({ l, c: calc(l) })));
+        props: cat === 'sheeting' || h.props ? P : null, source_file: h.source_file || null, nest_id: h.nest_id || null, deliver_to: h.deliver_to || (cat === 'sheeting' ? 'site' : 'factory'), rent: !!h.rent, rent_days: h.rent_days || null, spec: h.spec || null, status }, rows.map(l => ({ l, c: calc(l) })));
       m.close(); toast(status === 'draft' ? `${pr.pr_no} 💾 ${L('اتحفظ مسودة', 'saved as draft')}` : `${pr.pr_no} ✔ ${L('اتبعت للمشتريات', 'sent to procurement')}`); h.after && h.after(pr); refreshInbox();
     } catch (e) { fail(e); $$('.modal-f .btn', m.el).forEach(b => b.disabled = false); }
   };

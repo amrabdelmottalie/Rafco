@@ -171,7 +171,7 @@ async function openRfq(id, tab = 'info') {
     const safe = p => Promise.resolve(p).catch(e => { fail(e); B.innerHTML = `<div class="empty">${esc(e.message || e)}</div>`; });
     if (t === 'info') { if (r.charter?.buildings) { B.innerHTML = `<div class="card">${can.sales() ? '<div style="text-align:end"><button class="btn ghost" id="i-edch">تعديل الـ Charter</button></div>' : ''}${charterView(r)}</div>`;
         const e = $('#i-edch', B); if (e) e.onclick = () => editCharter(r); } else tabInfo(B, r); }
-    if (t === 'files') safe(filesPanel(B, r.pcode, { canUpload: can.sales() || can.est() }));
+    if (t === 'files') safe(filesPanel(B, r.pcode, { canUpload: inSales && can.sales() }));
     if (t === 'est') safe(renderEstimation(B, r, blds));
     if (t === 'old') tabEstimation(B, r, blds, lines);
     if (t === 'quotes') safe(inSales ? tabReleasedQuotes(B, r) : tabWordQuotes(B, r, blds, quotes));

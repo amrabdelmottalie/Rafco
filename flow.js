@@ -32,7 +32,7 @@ async function fnFetch(qs, init = {}) {
 }
 async function putFile(pcode, folder, name, blob) {
   if (S.driveOn) {
-    const r = await fnFetch('a=upload', { method: 'POST', body: blob, headers: { 'content-type': blob.type || 'application/octet-stream', 'x-pcode': pcode, 'x-folder': folder, 'x-name': encodeURIComponent(name), 'x-size': String(blob.size || 0) } });
+    const r = await fnFetch('a=upload', { method: 'POST', body: blob, headers: { 'content-type': blob.type || 'application/octet-stream', 'x-pcode': pcode, 'x-folder': folder, 'x-name': encodeURIComponent(name), 'x-size': String(blob.size || 0), 'x-job': S._job != null ? String(S._job) : '' } });
     let j = {}; try { j = await r.json(); } catch (e) {}
     if (!r.ok || j.error) throw new Error(name + ': ' + (j.error || ('Drive ' + r.status)));
     return j.path;
@@ -168,6 +168,7 @@ async function editCharter(r) {
         <div class="tbl-wrap"><table class="lines bdesc"><thead><tr><th>#</th><th>Item</th>${C.buildings.map((b, i) => `<th><input data-b="${i}.name" value="${esc(b.name)}" style="width:80px;font-weight:600">${ed && C.buildings.length > 1 ? ` <span class="del-line" data-bdel="${i}">✕</span>` : ''}</th>`).join('')}</tr></thead>
         <tbody>${CH_BLD.map(([k, l], j) => `<tr><td>${j + 1}</td><td>${esc(l)}</td>${C.buildings.map((b, i) => `<td>${['roof_cladding', 'wall_cladding'].includes(k) ? `<textarea data-b="${i}.${k}" rows="2">${esc(b[k] || '')}</textarea>` : `<input data-b="${i}.${k}" value="${esc(b[k] || '')}">`}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
         ${ed ? `<button class="btn ghost sm" id="ch-badd" style="margin-top:6px">+ Building</button>` : ''}</div>
+      ${typeof miscCardHtml === 'function' ? miscCardHtml(C, ed) : ''}
       <div class="card"><h3 class="sec" style="margin-top:0">D- Painting system</h3><textarea id="q-paint" rows="5" style="width:100%">${esc(C.painting || '')}</textarea>
         <h3 class="sec">Notes</h3><textarea id="q-notes" rows="3" style="width:100%">${esc(r.notes || '')}</textarea></div>
       </div>`;
@@ -177,6 +178,7 @@ async function editCharter(r) {
     $$('[data-c]').forEach(el => { const [g, k] = el.dataset.c.split('.'); C[g] = C[g] || {}; C[g][k] = el.checked; });
     $$('[data-b]').forEach(el => { const [i, k] = el.dataset.b.split('.'); C.buildings[Number(i)][k] = el.value.trim(); });
     C.painting = $('#q-paint').value.trim();
+    if (typeof miscCollect === 'function') miscCollect(C);
   }
   function wire() {
     $('#ch-back').onclick = () => isNew ? go('rfqs') : openRfq(r.id, 'info');
@@ -185,6 +187,7 @@ async function editCharter(r) {
     $('#ch-badd').onclick = () => { collect(); C.buildings.push({ name: 'B' + String(C.buildings.length + 1).padStart(2, '0'), ...CH_BLD_DEF }); draw(); };
     $$('[data-bdel]').forEach(x => x.onclick = () => { collect(); C.buildings.splice(Number(x.dataset.bdel), 1); draw(); });
     $('#ch-save').onclick = save;
+    if (typeof miscWire === 'function') miscWire(C, draw, collect);
   }
   async function save() {
     collect();
@@ -215,6 +218,7 @@ async function editCharter(r) {
         const { error } = o ? await S.sb.from('est_buildings').update(rec).eq('id', o.id) : await S.sb.from('est_buildings').insert(rec); if (error) throw error;
       }
       { const fs = [...($('#q-files')?.files || [])]; if (fs.length) { toast(L('جاري رفع الملفات…', 'Uploading files…')); await uploadFiles(row.pcode, 'rfq', fs); } }
+      if (typeof miscAfterSave === 'function') await miscAfterSave(row, C);
       toast(isNew ? `${L('تم إنشاء الأوردر', 'Order created')} ${row.pcode} — ${L('اتبعت للاستيميشن', 'sent to Estimation')}` : L('تم الحفظ', 'Saved'));
       openRfq(row.id, 'info');
     } catch (e) { fail(e); $('#ch-save').disabled = false; }
@@ -541,7 +545,7 @@ async function pageSettings() {
   const test = g('test_mode') !== false;
   $('#page').innerHTML = `<div class="page-head"><h1>${L('الإعدادات', 'Settings')}</h1></div>
     <div class="card"><h3 class="sec" style="margin-top:0">☁ ${L('جوجل درايف — رفع الملفات', 'Google Drive — file uploads')}</h3>
-      <p>${g('drive_on') === true ? '✔ ' + L('مربوط — كل الملفات اللي بتترفع من البرنامج بتروح على فولدر "RAFCO ERP Files" في الدرايف، فولدر لكل مشروع P0001…', 'Linked — every upload goes to the "RAFCO ERP Files" folder on the Drive, one folder per project') : L('مش مربوط لسه — الملفات بتترفع مؤقتاً على سيرفر البرنامج.', 'Not linked yet — files go to the app server for now.')}</p>
+      <p>${g('drive_on') === true ? '✔ ' + L('مربوط — كل الملفات اللي بتترفع من البرنامج بتروح على My Drive / Rafco / ERP — فولدر لكل مشروع تحت Projects، والـ HR والمخازن والصيانة والتحركات والحسابات في فولدرات لوحدها…', 'Linked — every upload goes to My Drive / Rafco / ERP folder on the Drive, one folder per project') : L('مش مربوط لسه — الملفات بتترفع مؤقتاً على سيرفر البرنامج.', 'Not linked yet — files go to the app server for now.')}</p>
       <button class="btn green" id="st-drive">${L('حالة / ربط جوجل درايف', 'Status / link Google Drive')}</button></div>
     <div class="card"><h3 class="sec" style="margin-top:0">🧪 ${L('وضع التيست', 'Test mode')}</h3>
       <p>${L('في وضع التيست المدير بيشوف زرار "⏩ المرحلة التالية" على كل أوردر، يعدّيه من مرحلة للي بعدها من غير عقد ولا ملفات لحد ما يوصل مشروع في إدارة المشاريع.', 'In test mode the admin sees "⏩ Next stage" on every order to move it forward without paperwork, up to a project in Project Management.')}</p>

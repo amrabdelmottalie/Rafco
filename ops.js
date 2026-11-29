@@ -27,7 +27,7 @@ const pname = c => (S.projects || []).find(p => p.project_no === c)?.name || '';
 async function attachFiles(pcode, folder, files, extra = {}) {
   const out = [];
   for (const f of files) {
-    const path = await putFile(pcode, folder, f.name, f);
+    S._job = extra.job_id ?? null; let path; try { path = await putFile(pcode, folder, f.name, f); } finally { S._job = null; }
     if (String(path).startsWith('gdrive:')) await S.sb.from('project_files').update(extra).eq('drive_id', path.slice(7));
     else await S.sb.from('project_files').insert({ pcode, folder, name: f.name, drive_id: 'sb:' + path, size: f.size || null, mime: f.type || null, uploaded_by_name: ME().full_name, ...extra });
     out.push(path);
