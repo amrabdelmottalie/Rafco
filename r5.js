@@ -31,12 +31,21 @@ const hasKind = (rows, k) => rows.some(r => r.kind === k);
 // ======================================================================
 //  Note 1 — projects as cards everywhere you pick a project
 // ======================================================================
+// note 14: progress on every card — fabrication in Fabrication, erection in Installation, both elsewhere
+function cardPct(p) {
+  const g = PAGES[S.page]?.g, f = p.fabPct, i = p.instPct; if (f == null && i == null) return '';
+  const row = (lbl, v) => `<div class="pc-pr"><span>${lbl}</span><div class="pc-bar"><i style="width:${Math.min(100, Math.max(0, v || 0))}%"></i></div><b class="num">${fmt(v || 0, 0)}%</b></div>`;
+  if (g === 'fab') return row(L('التصنيع', 'Fabrication'), f);
+  if (g === 'inst') return row(L('التركيب', 'Erection'), i);
+  return row(L('تصنيع', 'Fab.'), f) + row(L('تركيب', 'Erect.'), i);
+}
 function projCardHtml(p, active) {
   return `<div class="pcard ${active ? 'active' : ''}" data-pc="${esc(p.code)}"><div class="pc-no ltr">${esc(p.code)}</div><div class="pc-nm">${esc(p.name || pname(p.code) || '')}</div>
-    ${p.extra ? `<div class="pc-x">${p.extra}</div>` : ''}${p.pct != null ? `<div class="pc-x">${pbar(p.pct, 120)}</div>` : ''}</div>`;
+    ${p.extra ? `<div class="pc-x">${p.extra}</div>` : ''}${p.pct != null ? `<div class="pc-x">${pbar(p.pct, 120)}</div>` : ''}${cardPct(p)}</div>`;
 }
 pickProject = async function (el, rowsFn, onPick, sel) {
   const list = await rowsFn(); if (!el || !el.isConnected) return;
+  if (typeof projPctMap === 'function' && list.length) { try { const pm = await projPctMap(list.map(p => p.code)); list.forEach(p => { const x = pm[p.code]; if (x) { p.fabPct = x.fab; p.instPct = x.inst; } }); } catch (e) { console.warn(e); } }
   el.innerHTML = `${list.length > 8 ? `<div class="filters"><div><input type="search" id="pk-q" placeholder="${L('بحث برقم أو اسم المشروع', 'Search project no. or name')}"></div></div>` : ''}<div class="pcards" id="pk-c"></div><div id="pk-body"></div>`;
   const box = $('#pk-c', el), body = $('#pk-body', el);
   const draw = (q = '') => { q = q.trim().toLowerCase();
@@ -368,6 +377,7 @@ PAGES.fleet_trips.r = () => pageShip('fleet'); PAGES.inst_trips.r = () => pageSh
 // ======================================================================
 //  Module alerts (note 5): what each department has to do shows on top of its module — no hunting in tabs
 // ======================================================================
+const MOD_ALERT_HOOKS = [];
 async function modAlerts() {
   const g = PAGES[S.page]?.g, page = $('#page'); if (!g || !page) return; $$('.malerts', page).forEach(x => x.remove());
   const q = async fn => { try { return await fn(); } catch (e) { return []; } }, out = [];
@@ -375,11 +385,10 @@ async function modAlerts() {
   if (st.length) { const trs = await q(() => fetchAll(() => S.sb.from('transport_requests').select('id,tr_no,project_no,status,item_ids,weight_kg,destination,needed_date,vehicle_plan,vtype').in('status', st).order('id')));
     const verb = { fab: L('مدير المشروع عايز يشحن — مطلوب موافقتك', 'the PM wants to ship — your approval is needed'), store: L('الإنتاج وافق — راجع التحميلة وحدد العربيات', 'production approved — review the load and choose the vehicles'), fleet: L('مطلوب عربيات وسواقين', 'vehicles and drivers needed') }[g];
     trs.forEach(t => out.push({ txt: `🚚 <b class="ltr">${esc(t.tr_no || '')}</b> — ${esc(t.project_no)} ${esc(pname(t.project_no))} — ${fmt((t.item_ids || []).length)} ${L('قطعة', 'pcs')} / ${fmt(nz(t.weight_kg) / 1000, 2)} t → ${esc(t.destination || '')}${g === 'fleet' && vplanTxt(t) ? ' — ' + esc(vplanTxt(t)) : ''} <span class="muted">${verb}</span>`, btn: L('افتح', 'Open'), fn: () => openTrip(t.id) })); }
-  if (g === 'inst' && isInst()) { const dns = await q(() => fetchAll(() => S.sb.from('delivery_notes').select('*').eq('status', 'issued').order('id')));
-    dns.forEach(d => out.push({ txt: `📥 <b class="ltr">${esc(d.dn_no)}</b> — ${esc(d.project_no)} ${esc(pname(d.project_no))} — ${esc(d.truck_no || '')} ${esc(d.driver_name || '')}${d.eta ? ' — ETA ' + esc(dtL(d.eta)) : ''} <span class="muted">${L('شحنة جاية — سجّل الاستلام', 'shipment coming — record the receipt')}</span>`, btn: L('استلام', 'Receive'), fn: () => receiveDN(d) })); }
   if ((g === 'hr' && (can.hr() || isCEO())) || (g === 'fleet' && isFleet())) { const ex = (await q(() => collectExpiries())).filter(x => (g === 'hr' ? x.area === 'hr' : x.area === 'fleet') && x.days <= 30);
     if (ex.length) out.push({ txt: `🪪 <b>${ex.length}</b> ${L('وثيقة منتهية أو بتنتهي خلال 30 يوم', 'documents expired or expiring within 30 days')} — ${ex.slice(0, 3).map(x => esc(`${x.who}: ${x.doc}`)).join('، ')}${ex.length > 3 ? '…' : ''}`, btn: L('التفاصيل', 'Details'), fn: () => go(g === 'hr' ? 'hr_alerts' : 'fleet_alerts'), cls: 'warn' }); }
-  if (!out.length || !$('#page')) return;
+  for (const h of MOD_ALERT_HOOKS) { try { await h(g, out, q); } catch (e) { console.warn(e); } }
+  if (!out.length || !$('#page') || PAGES[S.page]?.g !== g) return;
   page.insertAdjacentHTML('afterbegin', `<div class="malerts">${out.map((a, i) => `<div class="malert ${a.cls || ''}"><div>${a.txt}</div><button class="btn sm ${a.cls ? 'ghost' : 'green'}" data-ma="${i}">${a.btn}</button></div>`).join('')}</div>`);
   $$('[data-ma]', page).forEach(b => b.onclick = () => out[Number(b.dataset.ma)].fn());
 }
