@@ -256,9 +256,15 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
       // record the release and move the order FIRST — on a phone, opening the file can stop the page
       ({ error } = await S.sb.from('quote_docs').update({ docx_path: docxPath, pdf_path: pdfPath, released_at: new Date().toISOString() }).eq('id', doc.id)); if (error) throw error;
       await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']);
-      if (!['won', 'contract_review'].includes(r.status)) { const { error: e3 } = await S.sb.from('rfqs').update({ status: 'quote_ready' }).eq('id', r.id); if (e3) throw e3; }
-      await logEvent(r, 'note', `Quotation Rev${D.rev} released`);
-      refreshInbox(); toast(pdfPath ? 'تم إصدار العرض واتبعت للسيلز ✔' : 'تم إصدار العرض ✔ — الـ PDF هيتعمل أوتوماتيك أول ما البرنامج يتفتح على الكمبيوتر'); openRfq(r.id, 'quotes');
+      // the CEO approves every released quotation before Sales gets it (round 8 note 3); his own release is approved at once
+      const ceo = S.profile?.role === 'admin';
+      if (ceo) await S.sb.from('quote_docs').update({ approved_at: new Date().toISOString(), approved_by_name: S.profile.full_name || S.profile.email || '' }).eq('id', doc.id);
+      else await S.sb.from('quote_docs').update({ approved_at: null, approved_by_name: null }).eq('id', doc.id);
+      if (!['won', 'contract_review'].includes(r.status)) { const { error: e3 } = await S.sb.from('rfqs').update({ status: ceo ? 'quote_ready' : 'quote_review' }).eq('id', r.id); if (e3) throw e3; }
+      await logEvent(r, 'note', `Quotation Rev${D.rev} released${ceo ? ' (approved by the CEO)' : ' — waiting for the CEO approval'}`);
+      if (typeof notify === 'function') { if (ceo) await notify(r.created_by ? ['user:' + r.created_by] : ['sales'], `📄 ${r.pcode}: عرض السعر Rev${D.rev} جاهز — ابعته للعميل`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id });
+        else await notify('ceo', `📄 ${r.pcode}: عرض سعر Rev${D.rev} صدر من الاستيميشن — مستني اعتمادك`, { project_no: r.pcode, kind: 'rfq_c', ref: r.id }); }
+      refreshInbox(); toast((ceo ? 'تم إصدار العرض واعتماده واتبعت للسيلز ✔' : 'تم إصدار العرض ✔ — اتبعت للمدير للاعتماد قبل السيلز') + (pdfPath ? '' : ' — الـ PDF هيتعمل أوتوماتيك أول ما البرنامج يتفتح على الكمبيوتر')); openRfq(r.id, 'quotes');
       if (!pdfPath) setTimeout(() => download(blob, base + '.docx'), 600);
     } catch (e) { fail(e); }
   }
@@ -346,7 +352,7 @@ function applySpecs(D, x) {
 
 // Sales: released quotations only — view / download / send, no editing (note 5)
 async function tabReleasedQuotes(B, r) {
-  const docs = (await fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }))).filter(d => d.released_at);
+  const docs = (await fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }))).filter(d => d.released_at && (d.approved_at || S.profile?.role === 'admin'));
   B.innerHTML = docs.length ? `<div class="muted" style="margin-bottom:8px">${L('العروض اللي صدرت من الاستيميشن — للاطلاع والتحميل والإرسال للعميل', 'Quotations released by Estimation — view, download and send')}</div><div id="rq-grid"></div>`
     : `<div class="empty">⏳ ${L('لسه مفيش عرض سعر صادر — هيظهر هنا أول ما الاستيميشن يصدره', 'No released quotation yet — it will appear here once Estimation releases it')}</div>`;
   if (!docs.length) return;
