@@ -544,10 +544,12 @@ delete PAGES.fab_orders;
 // ---------- Store: fabricated items → delivery note to site (notes 13, 14) ----------
 async function pageStoreFab() {
   $('#page').innerHTML = `<div class="page-head"><h1>${L('الأيتمز المُصنّعة (Fabricated Items)', 'Fabricated items')}</h1></div><div id="sf-sum"></div><div id="sf"></div>`;
+  const sumEl = $('#sf-sum'), listEl = $('#sf');
   const all = await fetchAll(() => S.sb.from('fab_items').select('project_no,weight_kg,location').eq('kind', 'assembly').eq('location', 'store'));
+  if (!sumEl.isConnected) return;
   const by = {}; all.forEach(i => { const b = by[i.project_no] = by[i.project_no] || { n: 0, w: 0 }; b.n++; b.w += nz(i.weight_kg); });
-  $('#sf-sum').innerHTML = `<div class="kpis"><div class="kpi"><div class="v num">${all.length}</div><div class="l">${L('قطعة في المخزن', 'pieces in store')}</div></div><div class="kpi"><div class="v num">${fmt(all.reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t</div><div class="l">${L('الوزن الإجمالي', 'Total weight')}</div></div><div class="kpi"><div class="v num">${Object.keys(by).length}</div><div class="l">${L('مشروع', 'projects')}</div></div></div>`;
-  await pickProject($('#sf'), async () => Object.entries(by).map(([c, b]) => ({ code: c, name: pname(c), extra: `(${b.n} — ${fmt(b.w / 1000, 2)} t)` })), storeProject, S._pick);
+  sumEl.innerHTML = `<div class="kpis"><div class="kpi"><div class="v num">${all.length}</div><div class="l">${L('قطعة في المخزن', 'pieces in store')}</div></div><div class="kpi"><div class="v num">${fmt(all.reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t</div><div class="l">${L('الوزن الإجمالي', 'Total weight')}</div></div><div class="kpi"><div class="v num">${Object.keys(by).length}</div><div class="l">${L('مشروع', 'projects')}</div></div></div>`;
+  await pickProject(listEl, async () => Object.entries(by).map(([c, b]) => ({ code: c, name: pname(c), extra: `(${b.n} — ${fmt(b.w / 1000, 2)} t)` })), storeProject, S._pick);
 }
 async function storeProject(pno, el) {
   const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').eq('location', 'store').order('mark').order('piece_no'));

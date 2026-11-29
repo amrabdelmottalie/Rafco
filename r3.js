@@ -557,25 +557,29 @@ fabProject = async function (pno, el, kind = 'assembly') {
     return;
   }
   B.innerHTML = `${can2 ? `<div class="bulk"><select id="fw-st">${FAB_ST.map(([k, en, ar]) => `<option value="${k}">${L(ar, en)}</option>`).join('')}</select>
-      <button class="btn green sm" data-sv="yes">✔ ${L('خلصت — مين اشتغل', 'Done — who worked')}</button><button class="btn ghost sm" data-sv="no">— No</button><button class="btn red sm" data-sv="hold">⏸ Hold</button>
+      <button class="btn green sm" data-sv="yes">✔ ${L('خلصت — مين اشتغل', 'Done — who worked')}</button><button class="btn ghost sm" data-sv="no">— No</button><button class="btn red sm" data-sv="hold">⏸ Hold</button><button class="btn ghost sm" data-sv="na" title="${L('القطعة دي مش هتعدي على المرحلة دي — هتروح للي بعدها على طول', 'These pieces skip this stage')}">🚫 ${L('إلغاء المرحلة (لا ينطبق)', 'Cancel stage (N/A)')}</button>
       <label class="chk"><input type="checkbox" id="fw-all"> ${L('تحديد الكل', 'Select all')}</label><input type="search" id="fw-q" placeholder="${L('بحث بالمارك', 'Search mark')}"><div class="grow"></div>
       <button class="btn green sm" id="fw-ship">🚚 Ready for shipping</button></div>` : ''}
     <div class="tbl-wrap"><table class="grid fab-t"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Main part')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${FAB_ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}<th>⏱ ${L('ساعات', 'Hours')}</th><th>${L('الحالة', 'Status')}</th></tr></thead><tbody>
     ${asm.map(i => `<tr data-m="${esc(i.mark.toLowerCase())}" class="${i.ready_ship ? 'done-row' : ''}"><td>${can2 && !i.ready_ship ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}${phases.length > 1 ? ` <span class="pill gray">P${i.phase || 1}</span>` : ''}${i.rev_flag ? ` <span class="pill out" title="${esc(i.rev_flag)}">⚠ ${esc(i.rev_flag)}</span>` : ''}</td>
       <td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>${FAB_ST.map(([k]) => `<td>${ynh(i[k])}${whoCell(wm[i.id]?.[k])}</td>`).join('')}
-      <td class="num">${fmt(itemHours(wm, i.id), 1)}</td><td>${i.ready_ship ? `<span class="pill in">✔ ${L('خلصت', 'Finished')} — ${i.location === 'site' ? L('في الموقع', 'on site') : i.location === 'transit' ? L('في الطريق', 'in transit') : 'Ready for shipping'}</span>` : FAB_ST.every(([k]) => i[k] === 'yes') ? `<span class="pill ret">${L('جاهزة', 'Complete')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+      <td class="num">${fmt(itemHours(wm, i.id), 1)}</td><td>${i.ready_ship ? `<span class="pill in">✔ ${L('خلصت', 'Finished')} — ${i.location === 'site' ? L('في الموقع', 'on site') : i.location === 'transit' ? L('في الطريق', 'in transit') : 'Ready for shipping'}</span>` : fabDone(i) ? `<span class="pill ret">${L('خلصت كل المراحل', 'All stages done')}</span>` : `<span class="muted" style="font-size:11px">${L('فاضل', 'Left')}: ${esc(fabLeft(i).join('، '))}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
   if (!can2) return;
   wireSel(B);
   $$('[data-sv]', B).forEach(b => b.onclick = async () => { const ids = $$('input[data-id]:checked', B).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد قطع', 'Select pieces'), true);
     const k = $('#fw-st', B).value, sel = asm.filter(i => ids.includes(i.id));
+    if (b.dataset.sv === 'na') { if (k === 'st_fab') return toast(L('مرحلة التجميع ما ينفعش تتلغي — اختار اللحام أو الساند بلاست أو الدهان', 'Assembly cannot be cancelled — choose welding, sand blasting or painting'), true);
+      if (!(await confirmBox(`${L('إلغاء مرحلة', 'Cancel the stage')} "${STAGE_LBL(k)}" ${L('لـ', 'for')} ${sel.length} ${L('قطعة؟ هتعدي على المرحلة اللي بعدها على طول.', 'pieces? They go straight to the next stage.')}`))) return; }
     try { if (!(await setStage({ items: sel, stage: k, val: b.dataset.sv, dept: 'fabrication', pno, title: `${STAGE_LBL(k)} — ${pno} — ${sel.length} ${L('قطعة', 'pcs')}` }))) return;
       if (ord.status === 'issued') await S.sb.from('project_orders').update({ status: 'started', started_at: new Date().toISOString() }).eq('id', ord.id); again(); } catch (e) { fail(e); } });
   $('#fw-ship', B).onclick = async () => {
     const ids = $$('input[data-id]:checked', B).map(x => Number(x.dataset.id)); const sel = asm.filter(i => ids.includes(i.id));
-    const okIds = sel.filter(i => FAB_ST.every(([k]) => i[k] === 'yes')).map(i => i.id);
+    const okIds = sel.filter(fabDone).map(i => i.id), bad = sel.filter(i => !fabDone(i));
     if (!ids.length) return toast(L('حدد القطع الجاهزة', 'Select the finished pieces'), true);
-    if (okIds.length < ids.length && !(await confirmBox(`${ids.length - okIds.length} ${L('قطعة لسه مخلصتش كل المراحل — هيتنقل بس اللي خلصت', 'pieces have not finished all stages — only finished ones move')} (${okIds.length})`))) return;
-    if (!okIds.length) return;
+    // Ready for shipping only when every stage is done or cancelled (N/A)
+    const badTxt = bad.slice(0, 6).map(i => `${i.mark}-${i.piece_no || 1}: ${fabLeft(i).join('، ')}`).join(' | ') + (bad.length > 6 ? ' …' : '');
+    if (!okIds.length) return toast(`${L('ولا قطعة خلصت كل مراحلها — لازم كل مرحلة تخلص أو تتلغي', 'No piece has finished all its stages — every stage must be done or cancelled')}: ${badTxt}`, true);
+    if (bad.length && !(await confirmBox(`${bad.length} ${L('قطعة لسه فاضل لها مراحل ومش هتتعلّم جاهزة', 'pieces still have open stages and will not be marked ready')}: ${badTxt}\n\n${L('أعلّم الباقي', 'Mark the other')} ${okIds.length} ${L('جاهزين للشحن؟', 'ready for shipping?')}`))) return;
     const { error } = await S.sb.from('fab_items').update({ ready_ship: true, ready_at: new Date().toISOString(), location: 'store', updated_at: new Date().toISOString() }).in('id', okIds); if (error) return fail(error);
     await logEvent({ pcode: pno }, 'order:fabrication:ready', okIds.length + ' pcs → store');
     let closed = 0;

@@ -49,11 +49,19 @@ function buildNav() {
   if (typeof aiSync === 'function') aiSync();
 }
 
-async function go(p) {
+async function go(p, _retry) {
+  // Bug 1 (round 5): a page could be opened twice (double tap / back) and the older, slower load would then
+  // write into a screen that had already been replaced. Each opening gets a number; only the latest may show an error.
+  const gen = S._goGen = (S._goGen || 0) + 1;
   S.page = p; S.curRfq = null; buildNav();
   if (typeof aiDraw === 'function' && $('#ai-chat') && !$('#ai-chat').classList.contains('hidden')) aiDraw();
   $('#page').innerHTML = '<div class="loading">جاري التحميل…</div>';
-  try { await PAGES[S.page].r(); } catch (e) { fail(e); $('#page').innerHTML = `<div class="empty">تعذر التحميل: ${esc(e.message || e)}</div>`; }
+  try { await PAGES[S.page].r(); }
+  catch (e) {
+    if (gen !== S._goGen) return;                                   // a newer screen replaced this one: ignore
+    if (!_retry && /null|undefined/.test(String(e && e.message))) return go(p, true);   // element vanished mid-load: draw once more
+    fail(e); $('#page').innerHTML = `<div class="empty">تعذر التحميل: ${esc(e.message || e)}</div>`;
+  }
 }
 const firstPage = g => Object.keys(PAGES).find(k => PAGES[k].g === g && (!PAGES[k].admin || can.admin()));
 

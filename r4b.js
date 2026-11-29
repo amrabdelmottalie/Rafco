@@ -132,7 +132,7 @@ const MC_LOG = { preventive: L('صيانة دورية', 'Preventive'), repair: L
 const mntCan = () => ['maintenance', 'admin'].includes(ME().role);
 const addDays = (d, n) => { if (!d || !n) return null; const x = new Date(d); x.setDate(x.getDate() + Number(n)); return x.toISOString().slice(0, 10); };
 const dueCls = d => !d ? 'gray' : d < today() ? 'out' : daysTo(d) <= 7 ? 'ret' : 'in';
-async function nextCode(prefix, table) { const { data } = await S.sb.rpc('next_code', { p_prefix: prefix, p_table: table }).catch(() => ({ data: null }));
+async function nextCode(prefix, table) { let data = null; try { ({ data } = await S.sb.rpc('next_code', { p_prefix: prefix, p_table: table })); } catch (e) { data = null; }
   if (data && /^[A-Z]+-\d+$/.test(data)) return data;
   const rows = await fetchAll(() => S.sb.from(table).select('code')).catch(() => []); const n = rows.map(r => Number(String(r.code || '').replace(/\D/g, '')) || 0).filter((x, i) => String(rows[i].code || '').startsWith(prefix)); return `${prefix}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(3, '0')}`; }
 async function pageMntDash() {
