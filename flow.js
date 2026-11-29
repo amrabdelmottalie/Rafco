@@ -374,7 +374,7 @@ async function refreshInbox(first) {
 }
 function paintBadges() {
   const n = INBOX; if (!n.items) return;
-  for (const k of ['sales', 'eng', 'pm', 'fab', 'inst', 'proc', 'acc']) {
+  for (const k of ['sales', 'eng', 'pm', 'fab', 'inst', 'proc', 'acc', 'store', 'hr']) {
     const t = $(`.tile[data-m="${k}"]`); if (!t) continue;
     let bd = $('.badge', t); if (!bd) { bd = document.createElement('span'); bd.className = 'badge'; t.appendChild(bd); }
     bd.textContent = n[k] || ''; bd.style.display = n[k] ? '' : 'none';
@@ -388,7 +388,7 @@ function startInbox() {
 PAGES.inbox = { t: 'صندوق الوارد', ico: '📥', r: () => pageInbox(), g: 'home' };
 async function pageInbox() {
   await refreshInbox(true);
-  const MN = { sales: L('المبيعات', 'Sales'), eng: L('الهندسة', 'Engineering'), pm: L('إدارة المشاريع', 'Project Management'), fab: L('التصنيع', 'Fabrication'), inst: L('التركيب', 'Installation'), proc: L('المشتريات', 'Procurement'), acc: L('الحسابات', 'Accounting'), pc: L('بروجكت / كوست كنترول', 'Project / Cost Control') };
+  const MN = { sales: L('المبيعات', 'Sales'), eng: L('الهندسة', 'Engineering'), pm: L('إدارة المشاريع', 'Project Management'), fab: L('التصنيع', 'Fabrication'), inst: L('التركيب', 'Installation'), proc: L('المشتريات', 'Procurement'), acc: L('الحسابات', 'Accounting'), pc: L('بروجكت / كوست كنترول', 'Project / Cost Control') , store: L('المخازن', 'Store'), hr: L('الموارد البشرية', 'HR')};
   $('#page').innerHTML = `<div class="page-head"><h1>${L('صندوق الوارد', 'Inbox')}</h1></div>
     ${INBOX.items.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('القسم', 'Module')}</th><th>${L('رقم المشروع', 'Project No.')}</th><th>${L('المطلوب', 'To do')}</th></tr></thead><tbody>
     ${INBOX.items.map((i, k) => `<tr data-k="${k}" style="cursor:pointer"><td>${esc(MN[i[0]])}</td><td><b class="ltr">${esc(i[1])}</b></td><td>${esc(i[2])}</td></tr>`).join('')}</tbody></table></div>`
@@ -397,7 +397,7 @@ async function pageInbox() {
 }
 async function openByCode([mod, code, , kind, stage]) {
   if (kind === 'project') return openProject(code);
-  if (kind === 'order') return go({ design: 'design', detailing: 'detailing', fabrication: 'fab_orders', installation: 'inst_orders', procurement: 'proc_orders' }[stage]);
+  if (kind === 'order') return go({ design: 'design_work', detailing: 'detail_work', fabrication: 'fab_work', installation: 'inst_work', procurement: 'pdash' }[stage]);
   const { data } = await S.sb.from('rfqs').select('id').eq('pcode', code).maybeSingle(); if (!data) return;
   if (mod === 'eng') S.page = 'estim';
   openRfq(data.id, mod === 'eng' ? 'est' : 'info');
@@ -458,19 +458,27 @@ function issueOrder(p, stage) {
   const blds = (p.charter?.buildings || []).map(b => b.name);
   const m = modal({ title: `${L('أمر', 'Order')} ${L(STAGES[stage].ar, STAGES[stage].en)} — ${p.project_no}`, body: `<div class="form-grid">
       <div class="field span2"><label>${L('الأمر *', 'Order *')}</label><input id="io-t" class="ltr" value="${esc(ORDER_TITLES[stage] + (blds.length ? ' — ' + blds.join(', ') : ''))}"></div>
-      ${['design', 'detailing', 'fabrication'].includes(stage) ? `<div class="field"><label>${L('الفيز (Phase)', 'Phase')}</label><input type="number" min="1" id="io-ph" value="1"></div>` : ''}
+      ${['design', 'detailing', 'fabrication'].includes(stage) ? `<div class="field"><label>${L('الفيز (Phase)', 'Phase')}</label><input type="number" min="1" id="io-ph" value="1"><div class="muted" id="io-rv" style="font-size:12px"></div></div>` : ''}
       <div class="field"><label>${L('المسؤول', 'Assignee')}</label><input id="io-a"></div><div class="field"><label>${L('مطلوب في', 'Due date')}</label><input type="date" id="io-d"></div>
       <div class="field span2"><label>${L('تعليمات', 'Instructions')}</label><textarea id="io-n" rows="3"></textarea></div></div>
       <p class="muted">${L('الأمر بيوصل أوتوماتيك لقسم ', 'The order goes automatically to ')}${esc(L(STAGES[stage].ar, STAGES[stage].en))} ${L('بنفس رقم المشروع.', 'with the same project number.')}</p>`,
     foot: `<button class="btn green" id="io-ok">${L('إصدار الأمر', 'Issue order')}</button>` });
   if ($('#io-ph', m.el)) S.sb.from('project_orders').select('phase').eq('project_no', p.project_no).eq('stage', stage).neq('status', 'cancelled').then(({ data }) => { const mx = Math.max(0, ...(data || []).map(x => nz(x.phase || 1))); $('#io-ph', m.el).value = mx + 1; });
+  if ($('#io-ph', m.el) && ['design', 'detailing'].includes(stage)) { const hint = async () => { const ph = Math.max(1, Math.round(nz($('#io-ph', m.el).value) || 1));
+      const prev = await fetchAll(() => S.sb.from('eng_jobs').select('rev').eq('project_no', p.project_no).eq('stage', stage).eq('phase', ph)).catch(() => []);
+      $('#io-rv', m.el).textContent = prev.length ? `${L('الفيز ده عليه شغل قبل كده — الأمر ده هيبقى', 'This phase already has work — this order becomes')} Rev${revS(Math.max(...prev.map(x => nz(x.rev))) + 1)}` : `${L('فيز جديد', 'New phase')} — Rev${revS(0)}`; };
+    $('#io-ph', m.el).oninput = hint; setTimeout(hint, 300); }
   $('#io-ok', m.el).onclick = async () => {
     const t = $('#io-t', m.el).value.trim(); if (!t) return toast(L('اكتب الأمر', 'Write the order'), true);
     const phase = $('#io-ph', m.el) ? Math.max(1, Math.round(nz($('#io-ph', m.el).value) || 1)) : null;
     const { data: od, error } = await S.sb.from('project_orders').insert({ project_no: p.project_no, stage, title: t, assignee: $('#io-a', m.el).value.trim() || null, due_date: $('#io-d', m.el).value || null,
       notes: $('#io-n', m.el).value.trim() || null, issued_name: S.profile.full_name, phase }).select().single();
     if (error) return fail(error);
-    if (['design', 'detailing'].includes(stage)) { const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: od.id, project_no: p.project_no, stage, rev: 0, phase: phase || 1, status: 'unassigned', notes: $('#io-n', m.el).value.trim() || null }); if (e2) return fail(e2); } m.close(); toast(L('تم إصدار الأمر', 'Order issued')); refreshInbox(); openProject(p.project_no);
+    if (['design', 'detailing'].includes(stage)) {   // a new order on a phase that already has work = the next revision of that phase (round 3, note 3)
+      const prev = await fetchAll(() => S.sb.from('eng_jobs').select('rev').eq('project_no', p.project_no).eq('stage', stage).eq('phase', phase || 1)).catch(() => []);
+      const rev = prev.length ? Math.max(...prev.map(x => nz(x.rev))) + 1 : 0;
+      const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: od.id, project_no: p.project_no, stage, rev, phase: phase || 1, status: 'unassigned', notes: $('#io-n', m.el).value.trim() || null }); if (e2) return fail(e2);
+      if (rev) await logEvent({ pcode: p.project_no }, 'note', `${L(STAGES[stage].ar, STAGES[stage].en)} P${phase || 1} → Rev${revS(rev)}`); } m.close(); toast(L('تم إصدار الأمر', 'Order issued')); refreshInbox(); openProject(p.project_no);
   };
 }
 function orderMenu(o, after) {

@@ -457,8 +457,7 @@ async function quotePdf(r, client, q) {
     </tbody></table>` : '';
   const vat = q.subtotal * nz(q.vat_pct) / 100;
   const n = blds.length ? 2 : 1;
-  $('#print-area').innerHTML = `<div class="quote">
-    <div class="qh"><img src="logo.png"><div class="co"><b>RAFCO Factory Company For Metal Industries</b><br>Dammam, Kingdom of Saudi Arabia</div></div>
+  const qhtml = `<div class="pg-flow">
     <div class="qmeta"><div><b>To:</b> ${e(client.name)}${client.address ? '<br>' + e(client.address) : ''}${client.vat_no ? '<br>VAT No.: ' + e(client.vat_no) : ''}${q.attn ? '<br><b>Attn:</b> ' + e(q.attn) : ''}</div>
       <div><b>Quotation No.:</b> RAFCO-Q-${e((r.pcode || r.job_no))}-${revs}<br><b>Date:</b> ${e(q.quote_date)}<br><b>Project:</b> ${e(r.project_name)}<br><b>Location:</b> ${e(r.location)}</div></div>
     <div class="qsub"><b>Subject:</b> ${e(q.subject)}</div>
@@ -489,9 +488,7 @@ async function quotePdf(r, client, q) {
   </div>`;
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_').slice(0, 60);
   const name = `RAFCO_Quotation_${(r.pcode || r.job_no)}_${safe(r.project_name)}_${revs}.pdf`;
-  document.body.classList.add('printing-quote');
-  try { const p = await window.desktop.pdf(name); if (p) toast('تم حفظ ' + name); }
-  finally { document.body.classList.remove('printing-quote'); }
+  await printPages(qhtml, name);
 }
 
 // ======================================================================

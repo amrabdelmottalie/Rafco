@@ -136,7 +136,8 @@ async function editMove(mv, type) {
       if (post) { row.state = 'posted'; if (!D.name) { const { data } = await S.sb.rpc('next_move_name', { p_type: type }); row.name = data; } }
       const { data: saved, error } = mv ? await S.sb.from('acc_moves').update(row).eq('id', mv.id).select().single() : await S.sb.from('acc_moves').insert(row).select().single(); if (error) throw error;
       if (post) { const { error: e2 } = await S.sb.from('acc_lines').insert(jl.map(l => ({ ...l, move_id: saved.id, line_date: D.move_date }))); if (e2) throw e2;
-        if (pay && D.ref_move) await applyPayment(D.ref_move, D.amount_total); }
+        if (pay && D.ref_move) await applyPayment(D.ref_move, D.amount_total);
+        if (type === 'out_invoice' && window.onInvoicePosted) await window.onInvoicePosted(saved); }
       m.close(); toast(post ? L('اترحّل ✔', 'Posted ✔') : L('تم الحفظ', 'Saved')); go(S.page);
     } catch (e) { fail(e); }
   };
