@@ -1,4 +1,4 @@
-/* RAFCO ERP — built-in RAFCO Word quotation (same template, constants and variables) + Claude spec extraction */
+/* RAFCO ERP — built-in RAFCO Word quotation (same template, constants and variables) + RAFCO AI spec extraction */
 'use strict';
 
 const loadScript = src => new Promise((res, rej) => {
@@ -159,7 +159,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     const T = totals(), b = D.buildings[bi];
     B.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
         <span class="link" id="qe-back">→ عروض الأسعار</span><h3 style="margin:0" class="ltr">RAFCO_Quotation_${esc((r.pcode || r.job_no))} — Rev${esc(D.rev)}</h3><div class="grow"></div>
-        ${ed ? '<button class="btn ai" id="qe-ai" title="Claude يقرأ ملفات المشروع ويملأ المواصفات">✨ Claude — المواصفات</button><button class="btn ghost" id="qe-save">حفظ مسودة</button><button class="btn ghost" id="qe-word">تحميل Word</button>' : '<button class="btn ghost" id="qe-word">تحميل Word</button>'}
+        ${ed ? '<button class="btn ai" id="qe-ai" title="RAFCO AI يقرأ ملفات المشروع ويملأ المواصفات">✨ RAFCO AI — المواصفات</button><button class="btn ghost" id="qe-save">حفظ مسودة</button><button class="btn ghost" id="qe-word">تحميل Word</button>' : '<button class="btn ghost" id="qe-word">تحميل Word</button>'}
         ${rel ? '<button class="btn green" id="qe-rel">📄 إصدار الكوتيشن PDF وإرساله للسيلز</button>' : ''}${doc?.pdf_path ? '<button class="btn ghost" id="qe-pdf">PDF</button>' : ''}
         ${doc && ed ? `<select id="qe-st" class="btn ghost" style="padding:6px">${['draft', 'sent', 'accepted', 'rejected', 'superseded'].map(s => `<option value="${s}" ${doc.status === s ? 'selected' : ''}>${Q_ST[s]}</option>`).join('')}</select>` : ''}
       </div>
@@ -252,12 +252,14 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
         const res = await window.desktop.docxToPdf(new Uint8Array(await blob.arrayBuffer()), base + '.pdf');
         if (res?.error) throw new Error('تحويل PDF: ' + res.error);
         pdfPath = await putFile(r.pcode, 'quotation', base + '.pdf', new Blob([res.pdf], { type: 'application/pdf' }));
-      } else { download(blob, base + '.docx'); toast('النسخة المثبتة قديمة — اتحمل Word؛ ثبّت RAFCO ERP 1.5.0 عشان يطلع PDF أوتوماتيك', true); }
+      }
+      // record the release and move the order FIRST — on a phone, opening the file can stop the page
       ({ error } = await S.sb.from('quote_docs').update({ docx_path: docxPath, pdf_path: pdfPath, released_at: new Date().toISOString() }).eq('id', doc.id)); if (error) throw error;
       await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']);
-      if (!['won', 'contract_review'].includes(r.status)) await S.sb.from('rfqs').update({ status: 'quote_ready' }).eq('id', r.id);
+      if (!['won', 'contract_review'].includes(r.status)) { const { error: e3 } = await S.sb.from('rfqs').update({ status: 'quote_ready' }).eq('id', r.id); if (e3) throw e3; }
       await logEvent(r, 'note', `Quotation Rev${D.rev} released`);
-      refreshInbox(); toast('تم إصدار العرض واتبعت للسيلز ✔'); openRfq(r.id, 'quotes');
+      refreshInbox(); toast(pdfPath ? 'تم إصدار العرض واتبعت للسيلز ✔' : 'تم إصدار العرض ✔ — الـ PDF هيتعمل أوتوماتيك أول ما البرنامج يتفتح على الكمبيوتر'); openRfq(r.id, 'quotes');
+      if (!pdfPath) setTimeout(() => download(blob, base + '.docx'), 600);
     } catch (e) { fail(e); }
   }
   async function issue() {
@@ -294,20 +296,20 @@ function renderQuoteDocx(D) {
   return doc.getZip().generate({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }
 
-// ---------------- Claude: read the project files and fill the specs ----------------
+// ---------------- RAFCO AI: read the project files and fill the specs ----------------
 function askClaude(D, r, after) {
-  const m = modal({ title: '✨ Claude — استنتاج مواصفات المشروع', wide: true,
-    body: `<p>اختار ملفات المشروع (PDF رسومات / مواصفات / BOQ، أو صور). Claude هيقرأها ويملأ وصف المباني والأحمال والحوائط والتغطية والميزانين والسلالم والفاشيا.
+  const m = modal({ title: '✨ RAFCO AI — استنتاج مواصفات المشروع', wide: true,
+    body: `<p>اختار ملفات المشروع (PDF رسومات / مواصفات / BOQ، أو صور). RAFCO AI هيقرأها ويملأ وصف المباني والأحمال والحوائط والتغطية والميزانين والسلالم والفاشيا.
       الأسعار ومدد التوريد والتركيب وشروط الدفع والتشطيب مش بتتغير — دي بتاعتك.</p>
       <input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp">
-      <div class="field" style="margin-top:8px"><label>ملاحظة لـ Claude (اختياري) — مثلاً: "المبنى B02 بس" أو "الحوائط بلوك من الغير"</label><input id="ai-h"></div>
-      <div class="muted" style="font-size:12px">الحد الأقصى ~20MB لكل مرة. الملفات بتتبعت للسيرفر بتاعنا وهو اللي بيكلم Claude (المفتاح مش موجود على الجهاز).</div>
+      <div class="field" style="margin-top:8px"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً: "المبنى B02 بس" أو "الحوائط بلوك من الغير"</label><input id="ai-h"></div>
+      <div class="muted" style="font-size:12px">الحد الأقصى ~20MB لكل مرة. الملفات بتتبعت للسيرفر بتاعنا وهو اللي بيكلم RAFCO AI (المفتاح مش موجود على الجهاز).</div>
       <div id="ai-st" style="margin-top:10px"></div>`,
     foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
   $('#ai-go', m.el).onclick = async () => {
     const fs = [...$('#ai-f', m.el).files]; if (!fs.length) return toast('اختار ملف على الأقل', true);
     const size = fs.reduce((a, f) => a + f.size, 0); if (size > 20 * 1024 * 1024) return toast('الملفات أكبر من 20MB — اختار الأهم (رسومات المعماري والإنشائي)', true);
-    const st = $('#ai-st', m.el); $('#ai-go', m.el).disabled = true; st.innerHTML = '<div class="loading">Claude بيقرأ الملفات… (ممكن ياخد دقيقة)</div>';
+    const st = $('#ai-st', m.el); $('#ai-go', m.el).disabled = true; st.innerHTML = '<div class="loading">RAFCO AI بيقرأ الملفات… (ممكن ياخد دقيقة)</div>';
     try {
       const files = await Promise.all(fs.map(f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res({ name: f.name, type: f.type || (f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'), data: String(fr.result).split(',')[1] }); fr.onerror = rej; fr.readAsDataURL(f); })));
       const { data, error } = await S.sb.functions.invoke('extract-specs', { body: { files, hint: $('#ai-h', m.el).value, current: { project_title: D.project_title, location: D.location, buildings: D.buildings.map(b => b.name) } } });
@@ -316,7 +318,7 @@ function askClaude(D, r, after) {
       const x = data.specs || {};
       applySpecs(D, x);
       m.close(); after();
-      modal({ title: 'Claude ملأ المواصفات', body: `<p>راجع الخانات قبل الإصدار.</p>${x.summary ? `<div class="card ltr" style="white-space:pre-wrap">${esc(x.summary)}</div>` : ''}${(x.questions || []).length ? `<h3 class="sec">أسئلة / تعارضات لازم تتأكد منها</h3><ul class="ltr">${x.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}` });
+      modal({ title: 'RAFCO AI ملأ المواصفات', body: `<p>راجع الخانات قبل الإصدار.</p>${x.summary ? `<div class="card ltr" style="white-space:pre-wrap">${esc(x.summary)}</div>` : ''}${(x.questions || []).length ? `<h3 class="sec">أسئلة / تعارضات لازم تتأكد منها</h3><ul class="ltr">${x.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}` });
     } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
   };
 }

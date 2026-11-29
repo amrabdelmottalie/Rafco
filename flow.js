@@ -108,7 +108,7 @@ const EVT = k => {
   if (a === 'order') return `أمر ${STAGES[b]?.ar || b}: ${OST[c] || c}`;
   if (a === 'note') return '✎ ملاحظة';
   if (a === 'client') return { revise: '↩ العميل طلب تعديل (كومنتات)', lost: '✖ لم نُرسَ', ok: '✔ العميل وافق', sent: '📤 العرض اتبعت للعميل' }[b] || k;
-  if (a === 'ai') return '✨ Claude: ' + (b || '');
+  if (a === 'ai') return '✨ RAFCO AI: ' + (b || '');
   return k;
 };
 async function timeline(el, pcode) {

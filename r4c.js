@@ -98,7 +98,7 @@ async function readSchedule(pno, contract) {
     await S.sb.from('pay_schedule').insert(x.payments.map((p, i) => ({ project_no: pno, seq: p.seq || i + 1, description: p.description || null, pct: p.pct ?? (cv && p.amount ? Math.round(p.amount / cv * 10000) / 100 : null),
       amount: p.amount ?? (cv && p.pct ? Math.round(cv * p.pct) / 100 : null), event: PAY_EV[p.event] ? p.event : 'other', status: 'waiting', source: 'ai' })));
     await S.sb.from('contracts').update({ schedule_status: 'read' }).eq('id', contract.id);
-    await notify('sales', `💰 ${pno}: ${L('Claude قرأ جدول الدفعات من العقد — راجعه وأكده', 'Claude read the payment schedule from the contract — review and confirm')}`, { project_no: pno, kind: 'pm' });
+    await notify('sales', `💰 ${pno}: ${L('RAFCO AI قرأ جدول الدفعات من العقد — راجعه وأكده', 'RAFCO AI read the payment schedule from the contract — review and confirm')}`, { project_no: pno, kind: 'pm' });
     return true;
   } catch (e) { await S.sb.from('contracts').update({ schedule_status: 'manual_needed' }).eq('id', contract.id);
     await notify('sales', `💰 ${pno}: ${L('مقدرتش أقرا جدول الدفعات من العقد — ادخله يدوي', 'could not read the payment schedule from the contract — enter it manually')} (${String(e.message || e).slice(0, 80)})`, { project_no: pno, kind: 'pm' }); return false; }
@@ -118,7 +118,7 @@ async function paySchedTab(el, pno) {
       <td><span class="pill ${PS_ST2[r.status][1]}">${esc(PS_ST2[r.status][0])}</span></td>
       <td>${pm && r.status === 'due' ? `<button class="btn green sm" data-irq="${r.id}">🧾 ${L('اطلب الفاتورة', 'Request invoice')}</button>` : ''}${sales && ['waiting', 'due'].includes(r.status) ? ` <span class="link" data-pse="${r.id}">✎</span> <span class="del-line" data-psd="${r.id}">✕</span>` : ''}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${L('مفيش جدول دفعات لسه', 'No payment schedule yet')}</td></tr>`}</tbody>
     ${rows.length ? `<tfoot><tr class="tot"><td colspan="2"></td><td class="num">${fmt(rows.reduce((a, r) => a + nz(r.pct), 0), 1)}%</td><td class="num">${money(rows.reduce((a, r) => a + nz(r.amount), 0))}</td><td colspan="3"></td></tr></tfoot>` : ''}</table></div>`;
-  const ai = $('#ps-ai', el); if (ai) ai.onclick = async () => { ai.disabled = true; ai.textContent = L('Claude بيقرا العقد…', 'Claude is reading…'); await readSchedule(pno, con); refreshInbox(); redraw(); };
+  const ai = $('#ps-ai', el); if (ai) ai.onclick = async () => { ai.disabled = true; ai.textContent = L('RAFCO AI بيقرا العقد…', 'RAFCO AI is reading…'); await readSchedule(pno, con); refreshInbox(); redraw(); };
   const edit = r => { const m = modal({ title: r ? `${L('دفعة', 'Payment')} ${r.seq}` : L('دفعة جديدة', 'New payment'), body: `<div class="form-grid"><div class="field"><label>#</label><input type="number" id="pe-s" value="${esc(r?.seq ?? rows.length + 1)}"></div>
       <div class="field span2"><label>${L('الوصف', 'Description')}</label><input id="pe-d" value="${esc(r?.description || '')}"></div><div class="field"><label>%</label><input type="number" step="0.01" id="pe-p" value="${esc(r?.pct ?? '')}"></div>
       <div class="field"><label>${L('القيمة', 'Amount')}</label><input type="number" step="0.01" id="pe-a" value="${esc(r?.amount ?? '')}"></div>

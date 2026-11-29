@@ -272,9 +272,11 @@ async function custodyCheck(h, after) {
 }
 pageCustody = async function (view) {
   view = view || S._cuv || 'items'; S._cuv = view;
-  const [items, ppl, forms, hs] = await Promise.all([fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).order('id', { ascending: false })), peopleList(),
+  const [items0, ppl, forms, hs] = await Promise.all([fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).order('id', { ascending: false })), peopleList(),
     fetchAll(() => S.sb.from('custody_forms').select('*').order('id', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('housings').select('id,name')).catch(() => [])]);
-  const canE = ['storekeeper', 'admin', 'installation', 'hr'].includes(ME().role);
+  // round 8: vehicles belong to fleet, housing to HR — not shown in the store custody; machines are read-only here (held by the maintenance manager)
+  const items = items0.filter(i => i.category !== 'vehicle' && !i.housing_id && i.category !== 'housing');
+  const canE = ['storekeeper', 'admin'].includes(ME().role);
   const holders = {}; items.filter(i => i.holder_type === 'person' && i.employee_id).forEach(i => { const k = 'emp:' + i.employee_id; (holders[k] = holders[k] || { key: k, employee_id: i.employee_id, name: i.holder_name || personName(ppl, i.employee_id), items: [] }).items.push(i); });
   const lastCheck = k => forms.filter(f => f.holder_key === k && f.kind === 'monthly' && f.status === 'signed').sort((a, b) => b.id - a.id)[0];
   const overdue = Object.values(holders).filter(h => { const c = lastCheck(h.key); return !c || daysTo(String(c.signed_at || c.created_at).slice(0, 10)) < -31; });
@@ -289,7 +291,7 @@ pageCustody = async function (view) {
   const G = $('#cu-g'), redraw = () => pageCustody(view);
   if (view === 'items' || view === 'machines') {
     const rows = items.filter(i => view === 'machines' ? i.category === 'machine' : true);
-    grid(G, { rows, footer: true, onRow: i => canE && custodyItem(i), cols: [{ key: 'name', label: L('الصنف', 'Item') }, { key: 'category', label: L('النوع', 'Type'), f: i => esc(CUS_CAT[i.category] || i.category) },
+    grid(G, { rows, footer: true, onRow: i => canE && i.category !== 'machine' && custodyItem(i), cols: [{ key: 'name', label: L('الصنف', 'Item') }, { key: 'category', label: L('النوع', 'Type'), f: i => esc(CUS_CAT[i.category] || i.category) },
       { key: 'code', label: L('الكود / السيريال', 'Code / serial'), f: i => `<span class="ltr">${esc(i.code || '')}</span>` }, { key: 'qty', label: L('الكمية', 'Qty'), num: true }, { key: 'holder_name', label: L('مع', 'Held by'), f: holder, v: i => i.holder_name || 'Stock' },
       { key: 'project_no', label: L('المشروع / الموقع', 'Project / site'), f: i => `<span class="ltr">${esc(i.project_no || '')}</span>` }, { key: 'since', label: L('من', 'Since'), f: i => `<span class="num">${esc(i.since || '')}</span>` },
       { key: 'condition', label: L('الحالة', 'Condition'), f: i => `<span class="pill ${i.condition === 'good' ? 'in' : 'out'}">${esc(CUS_COND[i.condition] || i.condition || '')}</span>` }] }); }

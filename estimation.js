@@ -103,7 +103,7 @@ async function pageEstimList() {
   const cols = [{ key: 'pcode', label: 'رقم المشروع', f: r => `<b class="ltr">${esc(r.pcode || '')}</b>` }, { key: 'created_by_name', label: 'أنشأه (السيلز)', f: r => esc(r.created_by_name || '') },
     { key: 'client_name', label: 'العميل' }, { key: 'project_name', label: 'المشروع' }, { key: 'scope', label: 'النطاق' },
     { key: 'due_date', label: 'موعد التسليم', f: r => `<span class="num ${r.due_date && r.due_date < today() && ['new', 'estimating'].includes(r.status) ? 'neg' : ''}">${esc(r.due_date || '')}</span>` },
-    { key: 'status', label: 'الحالة', f: r => stPill(r.status) + (nz(r.est_proposed) ? ' <span class="pill ret">✨ مقترح Claude</span>' : '') },
+    { key: 'status', label: 'الحالة', f: r => stPill(r.status) + (nz(r.est_proposed) ? ' <span class="pill ret">✨ مقترح RAFCO AI</span>' : '') },
     { key: 'est_count', label: 'مباني مسعّرة', num: true, sum: true }, { key: 'est_tons', label: 'الوزن t', num: true, sum: true }, { key: 'est_grand', label: 'السعر شامل الضريبة', num: true, sum: true }];
   const g = grid($('#es-grid'), { cols, rows: [], onRow: r => { S.page = 'estim'; openRfq(r.id, 'est'); } });
   const f = () => { const st = $('#es-st').value, q = $('#es-q').value.trim().toLowerCase();
@@ -113,7 +113,7 @@ async function pageEstimList() {
 }
 
 // ---------------- the estimate as panels (same cells & formulas as the Excel sheet) ----------------
-// field: [cell, Arabic label, English label (also what Claude reads), kind] — kind: n number, t text, s select (sheet list), o output
+// field: [cell, Arabic label, English label (also what RAFCO AI reads), kind] — kind: n number, t text, s select (sheet list), o output
 const EST_PANELS = [
   { t: 'بيانات المشروع', ico: '🗂', f: [['C6', 'اسم المشروع', 'Project name', 't'], ['C5', 'العميل', 'To (client)', 't'], ['C4', 'الموقع', 'Location', 's'], ['C2', 'رقم المشروع', 'Project number', 't'], ['C3', 'Rev', 'Rev', 'n'], ['C1', 'التاريخ', 'Date', 't']] },
   { t: 'أبعاد المبنى', ico: '📐', f: [['B7', 'نوع المشروع', 'Project type', 's'], ['B18', 'نوع الخامة', 'Material type', 's'], ['B8', 'العرض m', 'Width (m)', 'n'], ['B9', 'الطول m', 'Length (m)', 'n'], ['B10', 'الارتفاع m', 'Eave height (m)', 'n'],
@@ -135,7 +135,7 @@ const EST_PANELS = [
     ['C92', 'طول الدرابزين m', 'Handrail length m', 'n'], ['C96', 'نوع السلم', 'Stair type', 's'], ['C105', 'عدد السلالم', 'Qty of staircases', 'n'], ['C97', 'طول السلم m', 'Stair length', 'n'], ['C98', 'عرض السلم m', 'Stair width', 'n'],
     ['C99', 'قلبات لكل دور', 'Flights per floor', 's'], ['C100', 'عدد الأدوار', 'Floors', 'n'], ['C101', 'نوع الدرج', 'Type of steps', 's'], ['F103', 'سمك الدرج mm', 'Steps thk', 's'], ['C102', 'حديد السلالم t', 'Stair steel (t)', 'o']] }
 ];
-function estSchema(eng) { // what Claude may fill (with the option lists of the choice cells)
+function estSchema(eng) { // what RAFCO AI may fill (with the option lists of the choice cells)
   const out = [], seen = {};
   const add = (a1, label, k) => { const o = { cell: 'SUMMARY!' + a1, label, kind: k }; const dv = EST_TEMPLATE.dv.SUMMARY[a1];
     if (k === 's' && dv) { const key = dv.sheet + dv.range; o.options = seen[key] ? 'same as ' + seen[key] : eng.list(dv.sheet, dv.range); if (!seen[key]) seen[key] = o.cell; } out.push(o); };
@@ -202,18 +202,18 @@ async function renderEstimation(B, r, blds) {
     B.innerHTML = `<div class="est-top">
         ${ests.map(e => `<button class="btn ${cur && cur.id === e.id ? '' : 'ghost'} sm" data-e="${e.id}">${esc(e.building)} ${e.status === 'approved' ? '✔' : e.status === 'proposed' ? '✨' : ''}</button>`).join('')}
         ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
-        ${ed ? `<button class="btn ai" id="ew-ai">✨ Claude — ابدأ التسعير</button><button class="btn ghost" id="ew-sm" title="تصميم كامل بـ RAFCO-Frame عن طريق السيلزمان">📐 طلب تصميم RAFCO-Frame</button>` : ''}
+        ${ed ? `<button class="btn ai" id="ew-ai">✨ RAFCO AI — ابدأ التسعير</button>` : ''}
         ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ موافق — جهّز الكوتيشن</button>` : ''}
         ${cur ? `<select id="ew-more" class="btn ghost" style="padding:6px"><option value="">⋯</option><option value="sheet">${view === 'sheet' ? 'عرض اللوحات' : 'عرض الشيت كامل'}</option><option value="pricing">أسعار الوحدات (PRICING)</option><option value="xl">تصدير Excel</option>${ed ? '<option value="dup">نسخة من المبنى</option><option value="del">حذف المبنى</option>' : ''}${can.admin() ? '<option value="def">حفظ الأسعار كافتراضية</option>' : ''}</select>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
-      ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ Claude اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
+      ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ RAFCO AI اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
           ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
-      ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ Claude — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
+      ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
-    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; $('#ew-sm', B).onclick = salesmanRequest; }
+    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; aiPendingBanner(); }
     if (!cur) return;
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     $('#ew-more', B).onchange = e => { const v = e.target.value; e.target.value = '';
@@ -310,7 +310,7 @@ async function renderEstimation(B, r, blds) {
     wb.Workbook = { Names: EST_TEMPLATE.names.map(n => ({ Name: n.name, Ref: n.ref })) };
     XLSX.writeFile(wb, `${r.pcode || r.job_no} - ${cur.building} - Estimate Weight Summary - Rev ${String(cur.rev ?? 0).padStart(2, '0')}.xlsx`);
   }
-  // apply a Claude proposal (from the ✨ button or from the chat) to every building as 'proposed'
+  // apply a RAFCO AI proposal (from the ✨ button or from the chat) to every building as 'proposed'
   async function applyProposal(P, src = 'ai:estimate') {
     for (const pb of P.buildings || []) {
       let e = ests.find(x => x.building === pb.name) || await addBuilding(pb.name); if (!e) continue;
@@ -322,30 +322,80 @@ async function renderEstimation(B, r, blds) {
     }
     await ensureEstimating(); await logEvent(r, src, `${(P.buildings || []).length} buildings`);
   }
-  // ---------- Claude: read the order + files, propose the estimate for every building ----------
+  // ---------- RAFCO AI: read the order + files, propose the estimate for every building ----------
   async function askClaudeEstimate() {
-    if (dirty && !(await confirmBox('في تعديلات مش محفوظة — Claude هيكتب فوقها. تكمل؟'))) return;
+    if (dirty && !(await confirmBox('في تعديلات مش محفوظة — RAFCO AI هيكتب فوقها. تكمل؟'))) return;
     const files = await listFiles(r.pcode).catch(() => []);
-    const m = modal({ title: '✨ Claude — ابدأ التسعير ' + (r.pcode || ''), wide: true, body: `<p>Claude هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويقترح أبعاد وأوزان وتغطية كل مبنى في الشيت، ويجهّز المواصفات للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
-        <div class="field"><label>ملاحظة لـ Claude (اختياري) — مثلاً "استخدم 28 kg/m² للفريمات" أو "المبنى B02 بدون تغطية حوائط"</label><input id="ai-h"></div>
+    const names0 = [...new Set(chB.map(b => b.name).concat(ests.map(e => e.building)))];
+    const m = modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), wide: true, body: `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
+        <div class="ai-modes">
+          <label class="chk"><input type="radio" name="ai-m" value="quick" checked> <b>⚡ تسعير سريع</b> — يقدّر الأوزان والكميات من الرسومات ويملا الشيت</label>
+          <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني ويطلب التصميم، والأوزان بتدخل الشيت لما التصميم يخلص</label>
+          <label class="chk"><input type="radio" name="ai-m" value="data"> <b>📝 املا البيانات بس</b> — المباني ومواصفاتها من غير تسعير (لو انت عامل الدراسة بره) — أسرع وأرخص</label></div>
+        <div class="field"><label>المباني (${names0.length ? 'من الـ Charter' : 'لو فاضي RAFCO AI هيحددها'})</label><input id="ai-b" class="ltr" value="${esc(names0.join(', '))}" placeholder="B01, B02"></div>
+        <div class="field"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً "استخدم 28 kg/m² للفريمات" أو "المبنى B02 بدون تغطية حوائط"</label><input id="ai-h"></div>
         <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp"></div>
-        <div class="muted" style="font-size:12px">ده تقدير سريع من الرسومات. للتصميم الكامل بـ RAFCO-Frame استخدم "📐 طلب تصميم RAFCO-Frame".</div><div id="ai-st" style="margin-top:10px"></div>`,
+        <div class="muted" style="font-size:12px">كل مبنى بيتسعّر لوحده في الخلفية — تقدر تقفل الشاشة دي وتكمل شغلك، والنتيجة بتتملي لوحدها أول ما تخلص.</div><div id="ai-st" style="margin-top:10px"></div>`,
       foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
     $('#ai-go', m.el).onclick = async () => {
-      const st = $('#ai-st', m.el); $('#ai-go', m.el).disabled = true; st.innerHTML = '<div class="loading">Claude بيقرأ المشروع ويسعّر… (ممكن ياخد دقيقة أو اتنين)</div>';
+      const st = $('#ai-st', m.el), mode = ($('[name="ai-m"]:checked', m.el) || {}).value || 'quick'; $('#ai-go', m.el).disabled = true;
       try {
         const extra = [...$('#ai-f', m.el).files]; if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
-        const names = [...new Set(chB.map(b => b.name).concat(ests.map(e => e.building)))]; if (!names.length) names.push('B01');
-        const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: names, hint: $('#ai-h', m.el).value, schema: estSchema(eng || Est.create(defaults)) } });
-        if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
-        if (data?.error) throw new Error(data.error);
-        await applyProposal(data.proposal || {});
-        m.close(); toast('Claude خلّص الاقتراح — راجع وعدل ثم اضغط موافق'); open(ests.find(e => e.status === 'proposed') || ests[0]);
+        let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
+        const hint = $('#ai-h', m.el).value, schema = estSchema(eng || Est.create(defaults));
+        if (mode === 'frame') { const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: 'Design with RAFCO-Frame: ' + names.join(', ') + (hint ? ' — ' + hint : '') }); if (error) throw error; await logEvent(r, 'ai:salesman', 'RAFCO-Frame ' + names.join(', ')); }
+        const jobs = [];
+        st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
+        for (const nm of names) {
+          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], hint, schema, mode: mode === 'frame' ? 'data' : mode, async: true } });
+          if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+          if (data?.error) throw new Error(data.error);
+          jobs.push({ id: data.job_id, name: nm || L('كل المباني', 'All buildings') });
+        }
+        aiWatch(jobs, mode, st, m);
       } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
     };
   }
+  // follow the background jobs, then fill the sheet (also when the dialog was closed)
+  function aiWatch(jobs, mode, st, m) {
+    const ids = jobs.map(j => j.id).filter(Boolean); let tries = 0;
+    const tick = async () => {
+      tries++;
+      const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').in('id', ids)).catch(() => []);
+      const done = rows.filter(x => x.status !== 'running');
+      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>`;
+      if (done.length < ids.length && tries < 200) return setTimeout(tick, 5000);
+      const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
+      if (!ok.length) return;
+      await aiApplyJobs(ok, mode);
+      if (m && document.body.contains(m.el)) m.close();
+    };
+    setTimeout(tick, 4000);
+  }
+  async function aiApplyJobs(rows, mode) {
+    const P = { buildings: [], questions: [], summary: '', specs: null };
+    for (const x of rows) { const p = x.result.proposal || {};
+      P.buildings.push(...(p.buildings || [])); P.questions.push(...(p.questions || [])); P.summary += (P.summary ? '\n' : '') + (p.summary || '');
+      if (p.specs) { if (!P.specs) P.specs = { ...p.specs, buildings: [] }; P.specs.buildings.push(...(p.specs.buildings || [])); for (const k of ['mezz', 'ladders', 'fascia', 'extra_notes']) if ((p.specs[k] || []).length) P.specs[k] = (P.specs[k] || []).concat(p.specs[k]); } }
+    await applyProposal(P, 'ai:' + mode);
+    await S.sb.from('ai_jobs').update({ applied: true }).in('id', rows.map(x => x.id));
+    const fr = P.buildings.filter(b => b.method === 'frame');
+    toast(mode === 'data' ? 'RAFCO AI ملا بيانات المباني والمواصفات ✔' : 'RAFCO AI خلّص — راجع وعدل ثم اضغط موافق');
+    if (fr.length && mode === 'quick') modal({ title: '📐 RAFCO AI بيقترح تصميم كامل', body: `<p>المباني دي محتاجة تصميم حقيقي بـ RAFCO-Frame بدل التقدير السريع:</p><ul>${fr.map(b => `<li><b class="ltr">${esc(b.name)}</b> — ${esc(b.method_reason || '')}</li>`).join('')}</ul>`,
+      foot: `<button class="btn green" id="fr-go">📐 اطلب تصميم RAFCO-Frame</button>` }).el.querySelector('#fr-go').onclick = function () { this.closest('.modal-bg').remove(); salesmanRequest(); };
+    open(ests.find(e => e.status === 'proposed') || ests[0]);
+  }
+  // results that finished while the app was closed
+  async function aiPendingBanner() {
+    const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').eq('rfq_id', r.id).eq('applied', false).neq('status', 'error').order('id')).catch(() => []);
+    if (!rows.length || !document.body.contains(B)) return;
+    const run = rows.filter(x => x.status === 'running'), done = rows.filter(x => x.status === 'done');
+    B.insertAdjacentHTML('afterbegin', `<div class="msg wait" id="ai-pend">✨ RAFCO AI: ${run.length ? `${run.length} ${L('مبنى لسه بيتسعّر', 'building(s) still pricing')}` : ''}${run.length && done.length ? ' — ' : ''}${done.length ? `${done.length} ${L('نتيجة جاهزة', 'result(s) ready')} <button class="btn green sm" id="ai-apply">${L('طبّق النتيجة', 'Apply')}</button>` : ''}</div>`);
+    const b = $('#ai-apply', B); if (b) b.onclick = () => aiApplyJobs(done, done[0].mode || 'quick');
+    if (run.length) aiWatch(run.map(x => ({ id: x.id, name: x.building || '' })), run[0].mode, null, null);
+  }
   async function rejectProposal() {
-    if (!(await confirmBox('رفض اقتراح Claude والرجوع للقيم القديمة؟'))) return;
+    if (!(await confirmBox('رفض اقتراح RAFCO AI والرجوع للقيم القديمة؟'))) return;
     const prev = cur.proposal?.prev || {}; const res = Est.create({ ...defaults, ...prev }).results();
     await S.sb.from('estimations').update({ inputs: prev, results: res, status: 'draft', proposal: null }).eq('id', cur.id);
     Object.assign(cur, { inputs: prev, results: res, status: 'draft', proposal: null }); open(cur);
@@ -354,7 +404,7 @@ async function renderEstimation(B, r, blds) {
     const n = await prompt2('طلب تصميم كامل من السيلزمان (RAFCO-Frame) — اكتب أي تعليمات', 'Design all buildings with RAFCO-Frame and fill the estimate'); if (n === null) return;
     const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: n }); if (error) return fail(error);
     await ensureEstimating(); await logEvent(r, 'ai:salesman', n);
-    modal({ title: 'تم تسجيل الطلب', body: `<p>الطلب اتسجل على <b class="ltr">${esc(r.pcode)}</b>. قول للسيلزمان في Claude: <b>"شغل السيلزمان على ${esc(r.pcode)}"</b> — هيصمم بـ RAFCO-Frame ويرجّع الأوزان والمواصفات هنا كاقتراح تراجعه وتوافق عليه.</p>` });
+    modal({ title: 'تم تسجيل الطلب', body: `<p>الطلب اتسجل على <b class="ltr">${esc(r.pcode)}</b>. قول للسيلزمان في RAFCO AI: <b>"شغل السيلزمان على ${esc(r.pcode)}"</b> — هيصمم بـ RAFCO-Frame ويرجّع الأوزان والمواصفات هنا كاقتراح تراجعه وتوافق عليه.</p>` });
   }
   // ---------- approve → quotation draft ----------
   async function approve() {
@@ -381,7 +431,7 @@ async function renderEstimation(B, r, blds) {
   }
   if (S._chatProposal?.rfq === r.id && can.est()) {
     const P = S._chatProposal.P; S._chatProposal = null;
-    try { await applyProposal(P, 'ai:chat'); toast(L('اقتراح Claude اتطبق — راجع وعدل ثم اضغط موافق', 'Claude proposal applied — review, edit, approve')); } catch (e) { fail(e); }
+    try { await applyProposal(P, 'ai:chat'); toast(L('اقتراح RAFCO AI اتطبق — راجع وعدل ثم اضغط موافق', 'RAFCO AI proposal applied — review, edit, approve')); } catch (e) { fail(e); }
   }
   if (ests.length) open(ests.find(e => e.status === 'proposed') || ests[0]); else draw();
 }

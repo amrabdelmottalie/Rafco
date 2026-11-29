@@ -157,9 +157,9 @@ Object.assign(EN, {
   'بيانات العرض': 'Quotation Details', 'حفظ مسودة': 'Save Draft', 'حفظ وإصدار Word': 'Save & Issue Word', 'تحميل Word': 'Download Word', 'تم حفظ المسودة': 'Draft saved',
   'تم إصدار عرض السعر Word': 'Word quotation issued', 'خانات ناقصة في العرض': 'Missing fields', 'عروض قديمة (PDF)': 'Old Quotations (PDF)', '+ بند': '+ Line', '+ مبنى': '+ Building',
   'حذف المبنى': 'Delete Building', 'الملاحظات بعد جدول الأسعار (كل سطر = ملاحظة)': 'Notes after the price table (one per line)', 'شروط الدفع (كل سطر = بند)': 'Payment terms (one per line)',
-  '✨ Claude — استنتاج المواصفات': '✨ Claude — Extract Specs', '✨ Claude — استنتاج مواصفات المشروع': '✨ Claude — Extract Project Specs', 'ابدأ': 'Start', 'اختار ملف على الأقل': 'Choose at least one file',
-  'Claude ملأ المواصفات': 'Claude filled the specs', 'راجع الخانات قبل الإصدار.': 'Review the fields before issuing.', 'أسئلة / تعارضات لازم تتأكد منها': 'Questions / conflicts to confirm',
-  'Claude بيقرأ الملفات… (ممكن ياخد دقيقة)': 'Claude is reading the files… (may take a minute)', 'الريفيجن الجديد بيبدأ من آخر عرض': 'The new revision starts from the last one',
+  '✨ RAFCO AI — استنتاج المواصفات': '✨ RAFCO AI — Extract Specs', '✨ RAFCO AI — استنتاج مواصفات المشروع': '✨ RAFCO AI — Extract Project Specs', 'ابدأ': 'Start', 'اختار ملف على الأقل': 'Choose at least one file',
+  'RAFCO AI ملأ المواصفات': 'RAFCO AI filled the specs', 'راجع الخانات قبل الإصدار.': 'Review the fields before issuing.', 'أسئلة / تعارضات لازم تتأكد منها': 'Questions / conflicts to confirm',
+  'RAFCO AI بيقرأ الملفات… (ممكن ياخد دقيقة)': 'RAFCO AI is reading the files… (may take a minute)', 'الريفيجن الجديد بيبدأ من آخر عرض': 'The new revision starts from the last one',
   'العرض بيتملي من الاستيميشن والمباني وثوابت عروض رافكو': 'Filled from the estimation, buildings and RAFCO quotation constants', 'مطلوب قبل الإصدار': 'Required before issue',
   // logs
   'بند جديد': 'New Item', 'رقم المشروع والبند مطلوبين': 'Project no. and item are required', 'رقم غير صحيح': 'Invalid number', 'حذف البند؟': 'Delete item?', 'المصمم': 'Designer', 'الديتيلر': 'Detailer',

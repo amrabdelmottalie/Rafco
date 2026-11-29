@@ -534,3 +534,9 @@ tr.flag-row td { background: #fff7f7; }
 .mc-tl-k .tl-c { flex: none; width: 12px; height: 12px; margin: 0 2px 0 8px; }
 .tl-c.green { background: #16a34a; } .tl-c.yellow { background: #eab308; } .tl-c.red { background: #dc2626; } .tl-c.none { background: #e5e7eb; }
 .msg.in { background: #ecfdf5; color: #065f46; padding: 8px 10px; border-radius: 8px; margin: 6px 0; }
+/* ---------- round 8 ---------- */
+.dept-chats { display: flex; flex-wrap: wrap; gap: 8px; }
+.ai-modes { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; padding: 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; }
+.ai-modes .chk { align-items: flex-start; line-height: 1.5; }
+.ai-prog div { padding: 3px 0; }
+.pos-sel { width: 100%; }

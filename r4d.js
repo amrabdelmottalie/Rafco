@@ -65,7 +65,7 @@ async function editPerson(e, type) {
   if (!S._users) S._users = await fetchAll(() => S.sb.from('v_users').select('*')).catch(() => []);
   const m = modal({ wide: true, title: e ? `${e.name} — ${EMP_TYPE[type]}` : `${L('جديد', 'New')} — ${EMP_TYPE[type]}`, body: `<div class="form-grid">
       <div class="field"><label>${L('النوع', 'Type')}</label><select id="e-ty">${Object.entries(EMP_TYPE).map(([k, t]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('رقم الموظف / البصمة', 'Emp. / fingerprint No.')}</label><input id="e-no" value="${v('emp_no')}"></div><div class="field span2"><label>${L('الاسم *', 'Name *')}</label><input id="e-name" value="${v('name')}"></div>
+      <div class="field"><label>${L('رقم الموظف (أوتوماتيك)', 'Employee No. (automatic)')}</label><input id="e-no" value="${v('emp_no')}" readonly placeholder="RF-…"></div><div class="field"><label>${L('رقم البصمة', 'Fingerprint No.')}</label><input id="e-fp" value="${v('fp_no')}"></div><div class="field span2"><label>${L('الاسم *', 'Name *')}</label><input id="e-name" value="${v('name')}"></div>
       <div class="field"><label>${L('الاسم بالعربي', 'Arabic name')}</label><input id="e-nar" value="${v('name_ar')}"></div><div class="field"><label>${L('الجنسية', 'Nationality')}</label><input id="e-nat" value="${v('nationality')}"></div>
       <div class="field"><label>${L('الوظيفة', 'Position')}</label><input id="e-pos" value="${v('position')}"></div>
       <div class="field"><label>${L('مكان الشغل', 'Work place')}</label><select id="e-wp">${Object.entries(WORK_PLACES).map(([k, t]) => `<option value="${k}" ${e?.work_place === k ? 'selected' : ''}>${L(t, k)}</option>`).join('')}</select></div>
@@ -106,7 +106,7 @@ async function editPerson(e, type) {
         <div class="kpi"><div class="v num">${fmt(li.balance, 1)}</div><div class="l">${L('رصيد الإجازة (يوم)', 'Leave balance (days)')} — ${li.rate}/${L('سنة', 'yr')}</div></div></div>`; } }
   const g = id => { const x = $('#' + id, m.el); return x ? (x.value.trim() || null) : undefined; };
   $('#e-ok', m.el).onclick = async () => {
-    const row = { emp_type: type, emp_no: g('e-no'), name: g('e-name'), name_ar: g('e-nar'), nationality: g('e-nat'), position: g('e-pos'), work_place: g('e-wp'), shift: g('e-sh'), is_engineer: $('#e-eng', m.el).checked, dept: g('e-dp'), phone: g('e-ph'),
+    const row = { emp_type: type, emp_no: g('e-no'), name: g('e-name'), name_ar: g('e-nar'), nationality: g('e-nat'), position: g('e-pos'), fp_no: g('e-fp'), work_place: g('e-wp'), shift: g('e-sh'), is_engineer: $('#e-eng', m.el).checked, dept: g('e-dp'), phone: g('e-ph'),
       iqama_no: g('e-iq'), iqama_expiry: g('e-ie'), passport_no: g('e-pp'), housing_id: g('e-hs') ? Number(g('e-hs')) : null, profile_id: g('e-pr'), notes: g('e-n'),
       drives: $('#e-dr', m.el).checked, licence_no: g('e-ln'), licence_type: g('e-lt'), licence_expiry: g('e-le') };
     if (type === 'staff') { const al = {}; $$('[data-al]', m.el).forEach(x => { if (x.value !== '') al[x.dataset.al] = nz(x.value); }); Object.assign(row, { hire_date: g('e-hd'), basic_salary: Number(g('e-bs')) || null, allowances: al, leave_opening: nz(g('e-lo')) });
@@ -126,11 +126,11 @@ async function editPerson(e, type) {
   if ($('#e-term', m.el)) $('#e-term', m.el).onclick = () => { m.close(); terminatePerson(e); };
   if ($('#e-back', m.el)) $('#e-back', m.el).onclick = async () => { await S.sb.from('employees').update({ active: true, terminated_at: null, term_kind: null, term_reason: null }).eq('id', e.id); m.close(); S._pplAll = null; go(S.page); };
 }
-// Claude reads the contract / job offer; the contract wins when it is better than the law
+// RAFCO AI reads the contract / job offer; the contract wins when it is better than the law
 async function readHrContract(e) {
   const fs = (await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', 'HR').eq('job_id', e.id)).catch(() => [])).filter(f => ['contract', 'offer'].includes(f.kind));
   if (!fs.length) return toast(L('ارفع العقد أو الجوب أوفر الأول', 'Upload the contract or job offer first'), true);
-  toast(L('Claude بيقرا العقد…', 'Claude is reading the contract…'));
+  toast(L('RAFCO AI بيقرا العقد…', 'RAFCO AI is reading the contract…'));
   try { const items = []; for (const f of fs.slice(0, 3)) items.push(await getBlob(fileRef(f)));
     const x = await aiRead('hr_contract', items, e.name);
     if (!x.found || !(x.basic_salary || x.total_salary)) throw new Error(x.notes || 'not found');
@@ -251,7 +251,7 @@ async function pageAttendance(month) {
       $('#au-ok', m.el).disabled = true; $('#au-st', m.el).innerHTML = `<div class="loading">${L('جاري القراءة والحساب…', 'Reading and computing…')}</div>`;
       try { await needXlsx(); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }); const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
         const ds = parseAttendance(raw).filter(d => d.day.slice(0, 7) === mon); if (!ds.length) throw new Error(L('مفيش أيام للشهر ده في الملف', 'No days for this month in the file'));
-        const byNo = {}, byName = {}; emps.forEach(e => { if (e.emp_no) byNo[String(e.emp_no).trim()] = e; byName[String(e.name || '').trim().toUpperCase()] = e; });
+        const byNo = {}, byName = {}; emps.forEach(e => { if (e.fp_no) byNo[String(e.fp_no).trim()] = e; if (e.emp_no && !byNo[String(e.emp_no).trim()]) byNo[String(e.emp_no).trim()] = e; byName[String(e.name || '').trim().toUpperCase()] = e; });
         const old = await fetchAll(() => S.sb.from('attendance_days').select('employee_id,day,hr_override').eq('month', mon)).catch(() => []);
         const ovr = Object.fromEntries(old.filter(o => o.hr_override).map(o => [o.employee_id + '|' + o.day, o.hr_override]));
         const recs = ds.map(d => { const e = byNo[d.emp_no] || byName[d.name.toUpperCase()]; const ov = e ? ovr[e.id + '|' + d.day] : null;
