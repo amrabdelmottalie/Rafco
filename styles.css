@@ -540,3 +540,7 @@ tr.flag-row td { background: #fff7f7; }
 .ai-modes .chk { align-items: flex-start; line-height: 1.5; }
 .ai-prog div { padding: 3px 0; }
 .pos-sel { width: 100%; }
+/* round 8 batch 3: remnant labels */
+.rm-labels { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm; }
+.rm-lab { display: flex; gap: 8px; align-items: center; border: 1px dashed #14213d; padding: 4mm; break-inside: avoid; font-size: 12px; }
+.rm-lab .ti-qr svg { width: 26mm; height: 26mm; }
