@@ -91,7 +91,7 @@ function sheetLine(sub, P, l) {
 // one PR line → code / description / unit weight (same formulas as the sheets)
 function prCalc(cat, l, P = {}, sub) {
   if (cat === 'fasteners') return { code: fastCode(l), descr: fastDesc(l), unit_wt: fastWeight(l) };
-  if (cat === 'consumables') return { code: '', descr: l.item || '', unit_wt: null };
+  if (cat === 'consumables' || cat === 'spare_parts') return { code: '', descr: [l.item, l.spec].filter(Boolean).join(' — '), unit_wt: null };
   if (cat === 'sheeting') { if (l.acc) return { code: '', descr: l.item || '', unit_wt: null }; return sheetLine(sub, P, l); }
   const it = { type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length };
   return { code: Calc.materialCode(it), descr: Calc.description(it), unit_wt: Calc.unitWeight(it, S.sections || {}) };
@@ -166,7 +166,7 @@ function prForm(h, lines) {
   const doSave = async status => {
     const pno = $('#pf-p', m.el).value; if (!pno) return toast(L('اختار المشروع', 'Choose the project'), true);
     const rows = D.filter(l => nz(l.qty) > 0); if (!rows.length) return toast(L('اكتب الكميات المطلوبة', 'Enter the quantities'), true);
-    if (cat !== 'consumables' && !['equipment', 'tools', 'material', 'paint', 'apartment', 'vehicle_rent'].includes(cat) && rows.some(l => !l.acc && !calc(l).descr)) return toast(L('كمّل بيانات كل سطر', 'Complete every line'), true);
+    if (cat !== 'consumables' && !['equipment', 'tools', 'material', 'paint', 'apartment', 'vehicle_rent', 'spare_parts'].includes(cat) && rows.some(l => !l.acc && !calc(l).descr)) return toast(L('كمّل بيانات كل سطر', 'Complete every line'), true);
     $$('.modal-f .btn', m.el).forEach(b => b.disabled = true);
     try {
       const pr = await savePR({ id: h.id || null, project_no: pno, category: cat, sub: sub || null, dept: $('#pf-dept', m.el).value, required_date: $('#pf-d', m.el).value || null, note: $('#pf-n', m.el).value.trim() || null,
