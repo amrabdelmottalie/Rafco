@@ -35,7 +35,7 @@ async function attachFiles(pcode, folder, files, extra = {}) {
   return out;
 }
 const fileRef = row => String(row.drive_id).startsWith('sb:') ? row.drive_id.slice(3) : 'gdrive:' + row.drive_id;
-const KIND_AR = { model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', submission: L('ملفات التسليم', 'Submission'),
+const KIND_AR = { model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', submission: L('ملفات التسليم', 'Submission'),
   client_comments: L('ملاحظات العميل', 'Client comments'), approval: L('ملف الاعتماد', 'Approval'), invoice: L('فاتورة', 'Invoice'), dn: L('إشعار تسليم', 'Delivery note'), signed_dn: L('إشعار تسليم موقّع', 'Signed DN') };
 function filesHtml(rows, key = 'pf') {
   if (!rows.length) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
@@ -325,7 +325,7 @@ function assignJob(j, stage) {
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':assigned', u.full_name + ' — ' + h + ' h'); m.close(); toast(L('اتوزع ✔', 'Assigned ✔')); refreshInbox(); go(S.page);
   };
 }
-const DET_TABS = [['model', 'Tekla Model', '.db1,.zip,.rar,.7z,*'], ['drawings', 'Drawings (Assembly / Single / GA)', '*'], ['assembly_list', 'Assembly List (Excel)', '.xlsx,.xls,.csv'], ['part_list', 'Part List (Excel)', '.xlsx,.xls,.csv'], ['reports', 'Other Reports', '*']];
+const DET_TABS = [['model', 'Tekla Model', '.db1,.zip,.rar,.7z,*'], ['drawings', 'Drawings (Assembly / Single / GA)', '*'], ['assembly_list', 'Assembly List (Excel)', '.xlsx,.xls,.csv'], ['part_list', 'Part List (Excel)', '.xlsx,.xls,.csv'], ['bolt_list', 'Bolt List (Excel) *', '.xlsx,.xls,.csv'], ['reports', 'Other Reports', '*']];
 async function openJob(j, stage) {
   const fs = await jobFiles(j.id);
   const head = isHead(stage), mine = j.assignee === S.user.id || isAdm();
@@ -337,7 +337,7 @@ async function openJob(j, stage) {
       <span>${L('الوقت المتوقع', 'Estimated')}: <b class="num">${fmt(j.est_hours || 0)} h</b></span>${j.actual_hours ? `<span>${L('الفعلي', 'Actual')}: <b class="num">${fmt(j.actual_hours)} h</b></span>` : ''}</div>
     ${j.notes ? `<p class="muted">${esc(j.notes)}</p>` : ''}${j.client_comments ? `<div class="msg err">💬 ${L('ملاحظات العميل', 'Client comments')}: ${esc(j.client_comments)}</div>` : ''}
     ${j.review_comments ? `<div class="msg wait">🔍 ${L('ملاحظات المراجعة', 'Review comments')}: ${esc(j.review_comments)}</div>` : ''}
-    ${canWork ? (stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} multiple></div>`).join('')}</div>
+    ${canWork ? (stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><div class="up-row"><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} ${['assembly_list', 'part_list', 'bolt_list'].includes(k) ? '' : 'multiple'}><span class="up-x" data-x="${k}" title="${L('شيل الملف', 'Remove the file')}">✕</span></div></div>`).join('')}</div>
         <div id="oj-parse" class="muted"></div>` : `<div class="field"><label>${L('ملفات التصميم (رسومات، Calc note…)', 'Design files (drawings, calc note…)')}</label><input type="file" data-up="submission" multiple></div>`)
       + `<button class="btn ghost" id="oj-up">⬆ ${L('رفع الملفات', 'Upload files')}</button>` : ''}
     ${items.length ? `<p>📦 ${L('أيتمز من الأسمبلي ليست', 'Assembly items')}: <b>${sum('assembly').length}</b> (${fmt(sum('assembly').reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t) — ${L('بارت', 'Parts')}: <b>${sum('part').length}</b> — ${L('مسامير وإكسسوارات', 'Bolts & accessories')}: <b>${sum('bolt').length}</b></p>` : ''}
@@ -348,28 +348,41 @@ async function openJob(j, stage) {
       ${head && j.status === 'review' ? `<button class="btn green" id="oj-rel">✔ Release</button><button class="btn red" id="oj-ret">↩ ${L('رجوع بكومنتات', 'Return with comments')}</button>` : ''}
       ${head && ['unassigned', 'assigned'].includes(j.status) ? `<button class="btn ghost" id="oj-as">${L('توزيع / تغيير المهندس', 'Assign / change engineer')}</button>` : ''}` });
   wireFiles(m.el, fs);
+  if (canWork) $$('#oj-files li', m.el).forEach((li, i) => { const f = fs[i]; if (!f) return; li.insertAdjacentHTML('beforeend', ` <span class="f-x" title="${L('امسح الملف', 'Delete the file')}">✕</span>`);
+    $('.f-x', li).onclick = async () => { if (!(await confirmBox(`${L('مسح الملف', 'Delete the file')} ${f.name}?`))) return;
+      const { error } = await S.sb.from('project_files').delete().eq('id', f.id); if (error) return fail(error);
+      const kk = { assembly_list: ['assembly'], part_list: ['part'], bolt_list: ['bolt'] }[f.kind];
+      if (kk && !fs.some(o => o.id !== f.id && o.kind === f.kind)) await S.sb.from('fab_items').delete().eq('job_id', j.id).in('kind', kk).eq('approved', false);
+      toast(L('اتمسح ✔', 'Deleted ✔')); reopen(); }; });
   const reopen = async () => { const { data } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).single(); m.close(); openJob(data, stage); };
   const parsed = {};
   $$('[data-up]', m.el).forEach(inp => inp.onchange = async () => {
-    const k = inp.dataset.up; if (!['assembly_list', 'part_list'].includes(k) || !inp.files[0]) return;
-    try { await needXlsx(); const rows = await parseTekla(inp.files[0], k); parsed[k] = rows;
+    const k = inp.dataset.up; $$(`[data-pm="${k}"]`, m.el).forEach(x => x.remove());
+    if (!inp.files[0]) { delete parsed[k]; return; }
+    if (!['assembly_list', 'part_list', 'bolt_list'].includes(k)) return;
+    try { await needXlsx(); let rows = k === 'bolt_list' ? await parseBoltList(inp.files[0]) : await parseTekla(inp.files[0], k);
+      if (k === 'assembly_list') { const t = rows._total; rows = rows.filter(r => r.kind !== 'bolt'); rows._total = t; }      // bolts come from the Bolt List only
+      if (k === 'bolt_list' && !rows.length) throw new Error(L('مش لاقي بولتس في الملف ده — اتأكد إنه البولت ليست', 'No bolts found in this file — make sure it is the bolt list'));
+      parsed[k] = rows;
       if (k === 'assembly_list' && typeof parseTeklaExtras === 'function') { const raw = XLSX.utils.sheet_to_json((wb => wb.Sheets[wb.SheetNames[0]])(XLSX.read(await inp.files[0].arrayBuffer(), { type: 'array' })), { header: 1, raw: true, defval: null });
-        const x = parseTeklaExtras(raw); if (x.sections.length || x.bolts.length) { const f0 = inp.files[0];
-          $('#oj-parse', m.el).insertAdjacentHTML('beforeend', `<div>🛒 ${L('الملف فيه', 'The file has')} ${x.sections.map(s => SHEET_SUB[s.sub][0]).join(' + ')}${x.bolts.length ? ' + ' + x.bolts.length + ' Fasteners' : ''} <button class="btn ghost sm" id="oj-shpr">${L('اعمل طلبات الشراء ›', 'Raise the purchase requests ›')}</button></div>`);
+        const x = parseTeklaExtras(raw); if (x.sections.length) { const f0 = inp.files[0];
+          $('#oj-parse', m.el).insertAdjacentHTML('beforeend', `<div data-pm="${k}">🛒 ${L('الملف فيه', 'The file has')} ${x.sections.map(s => SHEET_SUB[s.sub][0]).join(' + ')} <button class="btn ghost sm" id="oj-shpr">${L('اعمل طلبات الشراء ›', 'Raise the purchase requests ›')}</button></div>`);
           $('#oj-shpr', m.el).onclick = () => teklaSheetingImport('detailing', j.project_no, f0); } }
-      $('#oj-parse', m.el).innerHTML += `<div>✔ ${KIND_AR[k]}: ${rows.filter(r => r.kind !== 'bolt').length} ${L('بند', 'lines')}, ${fmt(rows.reduce((a, r) => a + nz(r.weight_kg) * nz(r.qty || 1), 0) / 1000, 3)} t${rows.some(r => r.kind === 'bolt') ? ` + ${rows.filter(r => r.kind === 'bolt').length} ${L('مسامير/إكسسوارات', 'bolts/accessories')}` : ''}${rows._total ? ` — ${L('إجمالي الملف', 'file total')} ${fmt(rows._total / 1000, 3)} t` : ''}</div>`;
-    } catch (e) { fail(e); inp.value = ''; } });
+      $('#oj-parse', m.el).insertAdjacentHTML('beforeend', `<div data-pm="${k}">✔ ${KIND_AR[k]}: ${rows.filter(r => r.kind !== 'bolt').length} ${L('بند', 'lines')}, ${fmt(rows.reduce((a, r) => a + nz(r.weight_kg) * nz(r.qty || 1), 0) / 1000, 3)} t${rows.some(r => r.kind === 'bolt') ? ` + ${rows.filter(r => r.kind === 'bolt').length} ${L('مسامير/إكسسوارات', 'bolts/accessories')}` : ''}${rows._total ? ` — ${L('إجمالي الملف', 'file total')} ${fmt(rows._total / 1000, 3)} t` : ''}</div>`);
+    } catch (e) { fail(e); inp.value = ''; delete parsed[k]; } });
+  $$('[data-x]', m.el).forEach(x => x.onclick = () => { const inp = $(`[data-up="${x.dataset.x}"]`, m.el); if (!inp) return; inp.value = ''; inp.dispatchEvent(new Event('change')); });
   const doUpload = async () => {
     const ups = $$('[data-up]', m.el).filter(i => i.files.length); if (!ups.length) return false;
     toast(L('جاري الرفع…', 'Uploading…'));
     for (const inp of ups) await attachFiles(j.project_no, stage, [...inp.files], { job_id: j.id, kind: inp.dataset.up });
-    for (const k of ['assembly_list', 'part_list']) if (parsed[k]) await importItems(j, k, parsed[k]);
+    for (const k of ['assembly_list', 'part_list', 'bolt_list']) if (parsed[k]) await importItems(j, k, parsed[k]);
     return true;
   };
   if ($('#oj-up', m.el)) $('#oj-up', m.el).onclick = async () => { try { if (await doUpload()) { toast(L('تم الرفع ✔', 'Uploaded ✔')); reopen(); } else toast(L('اختار ملفات', 'Choose files'), true); } catch (e) { fail(e); } };
   if ($('#oj-acc', m.el)) $('#oj-acc', m.el).onclick = async () => { const { error } = await S.sb.from('eng_jobs').update({ status: 'in_progress', accepted_at: new Date().toISOString() }).eq('id', j.id); if (error) return fail(error);
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':accepted', ME().full_name); refreshInbox(); reopen(); };
   if ($('#oj-sub', m.el)) $('#oj-sub', m.el).onclick = async () => {
+    if (stage === 'detailing' && !fs.some(f => f.kind === 'bolt_list') && !$('[data-up="bolt_list"]', m.el)?.files.length) return toast(L('لازم ترفع البولت ليست (Bolt List) قبل ما تسلّم', 'Upload the Bolt List before submitting'), true);
     try { await doUpload(); } catch (e) { return fail(e); }
     const fs2 = await jobFiles(j.id); if (!fs2.length) return toast(L('لازم ترفع ملفات الشغل الأول', 'Upload the work files first'), true);
     const h = await prompt2(L('عدد الساعات الفعلية اللي اشتغلتها على المشروع ده', 'Actual hours you worked on this'), String(j.actual_hours || j.est_hours || '')); if (h === null) return;
@@ -419,7 +432,7 @@ async function parseTekla(file, kind) {
   out._total = total; return out;
 }
 async function importItems(j, kind, rows) {
-  const k = kind === 'assembly_list' ? ['assembly', 'bolt'] : ['part'];
+  const k = kind === 'assembly_list' ? ['assembly'] : kind === 'bolt_list' ? ['bolt'] : ['part'];
   const ph = j.phase || 1;
   const old = await fetchAll(() => S.sb.from('fab_items').select('mark,kind,approved').eq('project_no', j.project_no).eq('phase', ph).in('kind', k));
   await S.sb.from('fab_items').delete().eq('project_no', j.project_no).eq('phase', ph).in('kind', k).eq('approved', false);    // unapproved earlier uploads of this phase are replaced

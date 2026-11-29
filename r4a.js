@@ -300,9 +300,9 @@ async function procClosed(pno) { if (!pno) return false; const { data } = await 
 //  A10. paint purchase requests from detailing (note 2): area from the assembly lists, coats from the paint library
 // ======================================================================
 const COATS = { primer: 'Primer', mid: 'Mid coat', top: 'Top coat' };
-async function paintLibrary() {
+async function paintLibrary(el) {
   const rows = await fetchAll(() => S.sb.from('paint_library').select('*').order('coat').order('name')).catch(() => []);
-  $('#page').innerHTML = `<div class="page-head"><h1>🎨 ${L('مكتبة الدهانات', 'Paint library')}</h1><div class="grow"></div><button class="btn green" id="pl-new">+ ${L('دهان', 'Paint')}</button></div>
+  (el || $('#page')).innerHTML = `<div class="page-head"><h${el ? 3 : 1}${el ? ' class="sec"' : ''}>🎨 ${L('مكتبة الدهانات', 'Paint library')}</h${el ? 3 : 1}><div class="grow"></div><button class="btn green" id="pl-new">+ ${L('دهان', 'Paint')}</button></div>
     <p class="muted">${L('الكمية باللتر = المساحة ÷ معدل الفرد (م²/لتر) × (1 + الهالك).', 'Litres = area ÷ spreading rate (m²/l) × (1 + waste).')}</p><div id="pl-g"></div>`;
   const edit = r => { const m = modal({ title: r ? r.name : L('دهان جديد', 'New paint'), body: `<div class="form-grid"><div class="field span2"><label>${L('الاسم', 'Name')} *</label><input id="p-n" value="${esc(r?.name || '')}"></div>
       <div class="field"><label>${L('الطبقة', 'Coat')}</label><select id="p-c">${Object.entries(COATS).map(([k, v]) => `<option value="${k}" ${k === r?.coat ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -311,13 +311,13 @@ async function paintLibrary() {
       <div class="field span2"><label>${L('المواصفة', 'Specification')}</label><input id="p-s" value="${esc(r?.spec || '')}"></div></div>`, foot: `${r ? `<button class="btn red" id="p-x">${L('حذف', 'Delete')}</button>` : ''}<button class="btn green" id="p-ok">${L('حفظ', 'Save')}</button>` });
     $('#p-ok', m.el).onclick = async () => { const row = { name: $('#p-n', m.el).value.trim(), coat: $('#p-c', m.el).value, rate_m2_l: Number($('#p-r', m.el).value), waste_pct: nz($('#p-w', m.el).value) / 100, dft_um: Number($('#p-d', m.el).value) || null, spec: $('#p-s', m.el).value.trim() || null };
       if (!row.name || !(row.rate_m2_l > 0)) return toast(L('الاسم ومعدل الفرد مطلوبين', 'Name and rate required'), true);
-      const { error } = r ? await S.sb.from('paint_library').update(row).eq('id', r.id) : await S.sb.from('paint_library').insert(row); if (error) return fail(error); m.close(); paintLibrary(); };
-    if (r) $('#p-x', m.el).onclick = async () => { await S.sb.from('paint_library').delete().eq('id', r.id); m.close(); paintLibrary(); }; };
+      const { error } = r ? await S.sb.from('paint_library').update(row).eq('id', r.id) : await S.sb.from('paint_library').insert(row); if (error) return fail(error); m.close(); paintLibrary(el); };
+    if (r) $('#p-x', m.el).onclick = async () => { await S.sb.from('paint_library').delete().eq('id', r.id); m.close(); paintLibrary(el); }; };
   grid($('#pl-g'), { rows, footer: false, onRow: edit, cols: [{ key: 'coat', label: L('الطبقة', 'Coat'), f: r => esc(COATS[r.coat] || r.coat) }, { key: 'name', label: L('الاسم', 'Name') }, { key: 'spec', label: L('المواصفة', 'Spec') },
     { key: 'rate_m2_l', label: 'm²/l', num: true }, { key: 'waste_pct', label: L('الهالك', 'Waste'), f: r => fmt(nz(r.waste_pct) * 100, 0) + '%' }, { key: 'dft_um', label: 'DFT µm', num: true }] });
   $('#pl-new').onclick = () => edit(null);
 }
-PAGES.paint_lib = { t: 'مكتبة الدهانات', ico: '🎨', r: () => paintLibrary(), g: 'eng' };
+// paint library lives inside the detailing page (Paints tab) — not a separate menu item
 async function paintPR(dept, pno) {
   const [lib, items] = await Promise.all([fetchAll(() => S.sb.from('paint_library').select('*').order('coat')).catch(() => []),
     pno ? fetchAll(() => S.sb.from('fab_items').select('id,mark,qty,area_m2,phase,kind').eq('project_no', pno).eq('kind', 'assembly')).catch(() => []) : []]);

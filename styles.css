@@ -566,3 +566,20 @@ tr.flag-row td { background: #fff7f7; }
   .sp-doc .sp-t { border-collapse: collapse; width: 100%; font-size: 9px; margin: 0 !important; }
   .sp-doc .sp-t th, .sp-doc .sp-t td { border: 1px solid #c8cdd8 !important; padding: 0 3px !important; text-align: left !important; white-space: nowrap; overflow: hidden; }
 }
+/* ---------- round 9 (v2.8) ---------- */
+.pgdoc-page .pg-wm { position: absolute; top: 42%; left: 0; right: 0; text-align: center; font: bold 120px Arial, sans-serif; color: rgba(200, 16, 46, .13); transform: rotate(-30deg); pointer-events: none; z-index: 2; letter-spacing: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.up-row { display: flex; gap: 6px; align-items: center; } .up-row input { flex: 1; min-width: 0; }
+.up-x, .f-x { cursor: pointer; color: #c8102e; font-weight: bold; padding: 0 6px; border-radius: 4px; user-select: none; }
+.up-x:hover, .f-x:hover { background: #fde8ea; }
+ol.po-terms-l { margin: 6px 0; padding-inline-start: 22px; line-height: 1.6; }
+.pgdoc h3.po-th { margin: 10px 0 4px; }
+.pgdoc .po-term { margin: 2px 0; padding-inline-start: 18px; text-indent: -18px; line-height: 1.45; }
+.pgdoc .po-term b { display: inline-block; width: 18px; text-indent: 0; }
+.pgdoc table.meta2 td { vertical-align: top; } .pgdoc table.meta2 td.lbl { width: 110px; }
+.pgdoc table.po-lines td.c { text-align: center; } .pgdoc table.po-lines td.code { font-size: 8.5px; white-space: nowrap; }
+.pgdoc table.po-lines th { white-space: nowrap; font-size: 10px; }
+.pgdoc .sign2 > div { font-size: 10.5px; }
+.pr-tot { line-height: 1.8; }
+.pgdoc .sign2, .pgdoc .sign3 { align-items: stretch; margin-top: 22px; }
+.pgdoc .sign2 > div, .pgdoc .sign3 > div { display: flex; flex-direction: column; }
+.pgdoc .sign2 .sl, .pgdoc .sign3 > div::after { margin-top: auto; height: 38px; }

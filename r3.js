@@ -17,25 +17,27 @@ function pgPaginate(src, avail) {
   const cur = () => pages[pages.length - 1];
   const newPage = () => { if (cur().length) { pages.push([]); used = 0; } };
   const outer = el => { const cs = getComputedStyle(el); return el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0); };
-  const kids = [...src.children];
+  const kids = [...src.children]; let lastEl = false, lastH = 0, lastTbl = null;
   for (let k = 0; k < kids.length; k++) {
     const el = kids[k];
     if (el.tagName === 'TABLE' && el.tBodies.length && !el.classList.contains('pg-keep')) {
       const cs = getComputedStyle(el), mt = parseFloat(cs.marginTop) || 0, mb = parseFloat(cs.marginBottom) || 0;
       const head = el.tHead, hh = head ? head.offsetHeight : 0;
       const rows = [...[...el.tBodies].flatMap(b => [...b.rows]).map(r => ({ r, f: false })), ...(el.tFoot ? [...el.tFoot.rows].map(r => ({ r, f: true })) : [])];
-      let t = null;
-      for (const { r, f } of rows) {
-        const h = r.offsetHeight;
-        if (!t || used + h > avail) {
+      let t = null; lastEl = false;
+      const fIdx = rows.findIndex(x => x.f), lastB = (fIdx < 0 ? rows.length : fIdx) - 1;
+      const fh = rows.filter(x => x.f).reduce((a, x) => a + x.r.offsetHeight, 0);     // totals stay together and with the last row
+      for (let ri = 0; ri < rows.length; ri++) { const { r, f } = rows[ri];
+        const h = r.offsetHeight, need = f ? (ri === fIdx ? fh : 0) : h + (ri === lastB ? fh : 0);
+        if (!t || used + need > avail) {
           if (t || used + mt + hh + h > avail) newPage();
           t = el.cloneNode(false); t.style.marginBottom = '0'; if (head) t.appendChild(head.cloneNode(true)); t.appendChild(document.createElement('tbody'));
-          cur().push(t); used += mt + hh;
+          t._hs = []; t._hh = mt + hh; cur().push(t); used += mt + hh;
         }
         let sec = f ? t.tFoot : t.tBodies[0]; if (!sec) sec = t.appendChild(document.createElement('tfoot'));
-        sec.appendChild(r.cloneNode(true)); used += h;
+        const c = r.cloneNode(true); sec.appendChild(c); t._hs.push({ c, h, f }); used += h;
       }
-      if (t) { t.style.marginBottom = mb + 'px'; used += mb; }
+      if (t) { t.style.marginBottom = mb + 'px'; used += mb; t._mb = mb; lastTbl = t; }
       continue;
     }
     const h = outer(el) + 1;
@@ -45,8 +47,16 @@ function pgPaginate(src, avail) {
       w.appendChild(c); cur().push(w); used = avail; continue;
     }
     const keepNext = /^H[1-4]$/.test(el.tagName) || el.classList.contains('keep-next');
-    if (used + h > avail || (keepNext && kids[k + 1] && used + h + Math.min(90, outer(kids[k + 1])) > avail)) newPage();
-    cur().push(el.cloneNode(true)); used += h;
+    const keepPrev = ['sign2', 'sign3', 'dn-sign', 'keep-prev'].some(c => el.classList.contains(c));
+    if (keepPrev && used + h > avail && lastEl && cur().length > 1 && lastH + h <= avail) { const prev = cur().pop(); pages.push([prev]); used = lastH; }   // signatures never sit alone on a page
+    else if (keepPrev && used + h > avail && !lastEl && lastTbl && cur()[cur().length - 1] === lastTbl && lastTbl._hs.filter(x => !x.f).length > 3) {
+      // the signatures take the last rows + totals of the table with them
+      const T = lastTbl, body = T._hs.filter(x => !x.f), move = [...body.slice(-3), ...T._hs.filter(x => x.f)];
+      const n = T.cloneNode(false); if (T.tHead) n.appendChild(T.tHead.cloneNode(true)); const nb = n.appendChild(document.createElement('tbody')); let nf = null;
+      move.forEach(x => { if (x.f) { nf = nf || n.appendChild(document.createElement('tfoot')); nf.appendChild(x.c); } else nb.appendChild(x.c); });
+      if (T.tFoot && !T.tFoot.rows.length) T.tFoot.remove(); pages.push([n]); used = T._hh + move.reduce((a, x) => a + x.h, 0) + (T._mb || 0); }
+    else if (used + h > avail || (keepNext && kids[k + 1] && used + h + Math.min(90, outer(kids[k + 1])) > avail)) newPage();
+    cur().push(el.cloneNode(true)); used += h; lastEl = true; lastH = h; lastTbl = null;
   }
   return pages.filter(p => p.length);
 }
@@ -67,7 +77,7 @@ async function printPages(inner, name, opt = {}) {
     pages.forEach((nodes, i) => {
       const pg = document.createElement('div'); pg.className = 'pgdoc-page';
       pg.innerHTML = `${lh ? `<img class="pg-bg" src="lh_bg.png"><img class="pg-head" src="lh_head.jpg"><img class="pg-foot" src="lh_foot.jpg">` : ''}
-        <div class="pg-body pgdoc ${cls}" style="top:${top}mm;bottom:${bottom}mm;padding:${PGS.PAD}mm"></div>${pages.length > 1 ? `<div class="pg-no" style="bottom:${footH + 1}mm">${i + 1} / ${pages.length}</div>` : ''}`;
+        ${opt.wm ? `<div class="pg-wm">${esc(opt.wm)}</div>` : ''}<div class="pg-body pgdoc ${cls}" style="top:${top}mm;bottom:${bottom}mm;padding:${PGS.PAD}mm"></div>${pages.length > 1 ? `<div class="pg-no" style="bottom:${footH + 1}mm">${i + 1} / ${pages.length}</div>` : ''}`;
       const body = pg.querySelector('.pg-body'); const box = shell ? body.appendChild(shell.cloneNode(false)) : body;
       nodes.forEach(n => box.appendChild(n)); pa.appendChild(pg);
     });
@@ -105,7 +115,7 @@ printDN = async function (dn, items) {
 // store voucher (سند إضافة / صرف) — Arabic, on the letterhead, sent to the printer
 printVoucher = function (h, rows) {
   const k = rows.some(r => nz(r.qty_in)) ? 'سند إضافة مخزن' : rows.some(r => nz(r.qty_ret)) ? 'سند ارتجاع مخزن' : 'سند صرف مخزن';
-  return printPages(`<h2 class="doc-t">${k} — ${esc(h.voucher || '')} <span class="muted">(${rows.map(r => r.id).join(', ')})</span></h2>
+  return printPages(`<h2 class="doc-t">${k} — ${esc(h.voucher || '')} <span class="muted">(${rows.length > 4 ? `${rows[0].id} … ${rows[rows.length - 1].id} — ${rows.length} ${L('بند', 'lines')}` : rows.map(r => r.id).join(', ')})</span></h2>
     <table class="qt terms pg-keep"><tbody><tr><td class="lbl">التاريخ</td><td>${esc(h.mv_date || '')}</td><td class="lbl">المشروع</td><td>${esc(h.project_no || '')} — ${esc(S.projMap?.[h.project_no] || '')}</td></tr>
       <tr><td class="lbl">PR</td><td>${esc(h.pr_no || '')}</td><td class="lbl">المورد</td><td>${esc(h.supplier || '')}</td></tr>
       <tr><td class="lbl">المخزن</td><td>${esc(h.store || '')}</td><td class="lbl">PO / INV — DN</td><td>${esc(h.po_inv || '')} ${esc(h.dn || '')}</td></tr></tbody></table>
@@ -265,13 +275,13 @@ pageEngWork = async function (stage, tab) {
   S._ewTab = S._ewTab || {}; tab = tab || S._ewTab[stage] || 'work'; S._ewTab[stage] = tab;
   const head = isHead(stage), T = L(STAGES[stage].ar, STAGES[stage].en);
   const tabs = [['work', '👷 ' + L('الشغل', 'Work')], ['log', '📒 ' + (stage === 'design' ? L('سجل التصميم', 'Design log') : L('سجل الديتيلنج', 'Detailing log'))], ['prs', '🛒 ' + L('طلبات الشراء', 'Purchase requests')]];
-  if (stage === 'detailing' && head) tabs.splice(2, 0, ['nest', '◫ ' + L('النستنج', 'Nesting')]);
+  if (stage === 'detailing') tabs.splice(2, 0, ['nest', '◫ ' + L('النستنج', 'Nesting')], ['paint', '🎨 ' + L('الدهانات', 'Paints')]);
   if (!tabs.some(t => t[0] === tab)) tab = 'work';
   const bar = `<div class="tabs ew-tabs">${tabs.map(([k, t]) => `<a data-ew="${k}" class="${k === tab ? 'active' : ''}">${t}</a>`).join('')}</div>`;
   if (tab === 'work') { await _pageEngWork(stage); $('#page .page-head')?.insertAdjacentHTML('afterend', bar); }
   else { $('#page').innerHTML = `<div class="page-head"><h1>${T}</h1><div class="grow"></div><button class="btn ghost" id="ew-pr">🛒 ${L('طلب شراء', 'Purchase request')}</button></div>${bar}<div id="ew-b"></div>`;
     $('#ew-pr').onclick = () => prChooser(stage);
-    if (tab === 'log') await engLog($('#ew-b'), stage); else if (tab === 'nest') await nestZipUI($('#ew-b')); else await deptPRs($('#ew-b'), stage); }
+    if (tab === 'log') await engLog($('#ew-b'), stage); else if (tab === 'nest') await nestZipUI($('#ew-b')); else if (tab === 'paint') await paintLibrary($('#ew-b')); else await deptPRs($('#ew-b'), stage); }
   $$('[data-ew]').forEach(a => a.onclick = () => pageEngWork(stage, a.dataset.ew));
 };
 const JOB_DONE = ['review', 'released', 'sent', 'approved', 'code_c'];
