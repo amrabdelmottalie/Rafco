@@ -544,3 +544,25 @@ tr.flag-row td { background: #fff7f7; }
 .rm-labels { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6mm; }
 .rm-lab { display: flex; gap: 8px; align-items: center; border: 1px dashed #14213d; padding: 4mm; break-inside: avoid; font-size: 12px; }
 .rm-lab .ti-qr svg { width: 26mm; height: 26mm; }
+/* round 8 batch 4: schedule (MS Project style), Gantt, hold */
+.sch-t2 td { vertical-align: middle; }
+.sch-t2 input[data-k=title] { width: 100%; min-width: 160px; }
+.sch-t2 tr.sch-sum td { background: #eef2fb; }
+.sch-t2 tr.sch-crit td:first-child { border-inline-start: 3px solid #7f1d1d; }
+.sch-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-inline-end: 6px; flex: none; }
+.gantt2 { display: flex; border: 1px solid #d5dae4; border-radius: 6px; overflow: hidden; direction: ltr; }
+.gantt2 .g2-names { flex: none; width: 210px; border-right: 1px solid #d5dae4; padding-top: 40px; background: #fff; }
+.gantt2 .g2-n { height: 26px; line-height: 26px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-top: 1px solid #f1f3f7; }
+.gantt2 .g2-n.sum { font-weight: 700; }
+.gantt2 .g2-chart { overflow-x: auto; flex: 1; }
+.pbar.hold i, .pcard.hold .pbar i { background: #eab308 !important; }
+.hold-pill { background: #fde68a; color: #713f12; }
+@media print {
+  html.printing-sched #print-area { direction: ltr; }
+  .sp-doc .sp-h { display: flex; gap: 12px; align-items: center; border-bottom: 2px solid #14213d; margin-bottom: 6px; padding-bottom: 4px; }
+  .sp-doc .sp-h img { height: 42px; }
+  .sp-doc .sp-h h2 { margin: 0; font-size: 16px; color: #14213d; }
+  .sp-doc .sp-body { display: flex; gap: 4mm; align-items: flex-start; }
+  .sp-doc .sp-t { border-collapse: collapse; width: 100%; font-size: 9px; margin: 0 !important; }
+  .sp-doc .sp-t th, .sp-doc .sp-t td { border: 1px solid #c8cdd8 !important; padding: 0 3px !important; text-align: left !important; white-space: nowrap; overflow: hidden; }
+}
