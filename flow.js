@@ -140,15 +140,15 @@ const newCharter = () => ({ wp: { steel: true, roof: true, wall: true }, scope: 
 const mmToM = v => { const n = Number(String(v || '').replace(/[^\d.]/g, '')); return n ? (n > 300 ? n / 1000 : n) : null; };
 
 async function editCharter(r) {
-  const isNew = !r;
-  r = r || { charter: newCharter(), received_date: today() };
+  const isNew = !r || !r.id;   // round 11: a variation comes in as a new order with its number already chosen (P0009-V01)
+  r = r && r.id ? r : { charter: newCharter(), received_date: today(), ...(r || {}) };
   const C = { ...newCharter(), ...(r.charter || {}) }; if (!C.buildings?.length) C.buildings = newCharter().buildings;
   S.page = 'rfqs'; buildNav();
   const ed = can.sales();
   const chk = (grp, k, l) => `<label class="chk"><input type="checkbox" data-c="${grp}.${k}" ${C[grp]?.[k] ? 'checked' : ''} ${ed ? '' : 'disabled'}> ${esc(l)}</label>`;
   function draw() {
     $('#page').innerHTML = `<div class="page-head"><span class="link" id="ch-back">→ ${isNew ? L('الأوردرات', 'Orders') : esc(r.pcode)}</span>
-        <h1>${isNew ? L('أوردر جديد — Project Charter', 'New Order — Project Charter') : 'Project Charter — ' + esc(r.pcode)}</h1><div class="grow"></div>
+        <h1>${r.var_of ? `🔁 Variation — ${esc(r.var_of)} — Revision ${String(r.var_no || 1).padStart(2, '0')}` : isNew ? L('أوردر جديد — Project Charter', 'New Order — Project Charter') : 'Project Charter — ' + esc(r.pcode)}</h1><div class="grow"></div>
         ${ed ? `<button class="btn green" id="ch-save">${isNew ? L('حفظ وإرسال للاستيميشن', 'Save & send to Estimation') : L('حفظ', 'Save')}</button>` : ''}</div>
       <div class="charter" dir="ltr">
       <div class="card"><h3 class="sec" style="margin-top:0">Project Charter</h3><div class="form-grid">
@@ -204,7 +204,7 @@ async function editCharter(r) {
     try {
       let row;
       if (isNew) {
-        const { data, error } = await S.sb.from('rfqs').insert({ ...d, status: 'new' }).select().single();
+        const { data, error } = await S.sb.from('rfqs').insert({ ...d, ...(r.var_of ? { var_of: r.var_of, var_no: r.var_no, pcode: r.pcode, job_no: r.pcode } : {}), status: 'new' }).select().single();
         if (error) throw error;
         row = data;
       } else {
@@ -319,13 +319,14 @@ function submitContract(r) {
       <div class="field"><label>${L('رقم أمر الشراء / العقد', 'PO / contract no.')}</label><input id="ct-po" class="ltr"></div>
       <div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="ct-d" value="${today()}"></div>
       <div class="field span2"><label>${L('ملف العقد / PO *', 'Contract / PO file *')}</label><input type="file" id="ct-f" multiple></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ct-n"></div></div>`, foot: `<button class="btn green" id="ct-ok">${L('إرسال للاعتماد', 'Send for approval')}</button>` });
+      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ct-n"></div>
+      ${r.var_of ? `<div class="field span2"><label>🔁 Variation — ${L('نوع العقد', 'Contract type')}</label><div class="chks col"><label class="chk"><input type="radio" name="ct-fr" value="0" checked> ${L('عقد للجزء الإضافي بس (بيتضاف على قيمة العقد)', 'A contract for the extra part only (added to the contract value)')}</label><label class="chk"><input type="radio" name="ct-fr" value="1"> ${L('العقد كله معدّل (بيحل محل العقد القديم)', 'A fully revised contract (replaces the old one)')}</label></div></div>` : ''}</div>`, foot: `<button class="btn green" id="ct-ok">${L('إرسال للاعتماد', 'Send for approval')}</button>` });
   $('#ct-ok', m.el).onclick = async () => {
     const v = nz($('#ct-v', m.el).value), fs = [...$('#ct-f', m.el).files];
     if (!TEST_MODE() && (!v || !fs.length)) return toast(L('القيمة وملف العقد مطلوبين', 'Value and file are required'), true);
     try {
       const paths = fs.length ? await uploadFiles(r.pcode, 'contract', fs) : [null];
-      const { error } = await S.sb.from('contracts').insert({ rfq_id: r.id, pcode: r.pcode, value: v, po_no: $('#ct-po', m.el).value.trim() || null, po_date: $('#ct-d', m.el).value || null, file_path: paths[0], notes: $('#ct-n', m.el).value.trim() || null });
+      const { error } = await S.sb.from('contracts').insert({ rfq_id: r.id, pcode: r.pcode, value: v, po_no: $('#ct-po', m.el).value.trim() || null, po_date: $('#ct-d', m.el).value || null, file_path: paths[0], notes: $('#ct-n', m.el).value.trim() || null, ...(r.var_of ? { full_rev: $('[name="ct-fr"]:checked', m.el)?.value === '1' } : {}) });
       if (error) throw error;
       await S.sb.from('rfqs').update({ status: 'contract_review' }).eq('id', r.id);
       m.close(); toast(L('اتبعت للاعتماد', 'Sent for approval')); refreshInbox(); openRfq(r.id);
