@@ -161,7 +161,8 @@ async function editCharter(r) {
         <div class="field"><label>End User</label><input id="q-eu" value="${esc(r.end_user || '')}"></div>
         <div class="field"><label>Sales Engineer</label><input id="q-eng" value="${esc(r.engineer || S.profile.full_name || '')}"></div>
         <div class="field"><label>Quotation due date</label><input type="date" id="q-due" value="${esc(r.due_date || '')}"></div>
-        <div class="field span2"><label>${L('إرفاق ملفات المشروع (رسومات، مواصفات، BOQ، إيميل العميل)', 'Attach project files (drawings, specs, BOQ, e-mail)')}</label>${ed ? '<input type="file" id="q-files" multiple>' : ''}<div class="muted" style="font-size:12px">${L('بتترفع أوتوماتيك على جوجل درايف في فولدر المشروع', 'Uploaded automatically to the project folder on Google Drive')}</div></div></div></div>
+        <div class="field span2"><label>${L('إرفاق ملفات المشروع (رسومات، مواصفات، BOQ، إيميل العميل)', 'Attach project files (drawings, specs, BOQ, e-mail)')}</label>${ed ? `<div class="up-row"><input type="file" id="q-files" multiple><label class="btn ghost sm">📁 ${L('Attach folder', 'Attach folder')}<input type="file" id="q-dir" webkitdirectory directory multiple hidden></label><span class="muted" id="q-dirn"></span></div>
+          <label style="margin-top:8px">📋 ${L('Attach BOQ (لو موجودة) — RAFCO AI بيقراها أوتوماتيك', 'Attach BOQ (if exists) — read automatically by RAFCO AI')}</label><input type="file" id="q-boq" accept=".xlsx,.xls,.csv,.pdf">` : ''}<div class="muted" style="font-size:12px">${L('بتترفع أوتوماتيك على جوجل درايف في فولدر المشروع', 'Uploaded automatically to the project folder on Google Drive')}</div></div></div></div>
       <div class="card"><h3 class="sec" style="margin-top:0">A- Work Package</h3><div class="chks">${CH_WP.map(([k, l]) => chk('wp', k, l)).join('')}</div>
         <h3 class="sec">B- Scope of work includes</h3><div class="chks col">${CH_SCOPE.map(([k, l]) => chk('scope', k, l) + (k === 'std' ? `<div class="chks col sub">${CH_STD.map(([s, t]) => chk('std', s, t)).join('')}</div>` : '')).join('')}</div></div>
       <div class="card"><h3 class="sec" style="margin-top:0">C- Building descriptions</h3>
@@ -217,7 +218,8 @@ async function editCharter(r) {
         const o = old.find(x => x.name === b.name);
         const { error } = o ? await S.sb.from('est_buildings').update(rec).eq('id', o.id) : await S.sb.from('est_buildings').insert(rec); if (error) throw error;
       }
-      { const fs = [...($('#q-files')?.files || [])]; if (fs.length) { toast(L('جاري رفع الملفات…', 'Uploading files…')); await uploadFiles(row.pcode, 'rfq', fs); } }
+      { const fs = [...($('#q-files')?.files || []), ...($('#q-dir')?.files || [])]; if (fs.length) { toast(L('جاري رفع الملفات…', 'Uploading files…')); await attachFiles(row.pcode, 'rfq', fs, { kind: 'client' }); }
+        const bq = $('#q-boq')?.files[0]; if (bq) { await attachFiles(row.pcode, 'rfq', [bq], { kind: 'boq' }); if (typeof boqRead === 'function') boqRead(row, bq); } }
       if (typeof miscAfterSave === 'function') await miscAfterSave(row, C);
       toast(isNew ? `${L('تم إنشاء الأوردر', 'Order created')} ${row.pcode} — ${L('اتبعت للاستيميشن', 'sent to Estimation')}` : L('تم الحفظ', 'Saved'));
       openRfq(row.id, 'info');

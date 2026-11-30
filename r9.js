@@ -226,12 +226,12 @@ function sealModal(title, lines) {
     const seal = await sealModal(`📥 ${L('استلام في الموقع', 'Receive at site')} — ${p.po_no}`, `<p>${esc(p.supplier_name || '')} — ${esc(p.project_no)} ${esc(pname(p.project_no))}</p><ul class="flist">${open.map(l => `<li class="ltr">${esc(l.code || '')} ${esc(l.descr || '')} — ${fmt(nz(l.qty) - nz(l.received))} ${esc(l.unit || '')}</li>`).join('')}</ul>`);
     if (!seal) return;
     await base(p, lines);
-    const { data: p2 } = await S.sb.from('purchase_orders').select('*').eq('id', p.id).maybeSingle(); if (!p2?.received_at) return;
+    const { data: p2 } = await S.sb.from('purchase_orders').select('*').eq('id', p.id).maybeSingle(); if (!p2) return;   // partial receipts are sealed too (round 10)
     const team = await teamOf(p.project_no), me = team.find(t => t.profile_id === S.user?.id && t.role !== 'worker');
     const patch = { recv_sign: seal.sign, recv_role: me ? TROLE[me.role] : (ROLE_AR[ME().role] || ME().role), recv_verified: seal.how, recv_lat: seal.gps.lat, recv_lng: seal.gps.lng, recv_acc: seal.gps.acc };
     await S.sb.from('purchase_orders').update(patch).eq('id', p.id);
     await notify(['procurement'], `🧾 ${p.po_no} ${p.project_no}: ${L('اتستلم في الموقع بالتوقيع — ارفع فاتورة المورد للحسابات', 'received at site and signed — attach the supplier invoice for accounts')}`, { project_no: p.project_no, kind: 'proc' });
-    const at = new Date(p2.received_at);
+    const at = new Date();
     printDoc(`<h2 class="doc-t">SITE RECEIPT — ${esc(p.po_no)}</h2><p>${esc(p.supplier_name || '')} — ${esc(p.project_no)} ${esc(pname(p.project_no))}</p>
       <table class="qt"><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit</th></tr></thead><tbody>${open.map(l => `<tr><td>${esc(l.code || '')}</td><td>${esc(l.descr || '')}</td><td class="r">${fmt(nz(l.qty) - nz(l.received))}</td><td>${esc(l.unit || '')}</td></tr>`).join('')}</tbody></table>
       <div class="recv-seal pg-keep" style="margin-top:8px"><b>RECEIVED AT SITE — تم الاستلام في الموقع</b><table class="qt terms" style="margin-top:4px"><tbody>

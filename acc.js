@@ -91,7 +91,7 @@ async function editMove(mv, type) {
     <div class="field"><label>${L('مرفق (الفاتورة الأصلية…)', 'Attachment (original invoice…)')} ${D.attachment ? `<span class="link" id="mv-att">✔ ${L('فتح', 'open')}</span>` : ''}</label>${ro ? '' : '<input type="file" id="mv-f">'}</div>
     ${mv?.state === 'posted' && inv ? `<p>${L('المدفوع', 'Paid')}: <b class="num">${money(D.amount_paid)}</b> — ${L('المتبقي', 'Residual')}: <b class="num">${money(resid(D))}</b></p>` : ''}`,
     foot: `${!mv || D.state === 'draft' ? `<button class="btn ghost" id="mv-save">${L('حفظ مسودة', 'Save draft')}</button><button class="btn green" id="mv-post">${L('ترحيل', 'Post')}</button>` : ''}
-      ${mv && D.state === 'posted' && inv && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
+      ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' ? `<button class="btn ghost" id="mv-print">🖨 ${L('طباعة الفاتورة الضريبية', 'Print tax invoice')}</button>` : ''}
       ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
   if (D.attachment) $('#mv-att', m.el).onclick = () => downloadPath(D.attachment);
@@ -129,7 +129,7 @@ async function editMove(mv, type) {
       if (jl.some(l => !l.account_id)) return toast(L('اختار الحساب في كل سطر', 'Choose an account on every line'), true); }
     try {
       const f = $('#mv-f', m.el)?.files?.[0]; if (f) D.attachment = (await attachFiles(D.project_no || 'ACC', 'accounts', [f], { kind: 'invoice' }))[0];
-      const row = { move_type: type, journal_id: D.journal_id || null, move_date: D.move_date, due_date: D.due_date, partner_id: D.partner_id, project_no: D.project_no, ref: D.ref, lines: D.lines,
+      const row = { move_type: type, ...(type === 'entry' && !mv ? { manual: true, created_by_name: ME().full_name || null } : {}), journal_id: D.journal_id || null, move_date: D.move_date, due_date: D.due_date, partner_id: D.partner_id, project_no: D.project_no, ref: D.ref, lines: D.lines,
         amount_untaxed: D.amount_untaxed || 0, amount_tax: D.amount_tax || 0, amount_total: D.amount_total || 0, attachment: D.attachment || null, po_id: D.po_id || null,
         retention: D.retention || 0, advance: D.advance || 0, deferred: D.deferred || 0, po_ref: D.po_ref || null, supply_ref: D.supply_ref || null };
       if (post && type === 'out_invoice') { row.issued_at = new Date().toISOString(); row.inv_uuid = row.inv_uuid || (crypto.randomUUID ? crypto.randomUUID() : null); row.qr = zatcaQr(row, await companyInfo()); }

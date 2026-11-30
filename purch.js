@@ -133,7 +133,7 @@ function prForm(h, lines) {
       <div class="field span2"><label>${L('ملاحظات', 'Note')}</label><input id="pf-n" value="${esc(h.note || '')}"></div></div>
     ${cat === 'sheeting' ? `<h3 class="sec">${L('المواصفات (بتتكتب يدوي)', 'Specification (entered manually)')}</h3><div class="form-grid">${SH_PROPS[sub].map(([k, lb, opts]) => `<div class="field"><label>${lb}</label>
         <input data-pp="${k}" value="${esc(P[k] ?? '')}" ${opts ? `list="dl-pp-${k}"` : ''}>${opts ? `<datalist id="dl-pp-${k}">${opts.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}</div>`).join('')}</div>` : ''}
-    <div class="tbl-wrap"><table class="lines pr-lines"><thead><tr><th>#</th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}${cat === 'consumables' || cat === 'sheeting' ? '' : '<th>Note</th>'}<th>📋 ${L('الوصف (أوتوماتيك)', 'Description (auto)')}</th><th>🔑 ${L('الكود', 'Code')}</th><th>${L('وزن الوحدة kg', 'Unit wt kg')}</th><th>${L('الوزن الكلي kg', 'Total kg')}</th><th>🏬 ${L('ستوك رافكو', 'RAFCO stock')}</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="tbl-wrap"><table class="lines pr-lines"><thead><tr><th>#</th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}${cat === 'consumables' || cols.some(c => c[0] === 'note') ? '' : '<th>Note</th>'}<th>📋 ${L('الوصف (أوتوماتيك)', 'Description (auto)')}</th><th>🔑 ${L('الكود', 'Code')}</th><th>${L('وزن الوحدة kg', 'Unit wt kg')}</th><th>${L('الوزن الكلي kg', 'Total kg')}</th><th>🏬 ${L('ستوك رافكو', 'RAFCO stock')}</th><th></th></tr></thead><tbody></tbody></table></div>
     <button class="btn ghost sm" id="pf-add">+ ${L('سطر', 'Line')}</button> <button class="btn ghost sm" id="pf-dup">⧉ ${L('تكرار آخر سطر', 'Duplicate last line')}</button>
     <div id="pf-tot" class="pr-tot"></div>`,
     foot: `${h.id ? `<button class="btn red" id="pf-x">✖ ${L('إلغاء الطلب', 'Cancel request')}</button>` : ''}<button class="btn ghost" id="pf-dr">💾 ${L('حفظ مسودة', 'Save draft')}</button><button class="btn green" id="pf-ok">📤 ${h.id ? 'Release — ' : ''}${L('إرسال للمشتريات', 'Send to procurement')}</button>` });
@@ -141,7 +141,8 @@ function prForm(h, lines) {
   const tb = $('tbody', m.el);
   const dl = (k, opts) => opts ? `list="dl-pr-${cat}-${k}"` : '';
   $('.pr-lines', m.el).insertAdjacentHTML('afterend', cols.filter(c => c[2]).map(([k, , o]) => `<datalist id="dl-pr-${cat}-${k}">${o.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`).join(''));
-  const calc = l => prCalc(cat, l, P, sub);
+  const SHP = cat === 'sheeting' ? (SH_PROPS[sub] || []) : [];   // round 10: header specs = defaults per line, editable per line
+  const calc = l => prCalc(cat, l, SHP.length ? { ...P, ...(l.ov || {}) } : P, sub);
   const autos = (tr, l) => { const c = calc(l), tw = nz(c.unit_wt) * nz(l.qty); const td = $$('td.auto, td.num', tr);
     tr.querySelector('[data-a="d"]').textContent = l.acc ? (l.item || '') : c.descr; tr.querySelector('[data-a="c"]').textContent = c.code || '';
     tr.querySelector('[data-a="u"]').textContent = c.unit_wt == null ? '—' : fmt(c.unit_wt, 2); tr.querySelector('[data-a="t"]').textContent = tw ? fmt(tw, 1) : '';
@@ -150,16 +151,26 @@ function prForm(h, lines) {
     $('#pf-tot', m.el).innerHTML = `${L('عدد البنود', 'Total items')}: <b>${n}</b> — ${L('الوزن الكلي', 'Total weight')}: <b class="num">${fmt(w, 1)} kg</b>${ar ? ` — ${L('المساحة', 'Area')}: <b class="num">${fmt(ar, 2)} m²</b>` : ''}`; };
   const refresh = () => { $$('tr', tb).forEach((tr, i) => autos(tr, D[i])); totals(); };
   const draw = () => {
-    tb.innerHTML = D.map((l, i) => `<tr><td class="num">${i + 1}</td>${cols.map(([k, , o]) => `<td><input data-i="${i}" data-k="${k}" value="${esc(l[k] ?? '')}" ${prListAttr(cat, k, l) || dl(k, o)} class="${['item', 'sub_type', 'note', 'standard'].includes(k) ? '' : 'ltr'}" ${l.acc && k === 'length_mm' ? 'disabled' : ''}></td>`).join('')}
-        ${cat === 'consumables' || cat === 'sheeting' ? '' : `<td><input data-i="${i}" data-k="note" value="${esc(l.note || '')}"></td>`}
+    if (SHP.length) { const hr = $('.pr-lines thead tr', m.el); if (hr && !hr.dataset.shp) { hr.dataset.shp = 1; hr.insertAdjacentHTML('afterbegin', `<th><input type="checkbox" id="pf-sall"></th>`); $('th:nth-child(2)', hr).insertAdjacentHTML('afterend', SHP.map(([, lb]) => `<th class="shp">${esc(lb)}</th>`).join('')); } }
+    tb.innerHTML = D.map((l, i) => `<tr>${SHP.length ? `<td><input type="checkbox" data-sel="${i}" ${l._sel ? 'checked' : ''}></td>` : ''}<td class="num">${i + 1}</td>${SHP.map(([k]) => `<td><input data-ov="${k}" data-i="${i}" class="ltr ${l.ov && l.ov[k] != null ? 'ov' : ''}" style="width:70px" value="${esc(l.ov && l.ov[k] != null ? l.ov[k] : (P[k] ?? ''))}"></td>`).join('')}${cols.map(([k, , o]) => `<td><input data-i="${i}" data-k="${k}" value="${esc(l[k] ?? '')}" ${prListAttr(cat, k, l) || dl(k, o)} class="${['item', 'sub_type', 'note', 'standard'].includes(k) ? '' : 'ltr'}" ${l.acc && k === 'length_mm' ? 'disabled' : ''}></td>`).join('')}
+        ${cat === 'consumables' || cols.some(c => c[0] === 'note') ? '' : `<td><input data-i="${i}" data-k="note" value="${esc(l.note || '')}"></td>`}
         <td class="auto ltr" data-a="d"></td><td class="auto ltr" data-a="c"></td><td class="num" data-a="u"></td><td class="num" data-a="t"></td><td class="stk" data-a="s"></td><td><span class="del-line" data-x="${i}">✕</span></td></tr>`).join('');
     $$('[data-k]', tb).forEach(x => x.oninput = () => { const i = Number(x.dataset.i); D[i][x.dataset.k] = x.value.trim(); if (x.dataset.k === 'qty' && nz(D[i].store_qty) > nz(D[i].qty)) D[i].store_qty = nz(D[i].qty);
       if (x.dataset.k === 'type') { const sz = x.closest('tr').querySelector('[data-k="size"]'); if (sz) { const a = prListAttr(cat, 'size', D[i]); if (a) sz.setAttribute('list', a.match(/list="([^"]+)"/)[1]); } }
       autos(x.closest('tr'), D[i]); totals(); });
     $$('[data-x]', tb).forEach(x => x.onclick = () => { D.splice(Number(x.dataset.x), 1); if (!D.length) D.push({ unit: 'PCS' }); draw(); });
+    $$('[data-ov]', tb).forEach(x => x.oninput = () => { const l = D[Number(x.dataset.i)]; l.ov = l.ov || {}; l.ov[x.dataset.ov] = x.value.trim(); x.classList.add('ov'); autos(x.closest('tr'), l); totals(); });
+    $$('[data-sel]', tb).forEach(x => x.onchange = () => { D[Number(x.dataset.sel)]._sel = x.checked; });
+    if ($('#pf-sall', m.el)) $('#pf-sall', m.el).onchange = e => { D.forEach(l => { l._sel = e.target.checked; }); $$('[data-sel]', tb).forEach(x => { x.checked = e.target.checked; }); };
     refresh();
   };
-  $$('[data-pp]', m.el).forEach(x => x.oninput = () => { P[x.dataset.pp] = x.value.trim(); refresh(); });
+  $$('[data-pp]', m.el).forEach(x => x.oninput = () => { P[x.dataset.pp] = x.value.trim(); if (SHP.length) draw(); else refresh(); });
+  if (SHP.length) { $('.pr-lines', m.el).closest('.tbl-wrap').insertAdjacentHTML('beforebegin', `<div class="sh-bulk" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0">
+      <span class="muted">${L('المواصفات فوق = ديفولت لكل السطور. غيّر لسطور محددة:', 'Specs above = default for every line. Change for selected lines:')}</span><select id="pf-bk">${SHP.map(([k, lb]) => `<option value="${k}">${esc(lb)}</option>`).join('')}</select>
+      <input id="pf-bv" class="ltr" style="width:110px"><button class="btn ghost sm" type="button" id="pf-ba">${L('طبّق على المحدد', 'Apply to selected')}</button><button class="btn ghost sm" type="button" id="pf-br">↺ ${L('رجّع المحدد للديفولت', 'Reset selected to default')}</button></div>`);
+    $('#pf-ba', m.el).onclick = () => { const k = $('#pf-bk', m.el).value, v = $('#pf-bv', m.el).value.trim(), sel = D.filter(l => l._sel); if (!sel.length) return toast(L('حدد سطور الأول', 'Select lines first'), true); sel.forEach(l => { l.ov = l.ov || {}; l.ov[k] = v; }); draw(); };
+    $('#pf-br', m.el).onclick = () => { D.filter(l => l._sel).forEach(l => { delete l.ov; }); draw(); };
+    $('.form-grid', m.el).insertAdjacentHTML('beforeend', `<div class="field"><label>${L('مكان التوريد', 'Deliver to')}</label><select id="pf-to"><option value="site" ${h.deliver_to !== 'factory' ? 'selected' : ''}>${L('الموقع', 'Site')}</option><option value="factory" ${h.deliver_to === 'factory' ? 'selected' : ''}>${L('المصنع', 'Factory')}</option></select></div>`); }
   draw();
   $('#pf-add', m.el).onclick = () => { D.push({ unit: D[D.length - 1]?.unit || 'PCS' }); draw(); };
   $('#pf-dup', m.el).onclick = () => { D.push({ ...D[D.length - 1] }); draw(); };
@@ -170,7 +181,7 @@ function prForm(h, lines) {
     $$('.modal-f .btn', m.el).forEach(b => b.disabled = true);
     try {
       const pr = await savePR({ id: h.id || null, project_no: pno, category: cat, sub: sub || null, dept: $('#pf-dept', m.el).value, required_date: $('#pf-d', m.el).value || null, note: $('#pf-n', m.el).value.trim() || null,
-        props: cat === 'sheeting' || h.props ? P : null, source_file: h.source_file || null, nest_id: h.nest_id || null, deliver_to: h.deliver_to || (cat === 'sheeting' ? 'site' : 'factory'), rent: !!h.rent, rent_days: h.rent_days || null, spec: h.spec || null, status }, rows.map(l => ({ l, c: calc(l) })));
+        props: cat === 'sheeting' || h.props ? P : null, source_file: h.source_file || null, nest_id: h.nest_id || null, deliver_to: $('#pf-to', m.el)?.value || h.deliver_to || (cat === 'sheeting' ? 'site' : 'factory'), rent: !!h.rent, rent_days: h.rent_days || null, spec: h.spec || null, status }, rows.map(l => ({ l, c: calc(l) })));
       m.close(); toast(status === 'draft' ? `${pr.pr_no} 💾 ${L('اتحفظ مسودة', 'saved as draft')}` : `${pr.pr_no} ✔ ${L('اتبعت للمشتريات', 'sent to procurement')}`); h.after && h.after(pr); refreshInbox();
     } catch (e) { fail(e); $$('.modal-f .btn', m.el).forEach(b => b.disabled = false); }
   };

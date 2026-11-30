@@ -9,7 +9,9 @@
     version: async () => { if (!ver) { try { ver = (await (await fetch('version.json', { cache: 'no-store' })).json()).ui + ' (web)'; } catch (e) { ver = 'web'; } } return ver; },
     shellVersion: async () => 'web',
     print: async () => { window.print(); return true; },
-    pdf: async (name) => { const t = document.title; document.title = (name || 'RAFCO').replace(/\.pdf$/i, ''); window.print(); document.title = t; return name; }
+    pdf: async (name) => { const t = document.title; document.title = (name || 'RAFCO').replace(/\.pdf$/i, '');   // the saved PDF takes the page title (iPhone / Safari print is async → restore after printing)
+      let done = false; const back = () => { if (done) return; done = true; document.title = t; window.removeEventListener('afterprint', back); };
+      window.addEventListener('afterprint', back); window.print(); setTimeout(back, 120000); return name; }
   };
   // update notice: checks when the app is opened / brought back to the screen, and every 5 minutes
   let first = null;

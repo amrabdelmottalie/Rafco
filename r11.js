@@ -96,7 +96,10 @@ const termsField = (v = '') => `<div class="field span2"><label>${L('الشرو�
 // ---------- PR → PO (lines from the PR; supplier, prices, discount, terms) ----------
 prToPo = async function (pr, lines, stock = {}) {
   await reloadSuppliers(); const lim = await poLimit();
-  const D = lines.map(l => ({ l, qty: Math.max(0, nz(l.ordered) - nz(l.store_qty)), price: '' }));
+  const D = lines.map(l => ({ l, qty: Math.max(0, nz(l.ordered) - nz(l.store_qty)), price: '', auto: true }));
+  const PL = await fetchAll(() => S.sb.from('price_list').select('*')).catch(() => []), PT = [];   // round 10: price list + instalments
+  const plPrice = (code, sid) => { const c = PL.filter(x => x.code === code); const r = c.find(x => sid && x.supplier_id === sid) || c.find(x => !x.supplier_id) || c.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0]; return r ? nz(r.price) : ''; };
+  const fillPrices = () => { const sid = Number($('#tp-s', m.el)?.value) || null; D.forEach(d => { if (d.auto && !d.sub) d.price = plPrice(d.l.code, sid); }); };
   const priceBasis = pr.category === 'plates' || pr.category === 'hot_rolled';
   if (!D.some(d => d.qty > 0)) {
     if (await confirmBox(L('كل بنود الطلب ده متغطية من مخزن رافكو — مفيش حاجة تتشترى. أقفل الطلب Done؟', 'Every line of this request is covered from RAFCO stock — nothing to buy. Close the request as Done?'))) {
@@ -110,7 +113,7 @@ prToPo = async function (pr, lines, stock = {}) {
       <div class="field"><label>${L('مكان التسليم', 'Delivery place')}</label><input id="tp-pl" value="${esc(pr.deliver_to === 'site' ? (pname(pr.project_no) || pr.project_no) + ' — SITE' : 'RAFCO Factory – Dammam')}"></div>
       ${priceBasis ? `<div class="field"><label>${L('التسعير', 'Price basis')}</label><select id="tp-b"><option value="pc">${L('بالقطعة', 'Per piece')}</option><option value="t">${L('بالطن', 'Per ton')}</option></select></div>` : ''}
       <div class="field"><label>${L('خصم المورد %', 'Supplier discount %')}</label><input type="number" step="0.01" min="0" max="100" id="tp-d" value="0"></div>
-      ${termsField('')}</div>
+      ${termsField('')}<div class="field span2"><label>💳 ${L('الدفعات (اختياري — المجموع 100%)', 'Instalments (optional — total 100%)')}</label><div id="tp-pt"></div></div></div>
     <div class="tbl-wrap"><table class="lines"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>${L('المطلوب', 'Ordered')}</th><th>${L('من المخزن', 'From stock')}</th><th>${L('الكمية للشراء', 'Qty to buy')}</th><th>${L('الوحدة', 'Unit')}</th><th>${L('الوزن kg', 'Weight kg')}</th><th id="tp-ph">${L('سعر الوحدة', 'Unit price')}</th><th>${L('الإجمالي', 'Amount')}</th></tr></thead><tbody></tbody></table></div>
     <div id="tp-tot" class="pr-tot"></div><div id="tp-need" class="muted"></div>`, foot: `<button class="btn green" id="tp-ok">✔ ${L('إصدار أمر الشراء (Draft للاعتماد)', 'Issue the purchase order (Draft for approval)')}</button>` });
   const tb = $('tbody', m.el), basis = () => $('#tp-b', m.el)?.value || 'pc';
@@ -118,20 +121,23 @@ prToPo = async function (pr, lines, stock = {}) {
   const tots = () => poTotals(D.reduce((a, d) => a + amt(d), 0), $('#tp-d', m.el).value, 15);
   const draw = () => {
     $('#tp-ph', m.el).textContent = basis() === 't' ? L('السعر / طن', 'Price / ton') : L('سعر الوحدة', 'Unit price');
-    tb.innerHTML = D.map((d, i) => `<tr class="${d.qty > 0 ? '' : 'muted'}"><td>${i + 1}</td><td class="ltr">${esc(d.l.descr || '')}${stock[d.l.code] ? ` <span class="pill gray">${L('في المخزن', 'in store')} ${fmt(stock[d.l.code])}</span>` : ''}</td>
+    tb.innerHTML = D.map((d, i) => `<tr class="${d.qty > 0 ? '' : 'muted'}"><td>${i + 1}</td><td class="ltr">${d.sub ? `<s class="muted">${esc(d.l.descr || '')}</s><br><b>${esc(d.sub.descr)}</b> <span class="pill ret">⇄ ${L('مستني مدير المشروع', 'waiting for the PM')}</span>` : esc(d.l.descr || '')} ${d.qty > 0 ? `<span class="link" data-sub="${i}" title="Substitute">⇄</span>` : ''}${stock[d.l.code] ? ` <span class="pill gray">${L('في المخزن', 'in store')} ${fmt(stock[d.l.code])}</span>` : ''}</td>
       <td class="num">${fmt(d.l.ordered)}</td><td class="num">${nz(d.l.store_qty) ? fmt(d.l.store_qty) : ''}</td><td class="num"><b>${fmt(d.qty)}</b></td><td>${esc(d.l.unit || '')}</td><td class="num">${d.l.unit_wt == null ? '' : fmt(nz(d.l.unit_wt) * d.qty, 1)}</td>
-      <td>${d.qty > 0 ? `<input type="number" step="0.01" data-pr="${i}" value="${esc(d.price)}" style="width:110px">` : `<span class="muted">${L('من المخزن', 'from stock')}</span>`}</td><td class="num">${d.qty > 0 ? money(amt(d)) : ''}</td></tr>`).join('');
-    $$('[data-pr]', tb).forEach(x => x.onchange = () => { D[Number(x.dataset.pr)].price = x.value; draw(); });
+      <td>${d.qty > 0 ? `<input type="number" step="0.01" data-pr="${i}" value="${esc(d.price)}" style="width:110px" title="${d.auto && d.price !== '' ? L('من قايمة الأسعار', 'from the price list') : ''}">` : `<span class="muted">${L('من المخزن', 'from stock')}</span>`}</td><td class="num">${d.qty > 0 ? money(amt(d)) : ''}</td></tr>`).join('');
+    $$('[data-pr]', tb).forEach(x => x.onchange = () => { const d = D[Number(x.dataset.pr)]; d.price = x.value; d.auto = false; draw(); });
+    $$('[data-sub]', tb).forEach(x => x.onclick = () => subLine(D[Number(x.dataset.sub)], draw));
     const t = tots(); $('#tp-tot', m.el).innerHTML = poTotalsHtml(t);
     $('#tp-need', m.el).textContent = t.net > 0 ? `✍ ${L('هيروح للاعتماد عند', 'Goes for approval to')} ${NEED_AR[poNeedOf(t.net, lim)]} (${L('الحد', 'limit')} ${money(lim)} SAR ${L('بعد الخصم وقبل الضريبة', 'after discount, before VAT')})` : '';
   };
-  draw(); if ($('#tp-b', m.el)) $('#tp-b', m.el).onchange = draw; $('#tp-d', m.el).oninput = draw;
+  fillPrices(); draw(); if ($('#tp-b', m.el)) $('#tp-b', m.el).onchange = draw; $('#tp-d', m.el).oninput = draw; $('#tp-s', m.el).addEventListener('change', () => { fillPrices(); draw(); });
+  if (typeof payTermsEditor === 'function') payTermsEditor($('#tp-pt', m.el), PT);
   $('#tp-ns', m.el).onclick = () => editSupplier(null, async () => { await reloadSuppliers(); $('#tp-s', m.el).innerHTML = supplierOptions(S.suppliers[S.suppliers.length - 1]?.id); });
   $('#tp-ok', m.el).onclick = async () => {
     const sid = Number($('#tp-s', m.el).value), term = $('#tp-t', m.el).value, pct = nz($('#tp-d', m.el).value);
     if (!sid) return toast(L('اختار المورد', 'Choose the supplier'), true); if (!term) return toast(L('اختار شروط الدفع (الديو)', 'Choose the payment terms (due)'), true);
     if (pct < 0 || pct >= 100) return toast(L('الخصم لازم يكون بين 0 و 100%', 'Discount must be between 0 and 100%'), true);
     if (D.some(d => d.qty > 0 && !(nz(d.price) > 0))) return toast(L('اكتب سعر كل بند', 'Enter a price for every line'), true);
+    const PT2 = PT.filter(x => nz(x.pct) > 0); if (PT2.length && Math.abs(PT2.reduce((a, x) => a + nz(x.pct), 0) - 100) > 0.01) return toast(L('مجموع نسب الدفعات لازم يبقى 100%', 'Instalments must total 100%'), true);
     $('#tp-ok', m.el).disabled = true;
     try {
       const t = tots(), need = poNeedOf(t.net, lim);
@@ -139,12 +145,18 @@ prToPo = async function (pr, lines, stock = {}) {
       const { data: po, error } = await S.sb.from('purchase_orders').insert({ po_no: no, po_date: today(), supplier_id: sid, project_no: pr.project_no, pr_no: pr.pr_no, pr_id: pr.id, category: pr.category,
         required_date: $('#tp-eta', m.el).value || null, eta: $('#tp-eta', m.el).value || null, payment_term: term, due_days: PAY_TERMS[term][1], payment_terms: PAY_TERMS[term][0],
         delivery_place: $('#tp-pl', m.el).value.trim() || null, vat_pct: 15, discount_pct: pct, discount: t.disc, terms: $('#po-terms', m.el).value.trim() || null, appr_need: need,
-        status: 'draft', issued_by_name: ME().full_name || ME().email, deliver_to: pr.deliver_to || 'factory', rent: !!pr.rent, rent_days: pr.rent_days || null }).select().single(); if (error) throw error;
-      const pl = D.filter(d => d.qty > 0).map((d, i) => ({ po_id: po.id, sort: i, pr_line_id: d.l.id, type: d.l.type, grade: d.l.grade, thk: d.l.thk, size: d.l.size, length: d.l.length, code: d.l.code, descr: d.l.descr,
+        status: 'draft', issued_by_name: ME().full_name || ME().email, deliver_to: pr.deliver_to || 'factory', rent: !!pr.rent, rent_days: pr.rent_days || null,
+        pay_terms: PT2.length ? PT2 : null, ...(PT2.length ? { payment_terms: PT2.map(x => `${fmt(x.pct, 0)}% ${x.text || ''}`.trim()).join(' / ') } : {}) }).select().single(); if (error) throw error;
+      const pl = D.filter(d => d.qty > 0).map((d, i) => ({ po_id: po.id, sort: i, pr_line_id: d.l.id, type: d.l.type, grade: d.l.grade, thk: d.l.thk, size: d.l.size, length: d.l.length, code: d.sub ? (d.sub.code || null) : d.l.code, descr: d.sub ? d.sub.descr : d.l.descr,
+        ...(d.sub ? { sub_status: 'pending', sub_from: d.l.descr || d.l.code, sub_reason: d.sub.reason, sub_by_name: myName() } : {}),
         unit: d.l.unit || 'pcs', qty: d.qty, unit_price: basis() === 't' ? Math.round(nz(d.price) * nz(d.l.unit_wt) / 1000 * 100) / 100 : nz(d.price), unit_wt: d.l.unit_wt, attrs: d.l.attrs }));
       const { error: e2 } = await S.sb.from('po_lines').insert(pl); if (e2) { await S.sb.from('purchase_orders').delete().eq('id', po.id); throw e2; }
       await S.sb.from('purchase_requests').update({ status: 'po' }).eq('id', pr.id);
-      await logEvent({ pcode: pr.project_no }, 'note', `${pr.pr_no} → ${no} (Draft)`); await poNotifyApprover(po, need, t.net);
+      await logEvent({ pcode: pr.project_no }, 'note', `${pr.pr_no} → ${no} (Draft)`);
+      const subs = D.filter(d => d.qty > 0 && d.sub);
+      for (const d of subs) { await notify(['pm'], `⇄ ${no} / ${pr.pr_no}: ${L('البند', 'item')} "${d.l.descr || d.l.code}" ${L('هيتغير لـ', 'to be changed to')} "${d.sub.descr}" — ${d.sub.reason} — ${L('وافق أو ارفض', 'approve or reject')}`, { project_no: pr.project_no, kind: 'po_sub', ref: po.id });
+        await logEvent({ pcode: pr.project_no }, 'note', `⇄ ${pr.pr_no} ${no}: ${d.l.descr || d.l.code} → ${d.sub.descr} — ${d.sub.reason} (${myName()})`); }
+      if (!subs.length) await poNotifyApprover(po, need, t.net);
       m.close(); toast(`${no} — Draft ✔ ${L('راح للاعتماد عند', 'sent for approval to')} ${NEED_AR[need]}`); refreshInbox(); openPo(po.id);
     } catch (e) { fail(e); $('#tp-ok', m.el).disabled = false; }
   };
@@ -288,7 +300,7 @@ poPdf = async function (p, lines) {
       ${t.pct ? `<tr><td colspan="7" class="r">Discount ${fmt(t.pct, 2)}%</td><td class="r">- ${m2(t.disc)}</td></tr><tr><td colspan="7" class="r">Total after discount</td><td class="r">${m2(t.net)}</td></tr>` : ''}
       <tr><td colspan="7" class="r">VAT ${fmt(p.vat_pct)}%</td><td class="r">${m2(t.vat)}</td></tr>
       <tr class="tot"><td colspan="7" class="r">Grand Total (SAR)</td><td class="r">${m2(t.total)}</td></tr></tfoot></table>
-    <table class="qt terms keep-next" style="margin-top:8px"><tbody><tr><td class="lbl">Payment Terms / الدفع</td><td><b>${e(p.payment_terms || '')}</b>${due ? ' — Due: ' + e(due) : ''}</td></tr>
+    <table class="qt terms keep-next" style="margin-top:8px"><tbody><tr><td class="lbl">Payment Terms / الدفع</td><td>${(p.pay_terms || []).length ? (p.pay_terms || []).map((x, i) => `<div><b>${i + 1}.</b> ${fmt(x.pct, 2)}% — ${e(x.text)} <span style="float:right">${m2(t.total * nz(x.pct) / 100)}</span></div>`).join('') : `<b>${e(p.payment_terms || '')}</b>${due ? ' — Due: ' + e(due) : ''}`}</td></tr>
       ${p.delivery_terms ? `<tr><td class="lbl">Delivery Terms</td><td>${e(p.delivery_terms)}</td></tr>` : ''}${p.notes ? `<tr><td class="lbl">Notes</td><td>${e(p.notes)}</td></tr>` : ''}</tbody></table>
     <h3 class="po-th">TERMS &amp; CONDITIONS — الشروط والأحكام</h3>
     ${[...terms, ...std].map((x, i) => `<div class="po-term" dir="${isAr(x) ? 'rtl' : 'ltr'}"><b>${i + 1}.</b> ${e(x)}</div>`).join('')}

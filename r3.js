@@ -572,7 +572,7 @@ fabProject = async function (pno, el, kind = 'assembly') {
       <button class="btn green sm" id="fw-ship">🚚 Ready for shipping</button></div>` : ''}
     <div class="tbl-wrap"><table class="grid fab-t"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Main part')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${FAB_ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}<th>⏱ ${L('ساعات', 'Hours')}</th><th>${L('الحالة', 'Status')}</th></tr></thead><tbody>
     ${asm.map(i => `<tr data-m="${esc(i.mark.toLowerCase())}" class="${i.ready_ship ? 'done-row' : ''}"><td>${can2 && !i.ready_ship ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}${phases.length > 1 ? ` <span class="pill gray">P${i.phase || 1}</span>` : ''}${i.rev_flag ? ` <span class="pill out" title="${esc(i.rev_flag)}">⚠ ${esc(i.rev_flag)}</span>` : ''}</td>
-      <td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>${FAB_ST.map(([k]) => `<td>${ynh(i[k])}${whoCell(wm[i.id]?.[k])}</td>`).join('')}
+      <td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>${FAB_ST.map(([k]) => `<td>${ynh(i[k])}${typeof qcCell === 'function' ? qcCell(i, k) : ''}${whoCell(wm[i.id]?.[k])}</td>`).join('')}
       <td class="num">${fmt(itemHours(wm, i.id), 1)}</td><td>${i.ready_ship ? `<span class="pill in">✔ ${L('خلصت', 'Finished')} — ${i.location === 'site' ? L('في الموقع', 'on site') : i.location === 'transit' ? L('في الطريق', 'in transit') : 'Ready for shipping'}</span>` : fabDone(i) ? `<span class="pill ret">${L('خلصت كل المراحل', 'All stages done')}</span>` : `<span class="muted" style="font-size:11px">${L('فاضل', 'Left')}: ${esc(fabLeft(i).join('، '))}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
   if (!can2) return;
   wireSel(B);
@@ -613,7 +613,8 @@ async function projectFiles(el, pno, stages = ['detailing', 'design']) {
 }
 // design engineers see the detailing files of the same project
 { const _oj = openJob; openJob = async function (j, stage) { await _oj(j, stage);
-    if (stage !== 'design') return; const box = $$('.modal-bg').pop()?.querySelector('.modal-b'); if (!box) return;
+    return;   // round 10: "Detailing files of the project" removed from the design job
+    const box = $$('.modal-bg').pop()?.querySelector('.modal-b'); if (!box) return;
     box.insertAdjacentHTML('beforeend', `<h3 class="sec">📁 ${L('ملفات الديتيلنج للمشروع', 'Detailing files of the project')}</h3><div id="oj-detf"></div>`); projectFiles($('#oj-detf', box), j.project_no, ['detailing']); }; }
 
 // ---------- erection: assemblies + sheeting items (sandwich panel / corrugated / metal deck) ----------
@@ -759,9 +760,13 @@ receivePo = async function (p, lines) {
       const ins = rows.map(({ l, q }) => ({ mv_date: d, voucher: 'اضافه', project_no: p.project_no, pr_no: p.pr_no, supplier: sup?.name || p.supplier_name || null, store, dn, po_inv: p.po_no, po_line_id: l.id,
         type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length, code: l.code, descr: l.descr, unit_wt: l.unit_wt, price: perPiece(l), qty_in: q, qty_out: 0, qty_ret: 0 }));
       const { error } = await S.sb.from('movements').insert(ins); if (error) throw error;
-      const patch = { received_at: new Date().toISOString(), received_by_name: ME().full_name || null };
-      if (f) patch.dn_path = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'dn' }))[0];
-      await S.sb.from('purchase_orders').update(patch).eq('id', p.id);
+      // partial receipt: the PO is "received" only when every line is complete (round 10) — each batch is kept in po_receipts
+      const full = lines.every(l => { const r = rows.find(x => x.l.id === l.id); return nz(l.received) + (r ? r.q : 0) >= nz(l.qty) - 1e-9; });
+      const patch = full ? { received_at: new Date().toISOString(), received_by_name: ME().full_name || null } : {};
+      let dnPath = null; if (f) dnPath = patch.dn_path = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'dn' }))[0];
+      if (Object.keys(patch).length) await S.sb.from('purchase_orders').update(patch).eq('id', p.id);
+      await S.sb.from('po_receipts').insert({ po_id: p.id, rcv_date: d, dn_no: dn, dn_path: dnPath, by_name: ME().full_name || null, site, full,
+        lines: rows.map(({ l, q }) => ({ id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit })) }).then(() => {}, () => {});
       const cat = p.category || pr?.category;
       if (cat === 'sheeting') {          // sheeting → erection items on site (note 6)
         const sub = pr?.sub || 'sheeting';
@@ -775,8 +780,8 @@ receivePo = async function (p, lines) {
           project_no: p.project_no, location: site ? (p.project_no + ' SITE') : 'RAFCO store', po_id: p.id, value: nz(l.unit_price) || null, notes: p.rent ? L('إيجار', 'Rented') + ' ' + (p.rent_days || '') + ' ' + L('يوم', 'days') + ' — ' + (p.supplier_name || '') : null }));
         const { data: cr, error: e3 } = await S.sb.from('custody_items').insert(cs).select(); if (e3) throw e3;
         await S.sb.from('custody_moves').insert((cr || []).map(c => ({ custody_id: c.id, action: 'in', to_name: c.location, project_no: c.project_no, qty: c.qty, notes: p.po_no, by_name: ME().full_name || null }))); }
-      await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('اتستلم', 'received')} — DN ${dn}`);
-      m.close(); toast(L('تم الاستلام ✔', 'Received ✔')); refreshInbox(); openPo(p.id);
+      await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${full ? L('اتستلم بالكامل', 'fully received') : L('استلام جزئي', 'partial receipt')} — DN ${dn}`);
+      m.close(); toast(full ? L('تم الاستلام بالكامل ✔', 'Fully received ✔') : L('استلام جزئي ✔ — أمر الشراء فاضل في الطريق لحد ما يكمل', 'Partial receipt ✔ — the PO stays on the way until complete')); refreshInbox(); openPo(p.id);
     } catch (e) { fail(e); $('#r-ok', m.el).disabled = false; }
   };
 };

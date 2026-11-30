@@ -169,7 +169,7 @@ async function renderEstimation(B, r, blds) {
   function fieldHtml(c, ar, k) {
     const v = eng.get('SUMMARY', c);
     if (k === 'o') return `<div class="ef out"><label>${esc(ar)}</label><b data-v="${c}">${fmtv(v)}</b></div>`;
-    const ro = ed ? '' : 'disabled';
+    const ro = ed && !['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].includes(c) ? '' : 'disabled';   // round 10: fields from Sales are read-only
     if (k === 's') { const o = opts(c) || []; const vs = v == null ? '' : String(v);
       return `<div class="ef"><label>${esc(ar)}</label><select data-a="${c}" ${ro}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
     return `<div class="ef"><label>${esc(ar)}</label><input data-a="${c}" class="${k === 'n' ? 'num' : ''}" value="${esc(v ?? '')}" ${ro}></div>`;
@@ -202,9 +202,9 @@ async function renderEstimation(B, r, blds) {
     B.innerHTML = `<div class="est-top">
         ${ests.map(e => `<button class="btn ${cur && cur.id === e.id ? '' : 'ghost'} sm" data-e="${e.id}">${esc(e.building)} ${e.status === 'approved' ? '✔' : e.status === 'proposed' ? '✨' : ''}</button>`).join('')}
         ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
-        ${ed ? `<button class="btn ai" id="ew-ai">✨ RAFCO AI — ابدأ التسعير</button>` : ''}
+
         ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ موافق — جهّز الكوتيشن</button>` : ''}
-        ${cur ? `<select id="ew-more" class="btn ghost" style="padding:6px"><option value="">⋯</option><option value="sheet">${view === 'sheet' ? 'عرض اللوحات' : 'عرض الشيت كامل'}</option><option value="pricing">أسعار الوحدات (PRICING)</option><option value="xl">تصدير Excel</option>${ed ? '<option value="dup">نسخة من المبنى</option><option value="del">حذف المبنى</option>' : ''}${can.admin() ? '<option value="def">حفظ الأسعار كافتراضية</option>' : ''}</select>` : ''}
+        ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
       ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ RAFCO AI اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
@@ -213,14 +213,16 @@ async function renderEstimation(B, r, blds) {
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
-    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; aiPendingBanner(); }
+    if (ed) { $('#ew-add', B).onclick = addBuilding; aiPendingBanner(); }
     if (!cur) return;
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
-    $('#ew-more', B).onchange = e => { const v = e.target.value; e.target.value = '';
-      if (v === 'sheet') { view = view === 'sheet' ? 'panels' : 'sheet'; draw(); } if (v === 'pricing') { view = 'pricing'; draw(); }
-      if (v === 'xl') exportXl(); if (v === 'dup') duplicate(); if (v === 'del') del(); if (v === 'def') saveDefaults(); };
-    if (view === 'panels') drawPanels(prop); else drawSheet(view === 'pricing' ? 'PRICING' : 'SUMMARY');
-    $('#ew-res', B).innerHTML = resultsHtml();
+    if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
+    // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', 'SUMMARY'], ['pricing', 'PRICING'], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
+    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else drawSheet('PRICING');
+    $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
+    if (view !== 'boq') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
   }
   function drawPanels(prop) {
     const marked = new Set(Object.keys(prop?.inputs || {}).map(k => k.split('!')[1]));
@@ -236,12 +238,12 @@ async function renderEstimation(B, r, blds) {
       cur.inputs = { ...(cur.inputs || {}), [sh + '!' + a1]: num === '' ? null : num };
       dirty = true; $('#ew-dirty', B).textContent = '● تعديلات غير محفوظة';
       $$('[data-v]', B).forEach(td => { td.innerHTML = fmtv(eng.get(sh, td.dataset.v)); });
-      $('#ew-res', B).innerHTML = resultsHtml();
+      const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml();
     }));
   }
   function drawSheet(sh) {
     const T = EST_TEMPLATE, maxRow = T.sheets[sh].length, maxCol = sh === 'SUMMARY' ? 9 : Math.max(...T.sheets[sh].map(x => x.length), ...[...EST_INPUTS[sh]].map(a => Est.parse(a).col + 1));
-    const edit = ed && (sh === 'SUMMARY' || can.admin());
+    const edit = ed;
     let html = `<div style="margin-bottom:6px"><span class="link" id="ew-pan">← رجوع للوحات</span> ${sh === 'PRICING' ? '<span class="muted">— أسعار الوحدات (التعديل هنا للمشروع ده بس؛ "حفظ الأسعار كافتراضية" للمدير)</span>' : ''}</div>
       <div class="tbl-wrap xl" style="max-height:calc(100vh - 330px)"><table class="xlsheet"><thead><tr><th></th>${Array.from({ length: maxCol }, (_, c) => `<th>${Est.colL(c)}</th>`).join('')}</tr></thead><tbody>`;
     for (let r0 = 0; r0 < maxRow; r0++) {
@@ -258,7 +260,7 @@ async function renderEstimation(B, r, blds) {
       if (any) html += `<tr><th>${r0 + 1}</th>${cells.join('')}</tr>`;
     }
     $('#ew-body', B).innerHTML = html + '</tbody></table></div>';
-    $('#ew-pan', B).onclick = () => { view = 'panels'; draw(); };
+    if ($('#ew-pan', B)) $('#ew-pan', B).onclick = () => { view = 'panels'; draw(); };
     wireInputs(sh);
   }
   function open(e) { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); dirty = false; draw(); }

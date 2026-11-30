@@ -27,9 +27,10 @@ const pname = c => (S.projects || []).find(p => p.project_no === c)?.name || '';
 async function attachFiles(pcode, folder, files, extra = {}) {
   const out = [];
   for (const f of files) {
-    S._job = extra.job_id ?? null; let path; try { path = await putFile(pcode, folder, f.name, f); } finally { S._job = null; }
+    const nm = f._rel || f.webkitRelativePath || f.name;   // round 10: folder uploads keep their sub-folders
+    S._job = extra.job_id ?? null; let path; try { path = await putFile(pcode, folder, nm, f); } finally { S._job = null; }
     if (String(path).startsWith('gdrive:')) await S.sb.from('project_files').update(extra).eq('drive_id', path.slice(7));
-    else await S.sb.from('project_files').insert({ pcode, folder, name: f.name, drive_id: 'sb:' + path, size: f.size || null, mime: f.type || null, uploaded_by_name: ME().full_name, ...extra });
+    else await S.sb.from('project_files').insert({ pcode, folder, name: nm, drive_id: 'sb:' + path, size: f.size || null, mime: f.type || null, uploaded_by_name: ME().full_name, ...extra });
     out.push(path);
   }
   return out;
@@ -411,7 +412,7 @@ async function parseTekla(file, kind) {
   const H = raw[hi].map(clean), col = re => H.findIndex(h => re.test(h));
   const out = []; let total = 0, after = false;
   if (kind === 'assembly_list') {
-    const c = { mark: col(/assembly\s*mark/i), qty: col(/^qty/i), desc: col(/description/i), main: col(/main\s*part|profile/i), len: col(/length/i), area: col(/area.*one/i), w: col(/weight.*one/i), wall: col(/weight.*all/i) };
+    const c = { mark: col(/assembly\s*mark/i), qty: col(/^qty/i), desc: col(/description/i), main: col(/main\s*part|profile/i), len: col(/length/i), area: [col(/area.*(one|each|per|single|1)/i), col(/^(surface\s*)?area\b(?!.*(all|total))/i), col(/surface/i)].find(i => i >= 0) ?? -1, aall: col(/area.*(all|total)/i), w: col(/weight.*one/i), wall: col(/weight.*all/i) };   // round 10: any Area header
     for (const r of raw.slice(hi + 1)) {
       const first = clean(r.find(v => clean(v) !== '')); if (!first) continue;
       if (after && /SANDWICH|METAL\s*DECK|CORRUG/i.test(r.map(clean).join(' '))) break;   // sheeting sections → purchase requests, not fabrication items
@@ -419,7 +420,7 @@ async function parseTekla(file, kind) {
       if (after || c.mark < 0 || !clean(r[c.mark]) || !num(r[c.qty])) { const txt = r.map(clean).filter(Boolean); const q = r.map(num).find(n => n > 0);
         if (txt.length && q && !/total/i.test(txt[0])) out.push({ kind: 'bolt', mark: txt.filter(t => isNaN(Number(t))).join(' ').slice(0, 200), qty: q, description: txt.filter(t => isNaN(Number(t))).slice(1).join(' ') || null }); continue; }
       out.push({ kind: 'assembly', mark: clean(r[c.mark]), qty: num(r[c.qty]), description: clean(r[c.desc]) || null, profile: clean(r[c.main]) || null, length_mm: num(r[c.len]) || null,
-        area_m2: num(r[c.area]) || null, weight_kg: num(r[c.w]) || (c.wall >= 0 ? num(r[c.wall]) / Math.max(1, num(r[c.qty])) : null) });
+        area_m2: (c.area >= 0 ? num(r[c.area]) : 0) || (c.aall >= 0 ? num(r[c.aall]) / Math.max(1, num(r[c.qty])) : 0) || null, weight_kg: num(r[c.w]) || (c.wall >= 0 ? num(r[c.wall]) / Math.max(1, num(r[c.qty])) : null) });
     }
   } else {
     const c = { mark: col(/part\s*pos/i), prof: col(/profile/i), qty: col(/^no\.?$|^qty/i), mat: col(/material/i), len: col(/length/i), area: col(/area/i), w: col(/weight/i) };

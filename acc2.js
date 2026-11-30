@@ -58,7 +58,7 @@ async function printTaxInvoice(mv) {
       <tr><td class="v">${n2(mv.advance)}</td><td></td><td class="k ar">دفعات مقدمه</td></tr><tr><td class="v">${n2(mv.amount_tax)}</td><td class="k">VAT ( %15 )</td><td class="k ar">ضريبة القيمة المضافة</td></tr>
       <tr class="tot"><td class="v">${n2(due)} <span class="words">${e(amountWordsAr(due))}</span></td><td class="k">Balance Due</td><td class="k ar">الاجمالي النهائي</td></tr></table>
     <div class="ti-qr">${qrSvg(qr, 3)}</div>
-    <div class="ti-sign"><div>دفعات مقدمة<br><b>Received By</b></div><div>توقيع البائع<br><b>Saler Signture</b></div></div></div>`, `فاتورة_${mv.name}.pdf`, { lh: false, cls: 'inv' });
+    <div class="ti-sign"><div>دفعات مقدمة<br><b>Received By</b></div><div>توقيع البائع<br><b>Saler Signture</b></div></div></div>`, `${mv.name} - ${String(pt.name || pt.name_ar || '').replace(/[\\/:*?"<>|]+/g, ' ').trim()}.pdf`, { lh: false, cls: 'inv' });
 }
 
 // ---------------- partner card with the national address ----------------

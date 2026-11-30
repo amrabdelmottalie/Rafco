@@ -38,7 +38,7 @@ async function pageSalesDash() {
   rows.forEach(r => { const k = r.engineer || '—'; const e = byEng[k] = byEng[k] || { engineer: k, total: 0, open: 0, quoted: 0, won: 0, won_val: 0 };
     e.total++; if (OPEN_ST.includes(r.status)) { e.open++; e.quoted += nz(r.last_total); } if (r.status === 'won') { e.won++; e.won_val += nz(r.last_total); } });
   const bySt = Object.keys(RFQ_ST).map(s => ({ s, n: rows.filter(r => r.status === s).length, v: rows.filter(r => r.status === s).reduce((a, r) => a + nz(r.last_total), 0) }));
-  $('#page').innerHTML = `<div class="page-head"><h1>لوحة المبيعات</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="d-new">+ أوردر جديد</button>' : ''}</div>
+  $('#page').innerHTML = `<div class="page-head"><h1>لوحة المبيعات</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="d-new">+ New order</button>' : ''}</div>
     <div class="kpis">
       <div class="kpi"><div class="v">${open.length}</div><div class="l">طلبات مفتوحة</div></div>
       <div class="kpi"><div class="v">${fmt(quotedVal, 0)}</div><div class="l">قيمة العروض المفتوحة SAR</div></div>
@@ -51,7 +51,7 @@ async function pageSalesDash() {
       <div><h3 class="sec">حسب المهندس</h3><div id="d-eng"></div></div>
     </div>
     <h3 class="sec">مواعيد التسليم القريبة</h3><div id="d-due"></div>`;
-  grid($('#d-st'), { cols: [{ key: 's', label: 'الحالة', f: r => stPill(r.s) }, { key: 'n', label: 'العدد', num: true, sum: true }, { key: 'v', label: 'القيمة SAR', num: true, sum: true }], rows: bySt, footer: true });
+  grid($('#d-st'), { cols: [{ key: 's', label: 'الحالة', f: r => stPill(r.s) }, { key: 'n', label: 'العدد', num: true, sum: true }, { key: 'v', label: 'القيمة SAR', num: true, sum: true }], rows: bySt, footer: true, onRow: r => { S._rfqSt = r.s; go('rfqs'); } });
   grid($('#d-eng'), { cols: [{ key: 'engineer', label: 'المهندس' }, { key: 'total', label: 'الطلبات', num: true, sum: true }, { key: 'open', label: 'مفتوح', num: true, sum: true },
     { key: 'quoted', label: 'قيمة مفتوحة', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }], rows: Object.values(byEng), sortKey: 'total', sortDesc: true });
   grid($('#d-due'), { cols: rfqCols().slice(0, 9), rows: due, onRow: r => openRfq(r.id), footer: false });
@@ -84,13 +84,14 @@ async function pageRfqs() {
   const all = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
   const engs = [...new Set(all.map(r => r.engineer).filter(Boolean))].sort(), by = [...new Set(all.map(r => r.created_by_name).filter(Boolean))].sort();
   $('#page').innerHTML = `<div class="page-head"><h1>الأوردرات</h1><div class="grow"></div>
-      ${can.sales() ? '<button class="btn green" id="r-new">+ أوردر جديد</button>' : ''}<button class="btn ghost" id="r-xl">تصدير Excel</button></div>
+      ${can.sales() ? '<button class="btn green" id="r-new">+ New order</button>' : ''}<button class="btn ghost" id="r-xl">تصدير Excel</button></div>
     <div class="filters">
       <div><label>الحالة</label><select id="f-st"><option value="open">المفتوحة</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <div><label>المهندس</label><select id="f-eng"><option value="">الكل</option>${engs.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
       <div><label>أنشأه</label><select id="f-ser"><option value="">الكل</option><option value="__me">أوردراتي أنا</option>${by.map(s => `<option>${esc(s)}</option>`).join('')}</select></div>
       <div><label>بحث (رقم المشروع، عميل، مشروع، موقع)</label><input type="search" id="f-q"></div>
     </div><div id="r-grid"></div>`;
+  if (S._rfqSt != null) { $('#f-st').value = S._rfqSt; S._rfqSt = null; }   // round 10: from the dashboard "By status"
   const cols = rfqCols();
   const g = grid($('#r-grid'), { cols, rows: [], onRow: r => openRfq(r.id) });
   let cur = [];
@@ -158,7 +159,7 @@ async function openRfq(id, tab = 'info') {
     <div class="muted" style="margin:-8px 0 8px">${L('أنشأه', 'Created by')}: <b>${esc(r.created_by_name || '—')}</b> — ${esc(r.client_name || '')} — ${esc(r.location || '')} ${r.engineer ? '— م. ' + esc(r.engineer) : ''} ${r.due_date ? '— التسليم: <span class="ltr">' + esc(r.due_date) + '</span>' : ''}</div>
     <div class="flowbar">${flowSteps(r.status)}<div class="grow"></div>${flowActions(r)}</div>
     ${inSales && ['new', 'estimating', 'hold'].includes(r.status) ? `<div class="msg wait">⏳ ${r.status === 'new' ? L('الأوردر اتبعت للاستيميشن — في انتظار مهندس التسعير يستلمه', 'Sent to Estimation — waiting for the estimator') : r.status === 'hold' ? L('الأوردر معلّق', 'On hold') : L('جاري التسعير عند الاستيميشن — هيوصلك العرض PDF أول ما يتصدر', 'Being priced by Estimation — you will get the PDF when it is released')}</div>` : ''}
-    <div class="tabs"><a data-t="info">Project Charter</a><a data-t="files">الملفات</a>${inSales ? '<a data-t="quotes">عروض الأسعار</a>' : `<a data-t="est">الاستيميشن</a>${lines.length ? '<a data-t="old">بنود قديمة</a>' : ''}<a data-t="quotes">عروض الأسعار</a>`}<a data-t="tl">السجل</a></div>
+    <div class="tabs"><a data-t="info">Project Charter</a><a data-t="files">Folders</a>${inSales ? '<a data-t="quotes">Quotation</a>' : `<a data-t="est">Estimation</a>${lines.length ? '<a data-t="old">بنود قديمة</a>' : ''}<a data-t="quotes">Quotation</a>`}<a data-t="tl">History</a></div>
     ${fromEng ? '<div id="w-cb"></div>' : ''}
     <div id="w-body"></div>`;
   $('#w-back').onclick = () => go(fromEng ? 'estim' : 'rfqs');
@@ -171,7 +172,7 @@ async function openRfq(id, tab = 'info') {
     const safe = p => Promise.resolve(p).catch(e => { fail(e); B.innerHTML = `<div class="empty">${esc(e.message || e)}</div>`; });
     if (t === 'info') { if (r.charter?.buildings) { B.innerHTML = `<div class="card">${can.sales() ? '<div style="text-align:end"><button class="btn ghost" id="i-edch">تعديل الـ Charter</button></div>' : ''}${charterView(r)}</div>`;
         const e = $('#i-edch', B); if (e) e.onclick = () => editCharter(r); } else tabInfo(B, r); }
-    if (t === 'files') safe(filesPanel(B, r.pcode, { canUpload: inSales && can.sales() }));
+    if (t === 'files') safe(typeof rfqFolders === 'function' ? rfqFolders(B, r, inSales && can.sales()) : filesPanel(B, r.pcode, { canUpload: inSales && can.sales() }));
     if (t === 'est') safe(renderEstimation(B, r, blds));
     if (t === 'old') tabEstimation(B, r, blds, lines);
     if (t === 'quotes') safe(inSales ? tabReleasedQuotes(B, r) : tabWordQuotes(B, r, blds, quotes));
@@ -202,6 +203,9 @@ function tabInfo(B, r) {
   $('#i-del', B).onclick = async () => {
     if (!(await confirmBox(`حذف ${(r.pcode || r.job_no)} بكل الاستيميشن وعروض الأسعار؟`))) return;
     const { error } = await S.sb.from('rfqs').delete().eq('id', r.id); if (error) return fail(error.code === '23503' ? 'لا يمكن الحذف: الطلب مرتبط بمشروع' : error);
+    // round 10: the order's files go with it (the number is never used again)
+    try { const pc = r.pcode || r.job_no; for (const f of ['rfq', 'estimation', 'quotation', 'contract', 'project']) { const { data } = await PF().list(`${pc}/${f}`, { limit: 1000 }); const ps = (data || []).filter(x => x.id).map(x => `${pc}/${f}/${x.name}`); if (ps.length) await PF().remove(ps); }
+      await S.sb.from('project_files').delete().eq('pcode', pc); } catch (e) { console.warn(e); }
     toast('تم الحذف'); go('rfqs');
   };
 }

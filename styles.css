@@ -583,3 +583,42 @@ ol.po-terms-l { margin: 6px 0; padding-inline-start: 22px; line-height: 1.6; }
 .pgdoc .sign2, .pgdoc .sign3 { align-items: stretch; margin-top: 22px; }
 .pgdoc .sign2 > div, .pgdoc .sign3 > div { display: flex; flex-direction: column; }
 .pgdoc .sign2 .sl, .pgdoc .sign3 > div::after { margin-top: auto; height: 38px; }
+
+/* ---------- round 10 ---------- */
+nav { overflow-y: auto; overflow-x: hidden; min-height: 0; max-height: 100vh; }          /* the blue sidebar scrolls as one piece (no white bottom) */
+nav > * { flex-shrink: 0; }
+nav .spacer { flex: 1 0 8px; }
+.ov { background: #fff7d6 !important; }
+.flt-row th { padding: 2px 3px !important; background: #f3f5fa; }
+.flt-row input.flt { width: 100%; min-width: 50px; padding: 3px 5px; font-size: 11.5px; border: 1px solid var(--line); border-radius: 5px; }
+.flt-bar { display: flex; gap: 10px; align-items: center; margin: 4px 0; }
+.qc-ok { color: #15803d; font-size: 11px; } .qc-rej { color: #b91c1c; font-size: 11px; font-weight: 600; } .qc-p { color: #a16207; font-size: 11px; }
+.job-timer { display: block; margin-bottom: 8px; } .job-timer .num { font-size: 17px; }
+.fv { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.fv-h { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #f3f5fa; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.fv-list { max-height: 420px; overflow: auto; }
+.fv-i { display: flex; gap: 8px; align-items: center; padding: 7px 12px; border-bottom: 1px solid #eef0f5; cursor: default; user-select: none; }
+.fv-i:hover { background: #f8fafc; } .fv-i.dir { cursor: pointer; } .fv-i .grow, .fv-i span.grow { flex: 1; }
+.fv-tiles { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; } .fv-tile { cursor: pointer; min-width: 170px; } .fv-tile.active { outline: 2px solid var(--navy); }
+.est-tabs { display: flex; gap: 0; border-top: 2px solid var(--navy); margin-top: 6px; }
+.est-tabs a { padding: 8px 22px; cursor: pointer; border: 1px solid var(--line); border-top: 0; background: #f3f5fa; font-weight: 600; }
+.est-tabs a.active { background: #fff; color: var(--navy); border-bottom: 3px solid var(--red); }
+.est-sum .res-card { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.est-sum .res-card table.res { width: auto; }
+.chk-bad { border-color: #dc2626 !important; background: #fef2f2 !important; }
+.chk-note { color: #b91c1c; font-size: 12px; margin-top: 3px; } .chk-note .btn { margin-top: 3px; }
+.qprev { background: #fff; color: #111; padding: 6px; } .qprev h3 { margin: 12px 0 4px; color: var(--navy); } .qprev .qp-b { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
+.qprev table.qt { width: 100%; border-collapse: collapse; } .qprev table.qt td, .qprev table.qt th { border: 1px solid #cbd5e1; padding: 4px 6px; font-size: 12px; vertical-align: top; }
+.qprev .r { text-align: right; } .qprev .c { text-align: center; } .qprev .lbl { background: #f1f5f9; font-weight: 600; }
+.inv-view { max-height: 70vh; overflow: auto; background: #fff; }
+.due-pill { margin-inline-start: 10px; align-self: center; }
+.je { padding: 8px 10px; margin-bottom: 8px; } .je-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
+.dn-loc { display: flex; gap: 10px; align-items: center; margin-top: 8px; border: 1px solid #cbd5e1; padding: 6px; }
+.tm-sq { margin-bottom: 4px; width: 100%; }
+.mail { display: grid; grid-template-columns: 190px 340px 1fr; height: calc(100vh - 150px); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.mail .mf { border-inline-end: 1px solid var(--line); overflow: auto; background: #f8fafc; } .mail .mf a { display: flex; justify-content: space-between; padding: 8px 12px; cursor: pointer; color: var(--text); }
+.mail .mf a.active { background: #e2e8f0; font-weight: 700; } .mail .ml { border-inline-end: 1px solid var(--line); overflow: auto; } .mail .mv { overflow: auto; padding: 12px; }
+.mail .mi { padding: 8px 10px; border-bottom: 1px solid #eef0f5; cursor: pointer; } .mail .mi.unread b { color: var(--navy); } .mail .mi.unread { background: #f8fbff; } .mail .mi.active { background: #e2e8f0; }
+.mail .mi .s { font-size: 12px; color: #475569; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 900px) { .mail { grid-template-columns: 1fr; height: auto; } .mail .mf { display: flex; overflow-x: auto; } }

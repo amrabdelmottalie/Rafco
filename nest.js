@@ -79,6 +79,49 @@ function maxRects(W, H) {
     used.push(n); };
   return { fit, place, used };
 }
+
+// ---------------- round 10: pair non-rectangular copies (trapezoids, tapered strips, stiffener triangles) rotated 180° ----------------
+function segDist(a, b, c, d) {   // distance between segments ab and cd (0 if they cross)
+  const cr = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const d1 = cr(a, b, c), d2 = cr(a, b, d), d3 = cr(c, d, a), d4 = cr(c, d, b);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  const pd = (p, u, v) => { const dx = v[0] - u[0], dy = v[1] - u[1], L2 = dx * dx + dy * dy; let t = L2 ? ((p[0] - u[0]) * dx + (p[1] - u[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t)); const x = u[0] + t * dx - p[0], y = u[1] + t * dy - p[1]; return Math.sqrt(x * x + y * y); };
+  return Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b));
+}
+function inPoly(pt, poly) { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+function polyGap(A, B) { if (inPoly(A[0], B) || inPoly(B[0], A)) return 0; let m = Infinity;
+  for (let i = 0; i < A.length; i++) { const a = A[i], b = A[(i + 1) % A.length]; for (let j = 0; j < B.length; j++) { m = Math.min(m, segDist(a, b, B[j], B[(j + 1) % B.length])); if (m === 0) return 0; } } return m; }
+const outerOf = p => (p.loops || []).reduce((a, l) => (!a || polyArea(l) > polyArea(a) ? l : a), null);
+// rotate a piece's loops 90° inside its box: (x,y) → (y, w − x)
+const rot90 = p => ({ ...p, w: p.h, h: p.w, loops: p.loops.map(l => l.map(([x, y]) => [y, Math.round((p.w - x) * 10) / 10])) });
+const rot180 = p => ({ ...p, loops: p.loops.map(l => l.map(([x, y]) => [Math.round((p.w - x) * 10) / 10, Math.round((p.h - y) * 10) / 10])) });
+function pairOf(p, gap, lim) {   // best 180° pair of two copies along x → composite or null
+  let best = null;
+  for (const q of [p, rot90(p)]) {
+    if (!outerOf(q) || outerOf(q).length < 3) continue;
+    const R = rot180(q), step = Math.max(1, q.w / 240);
+    for (const [a, b] of [[q, R], [R, q]]) { const A = outerOf(a), B = outerOf(b);   // the 180° copy on either side
+      for (let d = step; d <= q.w + gap + 1e-6; d += step) { const Bd = B.map(([x, y]) => [x + d, y]);
+        if (polyGap(A, Bd) >= gap - 0.05) { const cw = d + q.w, save = 1 - cw * q.h / (2 * (q.w + gap) * (q.h + gap));
+          const fits = !lim || ((cw + gap <= lim.W && q.h + gap <= lim.H) || (q.h + gap <= lim.W && cw + gap <= lim.H));
+          if (fits && save > 0.04 && (!best || save > best.save)) best = { a, b, d, cw, save }; break; } } } }
+  return best;
+}
+function prePair(ps, gap, lim) {
+  const groups = {}; ps.forEach(p => { if (!p.loops || p.area / (p.w * p.h) > 0.93) return; const k = `${p.mark}|${p.w}|${p.h}`; (groups[k] = groups[k] || []).push(p); });
+  const used = new Set(), out = [];
+  for (const g of Object.values(groups)) { if (g.length < 2) continue; const pr = pairOf(g[0], gap, lim); if (!pr) continue;
+    for (let i = 0; i + 1 < g.length; i += 2) { used.add(g[i]); used.add(g[i + 1]);
+      out.push({ id: g[i].id + '+' + g[i + 1].id, mark: g[i].mark, t: g[i].t, w: Math.round(pr.cw * 10) / 10, h: pr.a.h, area: g[i].area + g[i + 1].area, pair: { A: { ...g[i], ...pr.a, id: g[i].id }, B: { ...g[i + 1], ...pr.b, id: g[i + 1].id }, d: pr.d },
+        loops: pr.a.loops.concat(pr.b.loops.map(l => l.map(([x, y]) => [x + pr.d, y]))) }); } }
+  return ps.filter(p => !used.has(p)).concat(out);
+}
+// composite placements → the two real pieces (each with its own outline; positions in the packing frame)
+function unPair(parts) { const out = [];
+  for (const x of parts) { const P = x.p.pair; if (!P) { out.push(x); continue; }
+    if (!x.r) { out.push({ p: P.A, x: x.x, y: x.y, r: false }, { p: P.B, x: x.x + P.d, y: x.y, r: false }); }
+    else { out.push({ p: P.A, x: x.x, y: x.y + P.d, r: true }, { p: P.B, x: x.x, y: x.y, r: true }); } }
+  return out; }
 // pieces [{id, mark, w, h, area, loops}] → sheets of one stock size
 function packSheets(pieces, S0, gap, margin) {
   const W = S0.w - 2 * margin + gap, H = S0.l - 2 * margin + gap, sheets = [], bad = [];
@@ -97,12 +140,13 @@ function nestPlates(parts, stock, gap, margin, rems) {
   const out = [];
   for (const [t, ps0] of Object.entries(byT)) {
     // round 8: RAFCO remnants of the same thickness are used first (largest first), one sheet each
-    let ps = ps0; const remSheets = [];
+    const big = stock.filter(s => !s.t || Number(s.t) === Number(t)).reduce((a, s) => ({ W: Math.max(a.W, Math.min(s.w, s.l) - 2 * margin), H: Math.max(a.H, Math.max(s.w, s.l) - 2 * margin) }), { W: 0, H: 0 });
+    let ps = prePair(ps0, gap, big.W ? big : null); const remSheets = [];
     for (const R of (rems || []).filter(r => Number(r.thk) === Number(t) && r.width_mm > 0 && r.length_mm > 0).sort((a, b) => b.width_mm * b.length_mm - a.width_mm * a.length_mm)) {
       if (!ps.length) break; const S1 = { t: Number(t), w: Math.min(R.width_mm, R.length_mm), l: Math.max(R.width_mm, R.length_mm), rem: R.code };
       const r = packSheets(ps, S1, gap, margin); const sh = r.sheets[0]; if (!sh || !sh.parts.length) continue;
       const used = new Set(sh.parts.map(x => x.p)); ps = ps.filter(p => !used.has(p)); remSheets.push({ size: S1, parts: sh.parts, use: sh.area / (S1.w * S1.l) }); }
-    if (!ps.length) { out.push({ t: Number(t), sheets: remSheets, bad: [] }); continue; }
+    if (!ps.length) { out.push({ t: Number(t), sheets: remSheets, bad: [] }); continue; }   // (pairs are expanded at the end)
     const sizes = stock.filter(s => !s.t || Number(s.t) === Number(t)); let best = null;
     for (const S0 of sizes) { const r = packSheets(ps, S0, gap, margin); if (r.bad.length) { if (!best) best = { ...r, S0, cost: Infinity }; continue; }
       const cost = r.sheets.length * S0.w * S0.l; if (!best || cost < best.cost) best = { ...r, S0, cost }; }
@@ -113,6 +157,7 @@ function nestPlates(parts, stock, gap, margin, rems) {
         if (!r.bad.length && r.sheets.length === 1) { best.sheets[best.sheets.length - 1] = r.sheets[0]; break; } } }
     out.push({ t: Number(t), sheets: remSheets.concat(best.sheets.map(s => ({ size: s.size, parts: s.parts, use: s.area / (s.size.w * s.size.l) }))), bad: best.bad });
   }
+  out.forEach(g => { g.sheets.forEach(s => { s.parts = unPair(s.parts); }); g.bad = g.bad.flatMap(p => p.pair ? [p.pair.A, p.pair.B] : [p]); });
   return out.sort((a, b) => a.t - b.t);
 }
 
