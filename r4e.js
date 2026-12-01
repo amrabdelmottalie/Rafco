@@ -137,14 +137,7 @@ addProjTab('equip', () => '🏗 ' + L('المعدات', 'Equipment'), (el, code)
 // ======================================================================
 //  E4. daily labour dues (note 17): worked days = days with at least one recorded task
 // ======================================================================
-async function workerDays(from, to, pno) {
-  const [ws, ppl, paid] = await Promise.all([fetchAll(() => { let q = S.sb.from('stage_work').select('employee_id,work_date,project_no,hours').gte('work_date', from).lte('work_date', to); if (pno) q = q.eq('project_no', pno); return q; }).catch(() => []),
-    peopleAll(true), fetchAll(() => S.sb.from('labour_paid_days').select('*').gte('day', from).lte('day', to)).catch(() => [])]);
-  const daily = Object.fromEntries(ppl.filter(p => p.emp_type === 'daily').map(p => [p.id, p])), out = {};
-  ws.filter(w => daily[w.employee_id]).forEach(w => { const p = daily[w.employee_id], o = out[p.id] = out[p.id] || { employee_id: p.id, name: p.name, contractor: p.contractor || '', rate: nz(p.day_rate), days: {} };
-    const d = o.days[w.work_date] = o.days[w.work_date] || { hours: 0, projects: new Set(), paid: paid.some(x => x.employee_id === p.id && x.day === w.work_date) }; d.hours += nz(w.hours); d.projects.add(w.project_no); });
-  return Object.values(out);
-}
+var workerDays;   // replaced later — see the newer version
 async function pageDues() {
   const ds = await fetchAll(() => S.sb.from('labour_dues').select('*').order('id', { ascending: false })).catch(() => []);
   const canR = ['installation', 'admin', 'dept_head', 'pm'].includes(ME().role);
@@ -200,38 +193,8 @@ const VTYPES = { trailer: L('تريلا', 'Trailer'), truck: L('دينّا / ل�
 const VST = { available: [L('متاحة', 'Available'), 'in'], on_trip: [L('في رحلة', 'On a trip'), 'ret'], repair: [L('في الصيانة', 'In repair'), 'out'], stopped: [L('متوقفة', 'Stopped'), 'gray'] };
 const fleetCan = () => ['fleet', 'admin'].includes(ME().role);
 const licensed = p => p.drives && (!p.licence_expiry || p.licence_expiry >= today());
-async function pageFleetVehicles() {
-  const [vs, ppl] = await Promise.all([fetchAll(() => S.sb.from('vehicles').select('*').order('code')), peopleAll()]);
-  $('#page').innerHTML = `<div class="page-head"><h1>🚚 ${L('العربيات', 'Vehicles')}</h1><div class="grow"></div>${fleetCan() ? `<button class="btn green" id="vh-new">+ ${L('عربية', 'Vehicle')}</button>` : ''}</div>
-    <div class="kpis">${Object.entries(VTYPES).map(([k, v]) => `<div class="kpi"><div class="v num">${vs.filter(x => x.active !== false && x.vtype === k).length}</div><div class="l">${v}</div></div>`).join('')}</div><div id="vh-g"></div>`;
-  grid($('#vh-g'), { rows: vs.filter(v => v.active !== false), footer: true, onRow: v => fleetCan() ? editFleetVehicle(v) : vehicleHistory(v), cols: [{ key: 'code', label: L('الكود', 'Code'), f: v => `<b class="ltr">${esc(v.code || '')}</b>` }, { key: 'plate', label: L('اللوحة', 'Plate'), f: v => `<b>${esc(v.plate)}</b>` },
-    { key: 'vtype', label: L('النوع', 'Type'), f: v => esc(VTYPES[v.vtype] || v.vtype || '') }, { key: 'make_model', label: L('الموديل', 'Model') }, { key: 'drv', label: L('السواق', 'Driver'), f: v => esc(personName(ppl, v.driver_emp_id)) },
-    { key: 'status', label: L('الحالة', 'Status'), f: v => `<span class="pill ${VST[v.status || 'available']?.[1]}">${esc(VST[v.status || 'available']?.[0])}</span>` }, { key: 'reg_expiry', label: L('الاستمارة', 'Registration'), f: v => expPill(v.reg_expiry) },
-    { key: 'insurance_expiry', label: L('التأمين', 'Insurance'), f: v => expPill(v.insurance_expiry) }, { key: 'inspection_expiry', label: L('الفحص الدوري', 'Inspection'), f: v => expPill(v.inspection_expiry) }] });
-  if ($('#vh-new')) $('#vh-new').onclick = () => editFleetVehicle(null);
-}
-async function editFleetVehicle(v) {
-  const ppl = (await peopleAll()).filter(p => p.active !== false && !p.terminated_at); const x = k => esc(v?.[k] ?? '');
-  const m = modal({ wide: true, title: v ? `${v.code || ''} — ${v.plate}` : L('عربية جديدة', 'New vehicle'), body: `<div class="form-grid">
-      <div class="field"><label>${L('النوع', 'Type')}</label><select id="fv-t">${Object.entries(VTYPES).map(([k, t]) => `<option value="${k}" ${k === v?.vtype ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('رقم اللوحة', 'Plate')} *</label><input id="fv-p" value="${x('plate')}"></div><div class="field"><label>${L('الموديل', 'Make / model')}</label><input id="fv-m" value="${x('make_model')}"></div><div class="field"><label>${L('السنة', 'Year')}</label><input type="number" id="fv-y" value="${x('year')}"></div>
-      <div class="field"><label>${L('رقم الاستمارة', 'Registration no.')}</label><input id="fv-rn" value="${x('reg_no')}"></div><div class="field"><label>${L('انتهاء الاستمارة', 'Registration expiry')}</label><input type="date" id="fv-r" value="${x('reg_expiry')}"></div>
-      <div class="field"><label>${L('شركة التأمين', 'Insurer')}</label><input id="fv-in" value="${x('insurer')}"></div><div class="field"><label>${L('انتهاء التأمين', 'Insurance expiry')}</label><input type="date" id="fv-i" value="${x('insurance_expiry')}"></div>
-      <div class="field"><label>${L('انتهاء الفحص الدوري', 'Inspection expiry')}</label><input type="date" id="fv-x" value="${x('inspection_expiry')}"></div><div class="field"><label>${L('الحالة', 'Status')}</label><select id="fv-s">${Object.entries(VST).map(([k, t]) => `<option value="${k}" ${k === (v?.status || 'available') ? 'selected' : ''}>${t[0]}</option>`).join('')}</select></div>
-      <div class="field span2"><label>${L('السواق (رخصة سارية بس)', 'Driver (valid licence only)')}</label><select id="fv-d">${personOptions(ppl, v?.driver_emp_id, { filter: licensed })}</select></div>
-      <div class="field"><label>${L('صورة الاستمارة', 'Registration copy')}</label><input type="file" id="fv-rf"></div><div class="field"><label>${L('صورة التأمين', 'Insurance copy')}</label><input type="file" id="fv-if"></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="fv-n" value="${x('notes')}"></div></div><div id="fv-h"></div>`,
-    foot: `${v ? `<button class="btn ghost" id="fv-hist">📜 ${L('السجل', 'History')}</button><button class="btn red" id="fv-del">${L('إيقاف / حذف', 'Retire')}</button>` : ''}<button class="btn green" id="fv-ok">${L('حفظ', 'Save')}</button>` });
-  $('#fv-ok', m.el).onclick = async () => { const g = id => $('#' + id, m.el).value.trim() || null, drv = Number(g('fv-d')) || null;
-    const row = { vtype: g('fv-t'), plate: g('fv-p'), make_model: g('fv-m'), year: Number(g('fv-y')) || null, reg_no: g('fv-rn'), reg_expiry: g('fv-r'), insurer: g('fv-in'), insurance_expiry: g('fv-i'), inspection_expiry: g('fv-x'), status: g('fv-s'), driver_emp_id: drv, notes: g('fv-n'), active: true };
-    if (!row.plate) return toast(L('رقم اللوحة مطلوب', 'Plate required'), true);
-    try { if (!v) row.code = await nextCode({ trailer: 'TR', truck: 'TK', pickup: 'PU', double_cab: 'DC', car: 'CA' }[row.vtype] || 'VH', 'vehicles');
-      const { data, error } = v ? await S.sb.from('vehicles').update(row).eq('id', v.id).select().single() : await S.sb.from('vehicles').insert(row).select().single(); if (error) throw error;
-      if ((v?.driver_emp_id || null) !== drv) await setDriver(data, drv, ppl);
-      const rf = $('#fv-rf', m.el).files[0], inf = $('#fv-if', m.el).files[0]; if (rf) await attachFiles('HR', 'hr', [rf], { job_id: -data.id, kind: 'registration' }); if (inf) await attachFiles('HR', 'hr', [inf], { job_id: -data.id, kind: 'insurance' });
-      m.close(); toast(L('اتحفظ ✔', 'Saved ✔')); pageFleetVehicles(); } catch (e) { fail(e); } };
-  if (v) { $('#fv-hist', m.el).onclick = () => vehicleHistory(v); $('#fv-del', m.el).onclick = async () => { if (!(await confirmBox(L('إيقاف العربية دي؟', 'Retire this vehicle?')))) return; await S.sb.from('vehicles').update({ active: false, status: 'stopped' }).eq('id', v.id); await setDriver(v, null, ppl); m.close(); pageFleetVehicles(); }; }
-}
+var pageFleetVehicles;   // replaced later — see the newer version
+var editFleetVehicle;   // replaced later — see the newer version
 // a new driver: history row, vehicle custody moves to him (shows in HR and the store custody)
 async function setDriver(v, empId, ppl) {
   const nm = personName(ppl, empId);
@@ -283,51 +246,7 @@ const trCols = () => [{ key: 'tr_no', label: L('الرقم', 'No.'), f: t => `<b
   { key: 'weight_kg', label: L('الوزن t', 'Weight t'), num: true, v: t => nz(t.weight_kg) / 1000 }, { key: 'vtype', label: L('العربية', 'Vehicle'), f: t => esc(VTYPES[t.vtype] || '') + (t.rent_vehicle ? ' — ' + esc(t.rent_vehicle) : '') },
   { key: 'depart_at', label: L('الحركة', 'Departure'), f: t => `<span class="num">${esc(dt16(t.depart_at))}</span>` }, { key: 'eta', label: L('الوصول المتوقع', 'ETA'), f: t => `<span class="num">${esc(dt16(t.eta))}</span>` },
   { key: 'status', label: L('الحالة', 'Status'), f: t => `<span class="pill ${TR_ST[t.status]?.[1]}">${esc(TR_ST[t.status]?.[0] || t.status)}</span>` }];
-async function openTrip(id, after) {
-  const [{ data: t }, vs, ppl] = await Promise.all([S.sb.from('transport_requests').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('vehicles').select('*').eq('active', true).order('code')).catch(() => []), peopleAll()]);
-  const role = ME().role, adm = isCEO(), prod = adm || role === 'fabrication' || isHead('fabrication'), store = adm || role === 'storekeeper', fleet = adm || role === 'fleet';
-  const veh = vs.find(v => v.id === t.vehicle_id);
-  const m = modal({ wide: true, title: `🚚 ${t.tr_no || ''} — ${t.project_no} — ${TR_ST[t.status][0]}`, body: `<div class="form-grid ro"><div><label>${L('الوجهة', 'Destination')}</label>${esc(t.destination || '')}</div><div><label>${L('مطلوب يوصل', 'Needed on')}</label>${esc(t.needed_date || '')}</div>
-      <div><label>${L('الوزن', 'Weight')}</label>${fmt(nz(t.weight_kg) / 1000, 3)} t — ${(t.item_ids || []).length} ${L('قطعة', 'pcs')}</div><div><label>${L('طلبه', 'Requested by')}</label>${esc(t.requested_by_name || '')}</div>
-      <div><label>${L('الإنتاج', 'Production')}</label>${esc(t.prod_by_name || '—')}</div><div><label>${L('المخزن', 'Store')}</label>${esc(t.store_by_name || '—')} ${t.vtype ? '— ' + esc(VTYPES[t.vtype]) : ''}</div>
-      <div><label>${L('العربية', 'Vehicle')}</label>${veh ? esc(`${veh.code || ''} ${veh.plate}`) : esc(t.rent_vehicle || '—')}</div><div><label>${L('السواق', 'Driver')}</label>${esc(personName(ppl, t.driver_id) || t.rent_driver || '—')}</div>
-      <div><label>${L('الحركة', 'Departure')}</label>${esc(dt16(t.depart_at) || '—')}</div><div><label>${L('الوصول المتوقع', 'ETA')}</label>${esc(dt16(t.eta) || '—')}</div></div>
-      <p class="muted ltr">${esc(t.items_text || '')}</p>${t.notes ? `<p>${esc(t.notes)}</p>` : ''}<div id="tp-act"></div>`,
-    foot: `${isCEO() ? ceoBtn('transport_requests', id) : ''}${t.dn_id ? `<button class="btn ghost" id="tp-dn">🖨 DN</button>` : ''}` });
-  const A = $('#tp-act', m.el), done = async (patch, ev, msg, who) => { const { error } = await S.sb.from('transport_requests').update(patch).eq('id', id); if (error) return fail(error);
-    if (ev) await logEvent({ pcode: t.project_no }, 'trip:' + ev, `${t.tr_no} ${msg || ''}`); if (who) await notify(who, `🚚 ${t.tr_no} ${t.project_no}: ${msg}`, { project_no: t.project_no, kind: 'fleet' }); m.close(); refreshInbox(); after ? after() : go(S.page); };
-  if ($('#tp-dn', m.el)) $('#tp-dn', m.el).onclick = async () => { const { data: dn } = await S.sb.from('delivery_notes').select('*').eq('id', t.dn_id).single(); if (dn) printDN(dn); };
-  if (t.status === 'requested' && prod) { A.innerHTML = `<button class="btn green" id="tp-p">✔ ${L('موافقة الإنتاج', 'Production OK')}</button> <button class="btn red" id="tp-px">✖ ${L('رفض', 'Reject')}</button>`;
-    $('#tp-p', A).onclick = () => done({ status: 'prod_ok', prod_by_name: myName(), prod_at: new Date().toISOString() }, 'prod_ok', L('الإنتاج وافق — حدد نوع العربية', 'production OK — choose the vehicle type'), 'storekeeper');
-    $('#tp-px', A).onclick = async () => { const n = await prompt2(L('السبب', 'Reason'), ''); if (n) done({ status: 'cancelled', notes: (t.notes ? t.notes + ' — ' : '') + n }, 'cancelled', L('الإنتاج رفض', 'production rejected') + ': ' + n, 'pm'); }; }
-  if (t.status === 'prod_ok' && store) { A.innerHTML = `<div class="form-grid"><div class="field"><label>${L('نوع العربية المطلوبة', 'Vehicle type needed')}</label><select id="tp-vt">${Object.entries(VTYPES).slice(0, 3).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div></div><button class="btn green" id="tp-s">📤 ${L('طلب للتحركات', 'Request from fleet')}</button>`;
-    $('#tp-s', A).onclick = () => done({ status: 'store_ok', vtype: $('#tp-vt', A).value, store_by_name: myName(), store_at: new Date().toISOString() }, 'store', VTYPES[$('#tp-vt', A).value] + ' — ' + L('محتاج عربية', 'vehicle needed'), 'fleet'); }
-  if (['store_ok', 'fleet'].includes(t.status) && fleet) {
-    const drvs = ppl.filter(p => licensed(p) && p.active !== false && !p.terminated_at);
-    A.innerHTML = `${t.status === 'store_ok' || !t.rent_received_at ? `<div class="form-grid"><div class="field"><label>${L('عربية الشركة', 'Company vehicle')}</label><select id="tp-v"><option value=""></option>${vs.filter(v => v.vtype === t.vtype || !t.vtype).map(v => `<option value="${v.id}" ${v.id === t.vehicle_id ? 'selected' : ''} data-d="${v.driver_emp_id || ''}">${esc(`${v.code || ''} ${v.plate} — ${VTYPES[v.vtype] || ''} — ${VST[v.status || 'available'][0]}`)}</option>`).join('')}</select></div>
-        <div class="field"><label>${L('السواق (رخصة سارية)', 'Driver (valid licence)')}</label><select id="tp-d">${personOptions(drvs, t.driver_id)}</select></div></div>` : `<p>🚛 ${L('عربية إيجار', 'Rented vehicle')}: <b>${esc(t.rent_vehicle || '')}</b> — ${esc(t.rent_driver || '')}</p>`}
-      <div class="form-grid"><div class="field"><label>${L('ميعاد الحركة', 'Departure')}</label><input type="datetime-local" id="tp-dt" value="${esc((t.depart_at || '').slice(0, 16))}"></div><div class="field"><label>${L('الوصول المتوقع', 'ETA')}</label><input type="datetime-local" id="tp-eta" value="${esc((t.eta || '').slice(0, 16))}"></div></div>
-      <button class="btn green" id="tp-sc">📅 ${L('جدولة الرحلة', 'Schedule the trip')}</button> ${t.status === 'store_ok' ? `<button class="btn ghost" id="tp-rent">🚛 ${L('مفيش عربية — اطلب إيجار', 'No vehicle — request a rental')}</button>` : ''}`;
-    const vsel = $('#tp-v', A); if (vsel) vsel.onchange = () => { const d = vsel.selectedOptions[0]?.dataset.d; if (d) $('#tp-d', A).value = d; };
-    $('#tp-sc', A).onclick = () => { const v = $('#tp-v', A) ? Number($('#tp-v', A).value) || null : null, d = $('#tp-d', A) ? Number($('#tp-d', A).value) || null : null, dt = $('#tp-dt', A).value, eta = $('#tp-eta', A).value;
-      if (!t.rent_received_at && (!v || !d)) return toast(L('اختار العربية والسواق', 'Choose the vehicle and driver'), true); if (!dt || !eta) return toast(L('اكتب ميعاد الحركة والوصول', 'Enter departure and ETA'), true);
-      done({ status: 'scheduled', vehicle_id: v, driver_id: d, depart_at: new Date(dt).toISOString(), eta: new Date(eta).toISOString(), fleet_by_name: myName() }, 'scheduled', `${L('الحركة', 'departure')} ${dt.replace('T', ' ')} — ${L('الوصول', 'ETA')} ${eta.replace('T', ' ')}`, ['pm', 'installation']); };
-    const rb = $('#tp-rent', A); if (rb) rb.onclick = async () => { try { const pr = await savePR({ project_no: t.project_no, category: 'vehicle_rent', dept: 'fleet', deliver_to: 'factory', required_date: t.needed_date, note: `${t.tr_no} — ${VTYPES[t.vtype] || ''} → ${t.destination || ''}`, spec: { vtype: t.vtype, destination: t.destination, tr_id: t.id }, status: 'submitted' },
-        [{ l: { item: VTYPES[t.vtype] || 'Vehicle', spec: `${t.destination || ''} — ${fmt(nz(t.weight_kg) / 1000, 2)} t — ${t.needed_date || ''}`, unit: 'trip', qty: '1' }, c: { descr: `${VTYPES[t.vtype] || 'Vehicle'} rental` } }]);
-      done({ status: 'rent_requested', rent: true, rent_pr_id: pr.id }, 'rent', `${L('طلب إيجار عربية', 'vehicle rental requested')} ${pr.pr_no}`, 'procurement'); } catch (e) { fail(e); } }; }
-  if (t.status === 'scheduled' && fleet) { A.innerHTML = `<div class="form-grid"><div class="field"><label>${L('تعديل الوصول المتوقع', 'Change ETA')}</label><input type="datetime-local" id="tp-eta2" value="${esc((t.eta || '').slice(0, 16))}"></div></div>
-      <button class="btn ghost" id="tp-ue">${L('حفظ الميعاد الجديد', 'Save the new ETA')}</button> <button class="btn green" id="tp-go">🚚 ${L('اتحركت — اطبع إشعار التسليم', 'Departed — print the delivery note')}</button>`;
-    $('#tp-ue', A).onclick = () => { const e2 = $('#tp-eta2', A).value; if (e2) done({ eta: new Date(e2).toISOString() }, 'eta', L('ميعاد وصول جديد', 'new ETA') + ' ' + e2.replace('T', ' '), ['pm', 'installation']); };
-    $('#tp-go', A).onclick = async () => { try { const v = vs.find(x => x.id === t.vehicle_id), drv = ppl.find(p => p.id === t.driver_id), items = await fetchAll(() => S.sb.from('fab_items').select('*').in('id', t.item_ids || [0]));
-        const { data: no } = await S.sb.rpc('next_dn_no'); const { data: emp } = drv ? await S.sb.from('employees').select('iqama_no,phone').eq('id', drv.id).maybeSingle() : { data: null };
-        const { data: dn, error } = await S.sb.from('delivery_notes').insert({ dn_no: no || (Date.now() + ''), project_no: t.project_no, to_place: t.destination, driver_name: drv?.name || t.rent_driver || null, driver_iqama: emp?.iqama_no || null, truck_no: v ? v.plate : t.rent_vehicle, driver_phone: emp?.phone || drv?.phone || null, notes: t.tr_no, status: 'issued' }).select().single(); if (error) throw error;
-        await S.sb.from('fab_items').update({ location: 'transit', dn_id: dn.id, updated_at: new Date().toISOString() }).in('id', t.item_ids || [0]); if (v) await S.sb.from('vehicles').update({ status: 'on_trip' }).eq('id', v.id);
-        await S.sb.from('transport_requests').update({ status: 'departed', dn_id: dn.id, depart_at: new Date().toISOString() }).eq('id', id);
-        await logEvent({ pcode: t.project_no }, 'trip:departed', `${t.tr_no} — DN ${dn.dn_no}`); await notify(['pm', 'installation'], `🚚 ${t.tr_no} ${t.project_no}: ${L('اتحركت — الوصول المتوقع', 'departed — ETA')} ${dt16(t.eta)} — DN ${dn.dn_no}`, { project_no: t.project_no, kind: 'inst' });
-        m.close(); await printDN(dn, items); refreshInbox(); after ? after() : go(S.page); } catch (e) { fail(e); } }; }
-  if (t.status === 'departed' && (fleet || ['installation', 'pm'].includes(role))) { A.innerHTML = `<button class="btn green" id="tp-dl">✔ ${L('وصلت', 'Delivered')}</button>`;
-    $('#tp-dl', A).onclick = async () => { if (t.vehicle_id) await S.sb.from('vehicles').update({ status: 'available' }).eq('id', t.vehicle_id); done({ status: 'delivered', delivered_at: new Date().toISOString() }, 'delivered', L('وصلت الموقع', 'delivered to site'), 'pm'); }; }
-}
+var openTrip;   // replaced later — see the newer version
 async function pageTrips(scope) {
   const trs = await fetchAll(() => S.sb.from('transport_requests').select('*').order('id', { ascending: false })).catch(() => []);
   const rows = scope === 'inst' ? trs.filter(t => ['scheduled', 'departed', 'delivered'].includes(t.status)) : trs;

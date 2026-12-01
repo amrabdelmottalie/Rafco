@@ -70,22 +70,8 @@ const JOB_PCT = { unassigned: 5, assigned: 10, in_progress: 40, returned: 45, re
 const jobPct = j => !j ? 0 : j.status === 'approved' ? (j.client_code === 'A' ? 100 : 95) : (JOB_PCT[j.status] ?? 0);
 const FAB_ST = [['st_fab', 'Fabrication', 'تجميع'], ['st_weld', 'Welding', 'لحام'], ['st_blast', 'Sand Blasting', 'سانڤ بلاست'], ['st_paint', 'Painting', 'دهان'], ['st_deliv', 'Delivery', 'توريد']];
 const INST_ST = [['st_lift', 'Lifting', 'رفع'], ['st_torque', 'Torquing', 'ربط بالعزم'], ['st_handover', 'Handing over', 'تسليم']];
-function fabProgress(items) {
-  const parts = items.filter(i => i.kind === 'part'), asm = items.filter(i => i.kind === 'assembly');
-  const wp = parts.reduce((a, i) => a + nz(i.weight_kg) * nz(i.qty), 0), wc = parts.filter(i => i.cut).reduce((a, i) => a + nz(i.weight_kg) * nz(i.qty), 0);
-  const wa = asm.reduce((a, i) => a + nz(i.weight_kg), 0);
-  const st = {}; FAB_ST.forEach(([k]) => { st[k] = wa ? asm.filter(i => i[k] === 'yes').reduce((a, i) => a + nz(i.weight_kg), 0) / wa * 100 : 0; });
-  const asmDone = wa ? asm.reduce((a, i) => a + nz(i.weight_kg) * FAB_ST.filter(([k]) => i[k] === 'yes').length / 5, 0) / wa : 0;
-  const cutPct = wp ? wc / wp * 100 : 0;
-  const total = (wp ? cutPct * 0.10 : 0) + asmDone * (wp ? 90 : 100);    // cutting = 10% of fabrication (note), assemblies = the rest, by weight
-  return { total, cutPct, st, wp, wa, ready: asm.filter(i => i.ready_ship).length, asm: asm.length, parts: parts.length, hold: asm.filter(i => FAB_ST.some(([k]) => i[k] === 'hold')).length };
-}
-function instProgress(items) {
-  const asm = items.filter(i => i.kind === 'assembly'), wa = asm.reduce((a, i) => a + nz(i.weight_kg), 0);
-  const st = {}; INST_ST.forEach(([k]) => { st[k] = wa ? asm.filter(i => i[k] === 'yes').reduce((a, i) => a + nz(i.weight_kg), 0) / wa * 100 : 0; });
-  const total = wa ? asm.reduce((a, i) => a + nz(i.weight_kg) * INST_ST.filter(([k]) => i[k] === 'yes').length / 3, 0) / wa * 100 : 0;
-  return { total, st, onSite: asm.filter(i => i.location === 'site').length, asm: asm.length, missing: asm.filter(i => i.received === 'missing').length };
-}
+var fabProgress;   // replaced later — see the newer version
+var instProgress;   // replaced later — see the newer version
 async function stageProgress(pno) {
   const [jobs, items, pos] = await Promise.all([
     fetchAll(() => S.sb.from('eng_jobs').select('*').eq('project_no', pno).order('id')).catch(() => []),
@@ -159,15 +145,7 @@ function stageControls(p, stage, o, pm) {
   if (['procurement'].includes(stage) && o.status === 'started') b.push(`<button class="btn ghost" data-sc="done">✔ ${L('خلصت', 'Done')}</button>`);
   return b.join(' ');
 }
-async function setOrder(o, st, after) {
-  let hold_reason = null;
-  if (st === 'hold') { hold_reason = await prompt2(L('سبب الهولد', 'Hold reason')); if (hold_reason === null) return; }
-  if (st === 'cancelled' && !(await confirmBox(L('كنسل المرحلة دي؟', 'Cancel this stage?')))) return;
-  const patch = { status: st, hold_reason }; if (st === 'started' && !o.started_at) patch.started_at = new Date().toISOString(); if (st === 'done') patch.done_at = new Date().toISOString();
-  const { error } = await S.sb.from('project_orders').update(patch).eq('id', o.id); if (error) return fail(error);
-  if (st === 'cancelled') await S.sb.from('eng_jobs').update({ status: 'cancelled' }).eq('order_id', o.id).in('status', ['unassigned', 'assigned']);
-  refreshInbox(); after();
-}
+var setOrder;   // replaced later — see the newer version
 async function stageTab(B, p, stage, o, prog, after) {
   const pm = can.pm();
   B.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 class="sec" style="margin:0">${esc(L(STAGES[stage].ar, STAGES[stage].en))}</h3>
@@ -491,25 +469,7 @@ async function importItems(j, kind, rows) {
     const add = [...nm].filter(x => !om.has(x)).length, rem = [...om].filter(x => !nm.has(x)).length;
     toast(`${L('مقارنة بالـ Rev السابق', 'Compared with previous rev')}: +${add} / −${rem}`); }
 }
-function engPR(stage) {
-  const m = modal({ wide: true, title: `🛒 ${L('طلب شراء', 'Purchase request')} — ${L(STAGES[stage].ar, STAGES[stage].en)}`, body: `<div class="form-grid">
-      <div class="field"><label>${L('المشروع', 'Project')}</label><select id="ep-p">${projOptions('', false)}</select></div>
-      <div class="field"><label>${L('مطلوب في', 'Required by')}</label><input type="date" id="ep-d"></div></div>
-      <table class="lines" id="ep-t"><thead><tr><th>${L('الوصف / المقاس', 'Description / size')}</th><th>${L('النوع', 'Type')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('وزن الوحدة kg', 'Unit wt kg')}</th><th>${L('ملاحظات', 'Notes')}</th><th></th></tr></thead><tbody></tbody></table>
-      <button class="btn ghost sm" id="ep-add">+ ${L('بند', 'Line')}</button>`, foot: `<button class="btn green" id="ep-ok">${L('إرسال للمشتريات', 'Send to procurement')}</button>` });
-  const add = () => { const tr = document.createElement('tr'); tr.innerHTML = `<td><input class="ep-ds ltr"></td><td><select class="ep-ty">${Calc.TYPES.map(t => `<option>${esc(t)}</option>`).join('')}</select></td><td><input class="ep-q" type="number" min="0"></td><td><input class="ep-w" type="number" min="0"></td><td><input class="ep-n"></td><td><span class="del-line">✕</span></td>`;
-    $('.del-line', tr).onclick = () => tr.remove(); $('#ep-t tbody', m.el).appendChild(tr); };
-  add(); add(); $('#ep-add', m.el).onclick = add;
-  $('#ep-ok', m.el).onclick = async () => {
-    const pno = $('#ep-p', m.el).value; if (!pno) return toast(L('اختار المشروع', 'Choose the project'), true);
-    const lines = $$('#ep-t tbody tr', m.el).map(tr => ({ descr: $('.ep-ds', tr).value.trim(), type: $('.ep-ty', tr).value, ordered: Number($('.ep-q', tr).value) || 0, unit_wt: Number($('.ep-w', tr).value) || null, note: $('.ep-n', tr).value.trim() || null })).filter(l => l.descr && l.ordered);
-    if (!lines.length) return toast(L('اكتب بند واحد على الأقل', 'Add at least one line'), true);
-    const n = (await fetchAll(() => S.sb.from('pr_lines').select('pr_no').eq('project_no', pno))).map(x => x.pr_no).filter(Boolean);
-    const prNo = `PR-${pno}-${String(new Set(n).size + 1).padStart(2, '0')}`;
-    const { error } = await S.sb.from('pr_lines').insert(lines.map(l => ({ ...l, project_no: pno, pr_no: prNo, pr_date: today(), size: l.descr, requested_by: ME().full_name, source: stage, note: [l.note, $('#ep-d', m.el).value ? 'Required ' + $('#ep-d', m.el).value : ''].filter(Boolean).join(' — ') || null })));
-    if (error) return fail(error); await logEvent({ pcode: pno }, 'note', prNo + ' → ' + L('المشتريات', 'procurement')); m.close(); toast(prNo + ' ✔');
-  };
-}
+var engPR;   // replaced later — see the newer version
 PAGES.design_work = { t: 'التصميم', ico: '✎', r: () => pageEngWork('design'), g: 'eng' };
 PAGES.detail_work = { t: 'الديتيلنج', ico: '▤', r: () => pageEngWork('detailing'), g: 'eng' };
 if (PAGES.design) PAGES.design.t = 'سجل التصميم (Excel)';
@@ -524,12 +484,7 @@ if (PAGES.detailing) PAGES.detailing.t = 'سجل الديتيلنج (Excel)';
 // ======================================================================
 //  Fabrication (note 12) → fabricated items store (13)
 // ======================================================================
-async function pickProject(el, rowsFn, onPick, sel) {
-  const list = await rowsFn();
-  el.innerHTML = `<div class="filters"><div><label>${L('المشروع', 'Project')}</label><select id="pk-p"><option value="">—</option>${list.map(p => `<option value="${esc(p.code)}" ${p.code === sel ? 'selected' : ''}>${esc(p.code)} — ${esc(p.name || '')} ${p.extra || ''}</option>`).join('')}</select></div></div><div id="pk-body"></div>`;
-  $('#pk-p', el).onchange = e => { S._pick = e.target.value; e.target.value ? onPick(e.target.value, $('#pk-body', el)) : ($('#pk-body', el).innerHTML = ''); };
-  if (sel && list.some(p => p.code === sel)) onPick(sel, $('#pk-body', el)); else if (!list.length) $('#pk-body', el).innerHTML = `<div class="empty">${L('لا يوجد مشاريع', 'No projects')}</div>`;
-}
+var pickProject;   // replaced later — see the newer version
 async function pageFabWork() {
   $('#page').innerHTML = `<div class="page-head"><h1>${L('التصنيع', 'Fabrication')}</h1></div><div id="fw"></div>`;
   await pickProject($('#fw'), async () => { const its = await fetchAll(() => S.sb.from('fab_items').select('project_no').eq('approved', true).in('kind', ['assembly', 'part']));
@@ -637,25 +592,7 @@ function dispatchDN(pno, items, after) {
     await printDN(dn, items); refreshInbox(); after();
   };
 }
-async function printDN(dn, items) {
-  if (!items) items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('dn_id', dn.id).order('mark').order('piece_no'));
-  const g = {}; items.forEach(i => { const k = i.mark; const x = g[k] = g[k] || { mark: i.mark, profile: i.profile, name: i.description, qty: 0, w: 0 }; x.qty++; x.w += nz(i.weight_kg); });
-  const rows = Object.values(g), e = v => esc(v ?? '');
-  const d = new Date(dn.dn_date || Date.now());
-  $('#print-area').innerHTML = `<div class="quote dn">
-    <div class="qh"><img src="logo.png"><div class="co"><b>RAFCO Factory Company For Metal Industries</b><br>Dammam, Kingdom of Saudi Arabia</div></div>
-    <h2 style="text-align:center;color:#14213d;margin:6px 0">DELIVERY NOTE — إشعار تسليم</h2>
-    <table class="qt terms"><tbody><tr><td class="lbl">DATE التاريخ</td><td>${e(d.toDateString())}</td></tr><tr><td class="lbl">PROJECT NAME اسم المشروع</td><td>${e(dn.project_no)} — ${e(pname(dn.project_no))}</td></tr>
-      <tr><td class="lbl">Project P.O رقم أمر الشراء</td><td>${e(dn.po_ref)}</td></tr><tr><td class="lbl">TO إلى</td><td>${e(dn.to_place)}</td></tr><tr><td class="lbl">SERIAL NUMBER الرقم المسلسل</td><td><b>${e(dn.dn_no)}</b></td></tr></tbody></table>
-    <table class="qt"><thead><tr><th>#</th><th>Part Mark</th><th>Profile</th><th>NAME</th><th>UNIT</th><th>QTY</th><th>Weight (kg)</th><th>NOTES</th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${e(r.mark)}</td><td>${e(r.profile)}</td><td>${e(r.name)}</td><td>PCS</td><td class="r">${fmt(r.qty)}</td><td class="r">${fmt(r.w, 1)}</td><td></td></tr>`).join('')}</tbody>
-      <tfoot><tr class="tot"><td colspan="5" class="r">TOTAL</td><td class="r">${fmt(items.length)}</td><td class="r">${fmt(items.reduce((a, i) => a + nz(i.weight_kg), 0), 1)}</td><td></td></tr></tfoot></table>
-    <div class="dn-sign"><div>Inventory Management</div><div>Production Management</div><div>QC Department</div><div>Received by</div><div>Received by at site</div></div>
-    <table class="qt terms" style="width:50%;margin-inline-start:auto"><tbody><tr><td class="lbl">DRIVER NAME</td><td>${e(dn.driver_name)}</td></tr><tr><td class="lbl">IQAMA NO</td><td>${e(dn.driver_iqama)}</td></tr>
-      <tr><td class="lbl">TRUCK NO</td><td>${e(dn.truck_no)}</td></tr><tr><td class="lbl">CONTACT NO</td><td>${e(dn.driver_phone)}</td></tr></tbody></table></div>`;
-  document.body.classList.add('printing-quote');
-  try { const r = await window.desktop.pdf(`${dn.project_no} DELIVERY NOTE ${dn.dn_no}.pdf`); if (r) toast(L('تم حفظ PDF', 'PDF saved')); } finally { document.body.classList.remove('printing-quote'); }
-}
+var printDN;   // replaced later — see the newer version
 const DN_ST = { issued: L('في الطريق — مستني الاستلام', 'In transit — awaiting receipt'), received: L('اتسلم في الموقع', 'Received at site') };
 function dnTable(dns) {
   return dns.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الرقم', 'No.')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('المشروع', 'Project')}</th><th>${L('السواق / التريلا', 'Driver / truck')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
@@ -678,32 +615,8 @@ PAGES.store_fab = { t: 'الأيتمز المُصنّعة', ico: '🏭', r: () =
 PAGES.store_dn = { t: 'إشعارات التسليم', ico: '🚚', r: () => pageDNs(), g: 'store' };
 
 // ---------- Installation: receive, lifting, torquing, handing over (note 14) ----------
-async function pageInstWork() {
-  const dns = (await fetchAll(() => S.sb.from('delivery_notes').select('*').eq('status', 'issued').order('id'))).filter(Boolean);
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('التركيب', 'Installation')}</h1></div>
-    ${dns.length ? `<div class="card"><h3 class="sec" style="margin-top:0">📥 ${L('شحنات وصلتك — سجّل الاستلام', 'Shipments to receive')} (${dns.length})</h3>${dns.map((d, i) => `<div class="dn-in"><b class="ltr">${esc(d.dn_no)}</b> — ${esc(d.project_no)} ${esc(pname(d.project_no))} — ${esc(d.driver_name || '')} ${esc(d.truck_no || '')} <button class="btn green sm" data-rc="${i}">${L('استلام', 'Receive')}</button></div>`).join('')}</div>` : ''}
-    <div id="iw"></div>`;
-  $$('[data-rc]').forEach(b => b.onclick = () => receiveDN(dns[Number(b.dataset.rc)]));
-  await pickProject($('#iw'), async () => { const its = await fetchAll(() => S.sb.from('fab_items').select('project_no').eq('kind', 'assembly').eq('location', 'site'));
-    return [...new Set(its.map(i => i.project_no))].map(c => ({ code: c, name: pname(c) })); }, instProject, S._pick);
-}
-async function receiveDN(d) {
-  const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('dn_id', d.id).order('mark').order('piece_no'));
-  const m = modal({ wide: true, title: `${L('استلام', 'Receive')} ${d.dn_no} — ${d.project_no}`, body: `<p class="muted">${L('علّم على كل قطعة: وصلت ✔ أو ناقصة ✖', 'Mark each piece: received ✔ or missing ✖')}</p>
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الوزن', 'Weight')}</th><th>${L('وصل', 'Received')}</th></tr></thead><tbody>
-    ${items.map(i => `<tr><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.weight_kg, 1)}</td><td><label class="chk"><input type="checkbox" data-rv="${i.id}" checked> ✔</label></td></tr>`).join('')}</tbody></table></div>`,
-    foot: `<button class="btn green" id="rv-ok">${L('تأكيد الاستلام', 'Confirm receipt')}</button>` });
-  $('#rv-ok', m.el).onclick = async () => {
-    const ok = $$('[data-rv]', m.el).filter(c => c.checked).map(c => Number(c.dataset.rv)), miss = $$('[data-rv]', m.el).filter(c => !c.checked).map(c => Number(c.dataset.rv));
-    if (ok.length) { const { error } = await S.sb.from('fab_items').update({ location: 'site', received: 'yes', updated_at: new Date().toISOString() }).in('id', ok); if (error) return fail(error); }
-    if (miss.length) { const { error } = await S.sb.from('fab_items').update({ received: 'missing', updated_at: new Date().toISOString() }).in('id', miss); if (error) return fail(error); }
-    await S.sb.from('delivery_notes').update({ status: 'received' }).eq('id', d.id);
-    const { data: o } = await S.sb.from('project_orders').select('*').eq('project_no', d.project_no).eq('stage', 'installation').eq('status', 'issued').limit(1).maybeSingle();
-    if (o) await S.sb.from('project_orders').update({ status: 'started', started_at: new Date().toISOString() }).eq('id', o.id);
-    await logEvent({ pcode: d.project_no }, 'order:installation:received', `${d.dn_no}: ${ok.length} ✔${miss.length ? ' / ' + miss.length + ' missing' : ''}`);
-    m.close(); toast(L('تم الاستلام', 'Received')); refreshInbox(); go(S.page);
-  };
-}
+var pageInstWork;   // replaced later — see the newer version
+var receiveDN;   // replaced later — see the newer version
 async function instProject(pno, el) {
   const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').order('mark').order('piece_no'));
   const site = items.filter(i => i.location === 'site'), t = instProgress(items);

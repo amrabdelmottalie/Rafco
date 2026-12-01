@@ -94,23 +94,6 @@ async function printPages(inner, name, opt = {}) {
 printDoc = (inner, name, opt = {}) => printPages(inner, name, opt);
 
 // delivery note on the letterhead
-printDN = async function (dn, items) {
-  if (!items) items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('dn_id', dn.id).order('mark').order('piece_no'));
-  const g = {}; items.forEach(i => { const k = i.mark + '|' + (i.unit || ''); const x = g[k] = g[k] || { mark: i.mark, profile: i.profile, name: i.description, unit: i.kind === 'sheet' ? (i.unit || 'PCS') : 'PCS', qty: 0, w: 0 };
-    x.qty += i.kind === 'sheet' ? nz(i.qty) : 1; x.w += nz(i.weight_kg) * (i.kind === 'sheet' ? nz(i.qty) : 1); });
-  const rows = Object.values(g), e = v => esc(v ?? ''), d = new Date(dn.dn_date || Date.now());
-  await printPages(`<h2 class="doc-t">DELIVERY NOTE — إشعار تسليم</h2>
-    <table class="qt terms pg-keep"><tbody><tr><td class="lbl">DATE التاريخ</td><td>${e(d.toDateString())}</td><td class="lbl">SERIAL No. الرقم</td><td><b>${e(dn.dn_no)}</b></td></tr>
-      <tr><td class="lbl">PROJECT المشروع</td><td>${e(dn.project_no)} — ${e(pname(dn.project_no))}</td><td class="lbl">Project P.O</td><td>${e(dn.po_ref)}</td></tr>
-      <tr><td class="lbl">TO إلى</td><td colspan="3">${e(dn.to_place)}</td></tr></tbody></table>
-    <table class="qt"><thead><tr><th>#</th><th>Part Mark</th><th>Profile</th><th>NAME</th><th>UNIT</th><th>QTY</th><th>Weight (kg)</th><th>NOTES</th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${e(r.mark)}</td><td>${e(r.profile)}</td><td>${e(r.name)}</td><td>${e(r.unit)}</td><td class="r">${fmt(r.qty)}</td><td class="r">${fmt(r.w, 1)}</td><td></td></tr>`).join('')}</tbody>
-      <tfoot><tr class="tot"><td colspan="5" class="r">TOTAL</td><td class="r">${fmt(rows.reduce((a, r) => a + r.qty, 0))}</td><td class="r">${fmt(rows.reduce((a, r) => a + r.w, 0), 1)}</td><td></td></tr></tfoot></table>
-    <table class="qt terms pg-keep" style="width:60%;margin-top:10px"><tbody><tr><td class="lbl">DRIVER NAME</td><td>${e(dn.driver_name)}</td></tr><tr><td class="lbl">IQAMA NO</td><td>${e(dn.driver_iqama)}</td></tr>
-      <tr><td class="lbl">TRUCK NO</td><td>${e(dn.truck_no)}</td></tr><tr><td class="lbl">CONTACT NO</td><td>${e(dn.driver_phone)}</td></tr></tbody></table>
-    <div class="dn-sign"><div>Inventory Management</div><div>Production Management</div><div>QC Department</div><div>Received by</div><div>Received at site</div></div>`,
-    `${dn.project_no} DELIVERY NOTE ${dn.dn_no}.pdf`);
-};
 
 // store voucher (سند إضافة / صرف) — Arabic, on the letterhead, sent to the printer
 printVoucher = function (h, rows) {
@@ -183,35 +166,8 @@ function prListAttr(cat, k, l) {
 // RAFCO stock (project 1001) → hints while the request is written
 const PRSTK = { at: 0, rows: [] };
 async function prStockLoad() { if (Date.now() - PRSTK.at < 60000) return; try { PRSTK.rows = (await fetchAll(() => S.sb.from('v_stock').select('*'))).filter(r => nz(r.rafco_balance) > 0); PRSTK.at = Date.now(); } catch (e) { PRSTK.rows = []; } }
-function prStockMatch(cat, l, c) {
-  const R = PRSTK.rows; if (!R.length) return { exact: null, near: [] };
-  if (cat === 'plates' || cat === 'hot_rolled') {
-    const it = c.norm || prNorm(cat, l); if (!it.type) return { exact: null, near: [] };
-    const exact = R.find(r => r.code && r.code === c.code) || null;
-    const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
-    const near = R.filter(r => r !== exact && r.type === it.type && (cat === 'plates' ? (nz(r.thk) === nz(it.thk) || Math.abs(nz(r.thk) - nz(it.thk)) <= 2) : same(r.size, it.size) || (it.thk && nz(r.thk) === nz(it.thk) && same(r.size, it.size)))
-      && (cat !== 'plates' || nz(r.size) * nz(r.length) >= nz(it.size) * nz(it.length) * 0.5)).slice(0, 4);
-    return { exact, near };
-  }
-  if (cat === 'fasteners') { const exact = R.find(r => r.code && r.code === c.code) || null; const sz = String(l.size || '').toUpperCase();
-    return { exact, near: sz ? R.filter(r => r !== exact && /bolt|nut|washer|screw|anchor|rod/i.test(r.descr || r.type || '') && String(r.descr || '').toUpperCase().includes(sz)).slice(0, 3) : [] }; }
-  const words = String([l.item, l.spec].filter(Boolean).join(' ')).toLowerCase().split(/[^a-z0-9؀-ۿ.]+/).filter(w => w.length > 2);
-  if (!words.length) return { exact: null, near: [] };
-  const hits = R.map(r => ({ r, n: words.filter(w => String(r.descr || '').toLowerCase().includes(w)).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
-  return { exact: hits.length && hits[0].n === words.length ? hits[0].r : null, near: hits.filter(x => x.n < words.length).slice(0, 3).map(x => x.r) };
-}
-function prStockHint(cat, l, c) {
-  if (!nz(l.qty)) return '';
-  const { exact, near } = prStockMatch(cat, l, c);
-  if (!l._stk || !nz(l.store_qty)) l._stk = exact || near[0] || null;
-  const take = nz(l.store_qty);
-  if (take) return `<span class="pill in">✔ ${fmt(take)} ${L('من الستوك', 'from stock')}</span><br><b class="num">${fmt(nz(l.qty) - take)}</b> ${L('شراء', 'to buy')} <span class="link" data-take="0">${L('تراجع', 'undo')}</span>`;
-  if (exact) { const n = Math.min(nz(exact.rafco_balance), nz(l.qty)); l._stk = exact;
-    return `<span class="pill ret" title="${esc(exact.descr || '')}">⚠ ${L('في الستوك', 'In stock')}: <b>${fmt(exact.rafco_balance)}</b></span><br><span class="link" data-take="${n}">${L('خد', 'Take')} ${fmt(n)} ${L('واطلب', '& buy')} ${fmt(nz(l.qty) - n)}</span>`; }
-  if (near.length) { l._stk = near[0]; return `<span class="pill gray" title="${esc(near.map(r => `${r.descr} — ${fmt(r.rafco_balance)}`).join('\n'))}">≈ ${L('قريب في الستوك', 'Similar in stock')}: ${esc(near[0].descr || near[0].code)} (${fmt(near[0].rafco_balance)})</span>
-      <br><span class="link" data-take="${Math.min(nz(near[0].rafco_balance), nz(l.qty))}">${L('استخدمه بداله', 'Use it instead')}</span>`; }
-  return '';
-}
+var prStockMatch;   // replaced later — see the newer version
+var prStockHint;   // replaced later — see the newer version
 // save / update a request (draft or released) + reservations of RAFCO stock
 savePR = async function (hd0, rows) {
   const hd = { ...hd0 }, id = hd.id, status = hd.status || 'submitted'; delete hd.id; delete hd.status;
@@ -245,20 +201,6 @@ async function editPRDraft(id, after) {
   prForm({ ...pr, after }, lines.map(l => ({ ...(l.attrs || {}), qty: String(l.ordered), store_qty: nz(l.store_qty) })));
 }
 // chooser: design / detailing get the 5 sheets; the site (installation) also gets equipment, tools and missing material
-prChooser = function (dept, project, opt = {}) {
-  const site = dept === 'installation' || opt.site;
-  const cats = Object.entries(PRC).filter(([k]) => site || !['equipment', 'tools', 'material'].includes(k));
-  const m = modal({ title: `${L('طلب شراء جديد — اختار النوع', 'New purchase request — choose the type')}${site ? ' — ' + L('للموقع', 'for site') : ''}`, body: `<div class="pr-cats">
-      ${cats.map(([k, c]) => `<a data-c="${k}"><span class="i">${c.ico}</span><b>${c.en}</b><span>${c.ar}</span></a>`).join('')}</div>
-      <div id="prc-sub" style="display:none"><h3 class="sec">Sheeting</h3><div class="pr-cats">${Object.entries(SHEET_SUB).map(([k, [en, ar]]) => `<a data-s="${k}"><b>${en}</b><span>${ar}</span></a>`).join('')}
-        <a data-s="tekla" class="tekla"><span class="i">⬆</span><b>${L('رفع إكسل تكلا', 'Upload Tekla Excel')}</b><span>${L('يقرا الساندويتش والميتال ديك والكوريجيتد أوتوماتيك', 'reads sandwich / metal deck / corrugated automatically')}</span></a></div></div>
-      ${site ? `<p class="muted">${L('طلبات الموقع بتنزل على مخزن الموقع مباشرة، والعِدد والمعدات بتتسجل عهدة.', 'Site requests are delivered to the site store; tools and equipment are recorded as custody.')}</p>` : ''}` });
-  const base = { dept, project_no: project, deliver_to: site ? 'site' : undefined };
-  $$('[data-c]', m.el).forEach(a => a.onclick = async () => { const c = a.dataset.c; if (c === 'sheeting') { $('#prc-sub', m.el).style.display = ''; return; } m.close();
-    if (c === 'equipment') { const r = await rentAsk(); if (!r) return; return prForm({ ...base, category: c, ...r }); }
-    prStockLoad(); prForm({ ...base, category: c }); });
-  $$('[data-s]', m.el).forEach(a => a.onclick = () => { m.close(); a.dataset.s === 'tekla' ? teklaSheetingImport(dept, project) : prForm({ ...base, category: 'sheeting', sub: a.dataset.s, deliver_to: 'site' }); });
-};
 function rentAsk() {
   return new Promise(res => { const m = modal({ title: L('المعدّة: شراء ولا إيجار؟', 'Equipment: buy or rent?'), body: `<div class="form-grid"><div class="field"><label>${L('النوع', 'Type')}</label><select id="ra-t"><option value="0">${L('شراء', 'Buy')}</option><option value="1">${L('إيجار', 'Rent')}</option></select></div>
       <div class="field"><label>${L('مدة الإيجار (يوم)', 'Rent period (days)')}</label><input type="number" id="ra-d" min="1"></div></div>`, foot: `<button class="btn green" id="ra-ok">${L('متابعة', 'Continue')}</button>` });
@@ -457,16 +399,6 @@ async function nestDraftPR(pno, cat, run, lines) {
 //  4. Fabrication & erection: who worked on every piece in every stage and for how many hours (notes 5, 6)
 // ======================================================================
 { const i = FAB_ST.findIndex(x => x[0] === 'st_deliv'); if (i >= 0) FAB_ST.splice(i, 1); const b = FAB_ST.find(x => x[0] === 'st_blast'); if (b) b[2] = 'ساند بلاست'; }      // stages: fabrication, welding, sand blasting, painting → ready for shipping
-fabProgress = function (items) {
-  const parts = items.filter(i => i.kind === 'part'), asm = items.filter(i => i.kind === 'assembly'), n = FAB_ST.length;
-  const wp = parts.reduce((a, i) => a + nz(i.weight_kg) * nz(i.qty), 0), wc = parts.filter(i => i.cut).reduce((a, i) => a + nz(i.weight_kg) * nz(i.qty), 0);
-  const wa = asm.reduce((a, i) => a + nz(i.weight_kg), 0);
-  const st = {}; FAB_ST.forEach(([k]) => { st[k] = wa ? asm.filter(i => i[k] === 'yes').reduce((a, i) => a + nz(i.weight_kg), 0) / wa * 100 : 0; });
-  const asmDone = wa ? asm.reduce((a, i) => a + nz(i.weight_kg) * FAB_ST.filter(([k]) => i[k] === 'yes').length / n, 0) / wa : 0;
-  const cutPct = wp ? wc / wp * 100 : 0, total = (wp ? cutPct * 0.10 : 0) + asmDone * (wp ? 90 : 100);
-  return { total, cutPct, st, wp, wa, ready: asm.filter(i => i.ready_ship).length, asm: asm.length, parts: parts.length, hold: asm.filter(i => FAB_ST.some(([k]) => i[k] === 'hold')).length,
-    readyPct: wa ? asm.filter(i => i.ready_ship).reduce((a, i) => a + nz(i.weight_kg), 0) / wa * 100 : 0 };
-};
 const itemW = i => nz(i.weight_kg) * (i.kind === 'sheet' || i.kind === 'part' ? nz(i.qty) || 1 : 1);
 instProgress = function (items) {
   const its = items.filter(i => i.kind === 'assembly' || i.kind === 'sheet'), wa = its.reduce((a, i) => a + itemW(i), 0);
@@ -479,34 +411,9 @@ const STAGE_ROLES = { cut: [['cutter', 'Cutter', 'كتر (القص)']], st_fab: 
   st_torque: [['erector', 'Erector (bolting / torquing)', 'تركيب وربط']], st_handover: [['supervisor', 'Supervisor / QC', 'مشرف / جودة']], fix: [['fixer', 'Sheeting fixer', 'تركيب شيتنج']] };
 const ROLE_LBL = Object.fromEntries(Object.values(STAGE_ROLES).flat().map(([k, en, ar]) => [k, L(ar, en)]));
 const STAGE_LBL = k => ({ cut: L('القص', 'Cutting'), ...Object.fromEntries(FAB_ST.map(([s, en, ar]) => [s, L(ar, en)])), ...Object.fromEntries(INST_ST.map(([s, en, ar]) => [s, L(ar, en)])) })[k] || k;
-async function peopleList() { if (!S._people || Date.now() - (S._peopleAt || 0) > 120000) { S._people = (await fetchAll(() => S.sb.from('v_people').select('*')).catch(() => [])).filter(p => p.active !== false); S._peopleAt = Date.now(); } return S._people; }
+var peopleList;   // replaced later — see the newer version
 // the workers dialog: one or more people per role, hours each
-async function workersModal({ title, stage, items, roles }) {
-  const ppl = await peopleList(); roles = roles || STAGE_ROLES[stage] || [['worker', 'Worker', 'عامل']];
-  const W = roles.map(([r]) => ({ role: r, name: '', hours: '' }));
-  const tw = items.reduce((a, i) => a + itemW(i), 0);
-  return new Promise(res => {
-    const m = modal({ wide: true, title, body: `<p>${items.length} ${L('بند', 'items')} — <b class="num">${fmt(tw / 1000, 3)} t</b></p>
-      <div class="form-grid"><div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="wk-d" value="${today()}"></div></div>
-      <table class="lines" id="wk-t"><thead><tr><th>${L('الوظيفة', 'Role')}</th><th>${L('الشخص', 'Person')}</th><th>${L('عدد الساعات', 'Hours')}</th><th></th></tr></thead><tbody></tbody></table>
-      <button class="btn ghost sm" id="wk-add">+ ${L('شخص', 'Person')}</button>
-      <datalist id="dl-ppl">${ppl.map(p => `<option value="${esc(p.name)}">${esc([p.emp_no, p.position].filter(Boolean).join(' — '))}</option>`).join('')}</datalist>
-      <p class="muted">${L('الساعات بتتوزع على البنود حسب الوزن، وكل شخص بياخد نصيبه من الوزن حسب ساعاته. لو المرحلة اشتغل عليها أكتر من حد، زوّد سطر لكل واحد.', 'Hours are spread over the items by weight; each person is credited with weight in proportion to his hours. Add a line for every person who worked.')}</p>`,
-      foot: `<button class="btn green" id="wk-ok">✔ ${L('تسجيل', 'Record')}</button>` });
-    const tb = $('tbody', m.el);
-    const draw = () => { tb.innerHTML = W.map((w, i) => `<tr><td><select data-w="${i}" data-k="role">${roles.concat(Object.values(STAGE_ROLES).flat().filter(r => !roles.some(x => x[0] === r[0]))).map(([k, en, ar]) => `<option value="${k}" ${k === w.role ? 'selected' : ''}>${esc(L(ar, en))}</option>`).join('')}</select></td>
-        <td><input data-w="${i}" data-k="name" list="dl-ppl" value="${esc(w.name)}" placeholder="${L('اكتب أو اختار الاسم', 'Type or pick the name')}"></td><td><input data-w="${i}" data-k="hours" type="number" min="0" step="0.5" value="${esc(w.hours)}" style="width:90px"></td>
-        <td><span class="del-line" data-wx="${i}">✕</span></td></tr>`).join('');
-      $$('[data-w]', tb).forEach(x => x.oninput = x.onchange = () => { W[Number(x.dataset.w)][x.dataset.k] = x.value.trim(); });
-      $$('[data-wx]', tb).forEach(x => x.onclick = () => { W.splice(Number(x.dataset.wx), 1); draw(); }); };
-    draw(); $('#wk-add', m.el).onclick = () => { W.push({ role: W[W.length - 1]?.role || roles[0][0], name: '', hours: '' }); draw(); };
-    let done = false;
-    $('#wk-ok', m.el).onclick = () => { const ws = W.filter(w => w.name).map(w => ({ ...w, hours: nz(w.hours), employee_id: ppl.find(p => p.name === w.name)?.id || null }));
-      if (!ws.length) return toast(L('اكتب مين اشتغل', 'Enter who worked'), true); if (ws.some(w => !(w.hours > 0))) return toast(L('اكتب عدد الساعات لكل شخص', 'Enter the hours for every person'), true);
-      done = true; m.close(); res({ date: $('#wk-d', m.el).value || today(), workers: ws }); };
-    const x = $('.x', m.el); if (x) x.addEventListener('click', () => { if (!done) res(null); });
-  });
-}
+var workersModal;   // replaced later — see the newer version
 // set a stage on a set of items; "yes" records the workers
 async function setStage({ items, stage, val, dept, pno, roles, title }) {
   const col = stage === 'cut' ? 'cut' : stage;
@@ -819,51 +726,7 @@ PAGES.store_incoming = { t: 'أوامر شراء في الطريق', ico: '📦'
       { key: 'invoice_date', label: L('التاريخ', 'Date'), f: p => `<span class="num">${esc(p.invoice_date || '')}</span>` }, { key: 'po_no', label: 'PO', f: p => `<span class="ltr">${esc(p.po_no)}</span>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: p => `<span class="ltr">${esc(p.project_no || '')}</span>` },
       { key: 'invoice_amount', label: L('الفاتورة', 'Invoice'), num: true, sum: true }, { key: 'total', label: L('أمر الشراء', 'PO'), num: true, sum: true },
       { key: 'd', label: '', f: p => Math.abs(nz(p.invoice_amount) - nz(p.total)) > 1 ? `<span class="pill out">≠ ${money(nz(p.invoice_amount) - nz(p.total))}</span>` : `<span class="pill in">=</span>` }] }); }; }
-async function reviewVendorInvoice(id) {
-  await accLoad(); await reloadSuppliers();
-  const [{ data: p }, lines] = await Promise.all([S.sb.from('v_pos').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('v_po_lines').select('*').eq('po_id', id).order('sort'))]);
-  const sup = (S.suppliers || []).find(s => s.id === p.supplier_id) || {}, vat = nz(p.vat_pct ?? 15);
-  const recVal = lines.reduce((a, l) => a + Math.min(nz(l.received), nz(l.qty)) * nz(l.unit_price), 0) * (1 + vat / 100);
-  const bad = v => `<b class="num neg">${v}</b>`;
-  const m = modal({ wide: true, title: `🧾 ${p.supplier_name || ''} — ${L('فاتورة', 'Invoice')} ${p.invoice_no || ''} — ${p.po_no}`, body: `
-    <div class="kpis"><div class="kpi"><div class="v num">${money(p.invoice_amount)}</div><div class="l">${L('الفاتورة شامل الضريبة', 'Invoice incl. VAT')}</div></div>
-      <div class="kpi"><div class="v num">${Math.abs(nz(p.invoice_amount) - nz(p.total)) > 1 ? bad(money(p.total)) : money(p.total)}</div><div class="l">${L('أمر الشراء', 'Purchase order')}</div></div>
-      <div class="kpi"><div class="v num">${Math.abs(nz(p.invoice_amount) - recVal) > 1 ? bad(money(recVal)) : money(recVal)}</div><div class="l">${L('قيمة اللي اتستلم فعلاً', 'Value actually received')}</div></div>
-      <div class="kpi"><div class="v" style="font-size:14px">${esc(sup.vat_no || '—')}</div><div class="l">${L('الرقم الضريبي للمورد', 'Supplier VAT no.')}</div></div></div>
-    <p>${L('شروط الدفع', 'Payment terms')}: <b>${esc(p.payment_terms || '—')}</b> — ${L('تاريخ الفاتورة', 'Invoice date')}: <b class="num">${esc(p.invoice_date || '')}</b> — ${L('رفعها', 'By')}: ${esc(p.invoice_by_name || '')}
-      ${p.dn_path ? ` — <span class="link" id="vr-dn">🚚 ${L('إشعار التسليم', 'Delivery note')}</span>` : ` — <span class="pill out">${L('مفيش إشعار تسليم', 'No delivery note')}</span>`} ${p.invoice_path ? ` — <span class="link" id="vr-iv">🧾 ${L('ملف الفاتورة', 'Invoice file')}</span>` : ''} — <span class="link" id="vr-po">📄 ${L('أمر الشراء PDF', 'PO PDF')}</span></p>
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('المطلوب', 'Ordered')}</th><th>${L('المستلم', 'Received')}</th><th>${L('سعر الوحدة', 'Unit price')}</th><th>${L('قيمة المستلم', 'Received value')}</th></tr></thead><tbody>
-    ${lines.map(l => `<tr><td class="ltr">${esc(l.descr || l.code || '')}</td><td class="num">${fmt(l.qty)} ${esc(l.unit || '')}</td><td class="num">${nz(l.received) < nz(l.qty) ? bad(fmt(l.received)) : fmt(l.received)}</td><td class="num">${m2(l.unit_price)}</td><td class="num">${m2(Math.min(nz(l.received), nz(l.qty)) * nz(l.unit_price))}</td></tr>`).join('')}</tbody></table></div>
-    <div class="field" style="margin-top:8px"><label>${L('ملاحظات (لو هترفض اكتب السبب)', 'Notes (reason if rejecting)')}</label><textarea id="vr-n" rows="2"></textarea></div>`,
-    foot: `<button class="btn red" id="vr-x">✖ ${L('رفض — يرجع للمشتريات', 'Reject — back to procurement')}</button><button class="btn green" id="vr-ok">✔ Approve — ${L('فاتورة مستحقة', 'payable invoice')}</button>` });
-  if ($('#vr-dn', m.el)) $('#vr-dn', m.el).onclick = () => downloadPath(p.dn_path); if ($('#vr-iv', m.el)) $('#vr-iv', m.el).onclick = () => downloadPath(p.invoice_path);
-  $('#vr-po', m.el).onclick = () => poPdf(p, lines);
-  $('#vr-x', m.el).onclick = async () => { const n = $('#vr-n', m.el).value.trim(); if (!n) return toast(L('اكتب سبب الرفض', 'Write the reason'), true);
-    await S.sb.from('purchase_orders').update({ invoice_status: 'rejected', invoice_note: n }).eq('id', p.id); await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد مرفوضة', 'supplier invoice rejected')} — ${n}`);
-    m.close(); toast(L('اترفضت ورجعت للمشتريات', 'Rejected — back to procurement')); refreshInbox(); go(S.page); };
-  $('#vr-ok', m.el).onclick = async () => {
-    $('#vr-ok', m.el).disabled = true;
-    try {
-      let pt = ACC.partners.find(x => x.supplier_id === p.supplier_id) || ACC.partners.find(x => x.name.toLowerCase() === String(p.supplier_name || '').toLowerCase());
-      if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: p.supplier_name || 'Supplier', kind: 'vendor', supplier_id: p.supplier_id, vat_no: sup.vat_no || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
-      const acc = (accBy('501000') || {}).id;
-      const D = { move_type: 'in_invoice', partner_id: pt.id, project_no: p.project_no || null, ref: `${p.po_no} / ${p.invoice_no || ''}`, move_date: p.invoice_date || today(),
-        lines: lines.map(l => { const q = nz(l.received) > 0 ? Math.min(nz(l.received), nz(l.qty)) : nz(l.qty); return { label: l.descr || l.code || '', account_id: acc, qty: q, price: nz(l.unit_price), tax: vat }; }).filter(l => l.qty) };
-      const g = D.lines.reduce((a, l) => a + l.qty * l.price * (1 + l.tax / 100), 0), diff = nz(p.invoice_amount) - g;
-      if (Math.abs(diff) > 0.01) D.lines.push({ label: L('فرق الفاتورة عن أمر الشراء', 'Invoice difference vs PO'), account_id: acc, qty: 1, price: Math.round(diff / (1 + vat / 100) * 1e6) / 1e6, tax: vat });
-      const r2 = v => Math.round(v * 100) / 100, u = r2(D.lines.reduce((a, l) => a + l.qty * l.price, 0)), t = r2(D.lines.reduce((a, l) => a + l.qty * l.price * l.tax / 100, 0));
-      const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toISOString().slice(0, 10);
-      const jl = journalLines(D, false);
-      const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
-      const { data: mv, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
-        project_no: D.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: t, amount_total: r2(u + t), attachment: p.invoice_path || null, po_id: p.id, state: 'posted' }).select().single(); if (error) throw error;
-      const { error: e2 } = await S.sb.from('acc_lines').insert(jl.map(l => ({ ...l, move_id: mv.id, line_date: D.move_date }))); if (e2) throw e2;
-      await S.sb.from('purchase_orders').update({ invoice_status: 'approved', invoice_move_id: mv.id, invoice_note: $('#vr-n', m.el).value.trim() || null }).eq('id', p.id);
-      await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد اتعتمدت', 'supplier invoice approved')} → ${nm} — ${L('مستحقة', 'due')} ${D.due_date}`);
-      m.close(); toast(`✔ ${nm} — ${L('المورد ليه رصيد مستحق', 'the supplier now has a payable balance')}`); refreshInbox(); go(S.page);
-    } catch (e) { fail(e); $('#vr-ok', m.el).disabled = false; }
-  };
-}
+var reviewVendorInvoice;   // replaced later — see the newer version
 
 // ---------- custody (العهد) in the store ----------
 const CUS_CAT = { tool: L('عِدد وأدوات', 'Tools'), equipment: L('معدات', 'Equipment'), device: L('أجهزة', 'Devices'), vehicle: L('عربيات', 'Vehicles'), other: L('أخرى', 'Other') };
@@ -894,47 +757,8 @@ async function pageCustody(view = 'items') {
   if ($('#cu-new')) $('#cu-new').onclick = () => custodyItem(null);
   $('#cu-dec').onclick = async () => { const n = await prompt2(L('اسم الشخص', 'Person name'), ''); if (n) custodyDeclaration(n); };
 }
-async function custodyItem(i) {
-  const ppl = await peopleList(), mv = i ? await fetchAll(() => S.sb.from('custody_moves').select('*').eq('custody_id', i.id).order('id', { ascending: false })) : [];
-  const ACT = { in: L('دخول', 'In'), assign: L('تسليم لشخص', 'Handed to'), transfer: L('نقل لشخص', 'Transferred'), return: L('رجوع للستوك', 'Returned'), damaged: L('تالفة', 'Damaged'), lost: L('مفقودة', 'Lost'), repair: L('صيانة', 'Repair') };
-  const m = modal({ wide: true, title: i ? `🧰 ${i.name}` : L('عهدة جديدة', 'New custody item'), body: `<div class="form-grid">
-      <div class="field span2"><label>${L('الصنف', 'Item')} *</label><input id="ci-n" value="${esc(i?.name || '')}"></div><div class="field"><label>${L('النوع', 'Type')}</label><select id="ci-c">${Object.entries(CUS_CAT).map(([k, v]) => `<option value="${k}" ${k === (i?.category || 'tool') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('الكود / السيريال', 'Code / serial')}</label><input id="ci-s" value="${esc(i?.code || '')}"></div><div class="field"><label>${L('الكمية', 'Qty')}</label><input type="number" id="ci-q" value="${esc(i?.qty ?? 1)}"></div>
-      <div class="field"><label>${L('القيمة للوحدة', 'Unit value')}</label><input type="number" id="ci-v" value="${esc(i?.value ?? '')}"></div><div class="field"><label>${L('الحالة', 'Condition')}</label><select id="ci-k">${Object.entries(CUS_COND).map(([k, v]) => `<option value="${k}" ${k === (i?.condition || 'good') ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('المشروع / الموقع', 'Project / site')}</label><input id="ci-p" value="${esc(i?.project_no || '')}"></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ci-o" value="${esc(i?.notes || '')}"></div></div>
-    ${i ? `<h3 class="sec">${L('مع مين دلوقتي', 'Held by now')}: ${i.holder_type === 'person' ? '👤 <b>' + esc(i.holder_name) + '</b>' : '🏬 ' + L('ستوك رافكو', 'RAFCO stock')}</h3>
-      <div class="form-grid"><div class="field span2"><label>${L('تسليم / نقل لشخص', 'Hand over / transfer to')}</label><input id="ci-to" list="dl-ppl2" placeholder="${L('اسم الشخص', 'Person name')}"><datalist id="dl-ppl2">${ppl.map(p => `<option value="${esc(p.name)}">${esc(p.position || '')}</option>`).join('')}</datalist></div></div>
-      <div class="nest-btns"><button class="btn green sm" id="ci-as">👤 ${L('تسليم', 'Hand over')}</button>${i.holder_type === 'person' ? `<button class="btn ghost sm" id="ci-rt">🏬 ${L('رجوع للستوك', 'Return to stock')}</button>` : ''}<button class="btn ghost sm" id="ci-rp">🔧 ${L('صيانة', 'Repair')}</button><button class="btn red sm" id="ci-dm">${L('تالفة', 'Damaged')}</button><button class="btn red sm" id="ci-ls">${L('مفقودة', 'Lost')}</button></div>
-      <h3 class="sec">${L('الحركات', 'History')}</h3>${mv.length ? `<ul class="flist">${mv.map(x => `<li><span class="num">${esc(x.move_date)}</span> — <b>${esc(ACT[x.action] || x.action)}</b> ${x.from_name ? esc(x.from_name) + ' → ' : ''}${esc(x.to_name || '')} ${x.notes ? '— ' + esc(x.notes) : ''} <span class="muted">(${esc(x.by_name || '')})</span></li>`).join('')}</ul>` : `<div class="muted">—</div>`}` : `
-      <div class="field"><label>${L('مع مين (فاضي = ستوك رافكو)', 'Held by (empty = RAFCO stock)')}</label><input id="ci-to" list="dl-ppl2"><datalist id="dl-ppl2">${ppl.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist></div>`}`,
-    foot: `<button class="btn green" id="ci-ok">${L('حفظ', 'Save')}</button>` });
-  const val = () => ({ name: $('#ci-n', m.el).value.trim(), category: $('#ci-c', m.el).value, code: $('#ci-s', m.el).value.trim() || null, qty: nz($('#ci-q', m.el).value) || 1, value: Number($('#ci-v', m.el).value) || null,
-    condition: $('#ci-k', m.el).value, project_no: $('#ci-p', m.el).value.trim() || null, notes: $('#ci-o', m.el).value.trim() || null });
-  const by = ME().full_name || null, after = () => { m.close(); pageCustody(); };
-  $('#ci-ok', m.el).onclick = async () => { const v = val(); if (!v.name) return toast(L('اكتب الصنف', 'Enter the item'), true);
-    if (i) { const { error } = await S.sb.from('custody_items').update(v).eq('id', i.id); if (error) return fail(error); return after(); }
-    const to = $('#ci-to', m.el).value.trim(), p = ppl.find(x => x.name === to);
-    const { data, error } = await S.sb.from('custody_items').insert({ ...v, active: true, since: today(), holder_type: to ? 'person' : 'stock', holder_name: to || null, employee_id: p?.id || null }).select().single(); if (error) return fail(error);
-    await S.sb.from('custody_moves').insert({ custody_id: data.id, action: to ? 'assign' : 'in', to_name: to || L('ستوك رافكو', 'RAFCO stock'), employee_id: p?.id || null, qty: v.qty, by_name: by }); after(); };
-  if (!i) return;
-  const move = async (action, patch, to) => { const { error } = await S.sb.from('custody_items').update(patch).eq('id', i.id); if (error) return fail(error);
-    await S.sb.from('custody_moves').insert({ custody_id: i.id, action, from_name: i.holder_type === 'person' ? i.holder_name : L('ستوك رافكو', 'RAFCO stock'), to_name: to || null, employee_id: patch.employee_id || null, project_no: i.project_no, qty: i.qty, by_name: by }); after(); };
-  $('#ci-as', m.el).onclick = () => { const to = $('#ci-to', m.el).value.trim(); if (!to) return toast(L('اكتب اسم الشخص', 'Enter the person'), true); const p = ppl.find(x => x.name === to);
-    move(i.holder_type === 'person' ? 'transfer' : 'assign', { holder_type: 'person', holder_name: to, employee_id: p?.id || null, since: today() }, to); };
-  if ($('#ci-rt', m.el)) $('#ci-rt', m.el).onclick = () => move('return', { holder_type: 'stock', holder_name: null, employee_id: null, since: today() }, L('ستوك رافكو', 'RAFCO stock'));
-  $('#ci-rp', m.el).onclick = () => move('repair', { condition: 'needs_repair' }, L('صيانة', 'Repair'));
-  $('#ci-dm', m.el).onclick = async () => { if (await confirmBox(L('تسجيلها تالفة؟', 'Mark as damaged?'))) move('damaged', { condition: 'damaged' }); };
-  $('#ci-ls', m.el).onclick = async () => { if (await confirmBox(L('تسجيلها مفقودة؟', 'Mark as lost?'))) move('lost', { condition: 'lost' }); };
-}
-async function custodyDeclaration(name) {
-  const items = await fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).eq('holder_type', 'person').eq('holder_name', name).order('id'));
-  if (!items.length) return toast(L('مفيش عهد مع الشخص ده', 'No custody with this person'), true);
-  await printPages(`<h2 class="doc-t">إقرار استلام عهدة — Custody Acknowledgement</h2><p>أقر أنا / <b>${esc(name)}</b> بأنني استلمت العهدة الموضحة أدناه بحالة سليمة، وأتعهد بالمحافظة عليها وإعادتها عند الطلب أو عند انتهاء العمل.</p>
-    <table class="qt"><thead><tr><th>#</th><th>الصنف</th><th>الكود / السيريال</th><th>الكمية</th><th>المشروع / الموقع</th><th>تاريخ الاستلام</th><th>الحالة</th></tr></thead><tbody>
-    ${items.map((i, k) => `<tr><td>${k + 1}</td><td>${esc(i.name)}</td><td class="ltr">${esc(i.code || '')}</td><td>${fmt(i.qty)} ${esc(i.unit || '')}</td><td>${esc(i.project_no || i.location || '')}</td><td>${esc(i.since || '')}</td><td>${esc(CUS_COND[i.condition] || '')}</td></tr>`).join('')}</tbody></table>
-    <div class="sign3"><div>المستلم<br>${esc(name)}</div><div>أمين المخزن</div><div>الاعتماد</div></div>`, `Custody_${name}.pdf`, { rtl: true });
-}
+var custodyItem;   // replaced later — see the newer version
+var custodyDeclaration;   // replaced later — see the newer version
 PAGES.store_custody = { t: 'العُهد', ico: '🧰', r: () => pageCustody(), g: 'store' };
 
 // ======================================================================
@@ -992,29 +816,7 @@ async function pageInvReqs() {
     { key: 'pct', label: '%', num: true }, { key: 'amount', label: L('القيمة قبل الضريبة', 'Amount before VAT'), num: true, sum: true }, { key: 'requested_by_name', label: L('طلبه', 'By') },
     { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${IR_ST[r.status][1]}">${esc(IR_ST[r.status][0])}</span>` }, { key: 'x', label: '', f: r => r.status === 'requested' ? `<span class="link">${L('إصدار ›', 'Issue ›')}</span>` : '' }] });
 }
-async function openInvReq(r) {
-  const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', r.project_no).eq('kind', 'inv_request').eq('job_id', r.id)).catch(() => []);
-  const m = modal({ title: `🧾 ${r.project_no} — ${MILESTONES[r.milestone] || r.milestone}`, body: `<p>${L('القيمة قبل الضريبة', 'Amount before VAT')}: <b class="num">${money(r.amount)}</b>${r.pct ? ` (${fmt(r.pct)}% ${L('من العقد', 'of the contract')})` : ''}</p>
-      <p>${esc(r.description || '')}</p><h3 class="sec">${L('المرفقات', 'Attachments')}</h3>${filesHtml(fs)}
-      <div class="field"><label>${L('سبب الرفض (لو هترفض)', 'Reason (if rejecting)')}</label><input id="iq-n"></div>`,
-    foot: `<button class="btn red" id="iq-x">✖ ${L('رفض', 'Reject')}</button><button class="btn green" id="iq-ok">🧾 ${L('إصدار الفاتورة الضريبية', 'Issue the tax invoice')}</button>` });
-  wireFiles(m.el, fs);
-  $('#iq-x', m.el).onclick = async () => { const n = $('#iq-n', m.el).value.trim(); if (!n) return toast(L('اكتب السبب', 'Write the reason'), true);
-    await S.sb.from('invoice_requests').update({ status: 'rejected', reject_reason: n, decided_by_name: ME().full_name || null, decided_at: new Date().toISOString() }).eq('id', r.id); m.close(); refreshInbox(); go(S.page); };
-  $('#iq-ok', m.el).onclick = async () => {
-    try { await accLoad();
-      const { data: pj } = await S.sb.from('v_projects').select('*').eq('project_no', r.project_no).maybeSingle();
-      let pt = ACC.partners.find(x => pj?.client_id && x.client_id === pj.client_id) || ACC.partners.find(x => x.name.toLowerCase() === String(pj?.client_name || '').toLowerCase());
-      if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: pj?.client_name || r.project_no, kind: 'customer', client_id: pj?.client_id || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
-      const due = new Date(); due.setDate(due.getDate() + 30);
-      const lines = [{ label: `${pj?.name || r.project_no} — ${MILESTONES[r.milestone] || r.milestone}${r.pct ? ' (' + fmt(r.pct) + '%)' : ''}${r.description ? ' — ' + r.description : ''}`, account_id: (accBy('401000') || {}).id, qty: 1, price: nz(r.amount), tax: 15 }];
-      const { data: mv, error } = await S.sb.from('acc_moves').insert({ move_type: 'out_invoice', journal_id: ACC.jrn.find(j => j.type === 'sale')?.id || null, move_date: today(), due_date: due.toISOString().slice(0, 10), partner_id: pt.id, project_no: r.project_no,
-        ref: L('طلب فاتورة', 'Invoice request') + ' #' + r.id, lines, amount_untaxed: nz(r.amount), amount_tax: nz(r.amount) * 0.15, amount_total: nz(r.amount) * 1.15, state: 'draft' }).select().single(); if (error) throw error;
-      await S.sb.from('invoice_requests').update({ move_id: mv.id }).eq('id', r.id);
-      m.close(); toast(L('اتعملت مسودة الفاتورة — راجع الاستقطاعات ورحّلها', 'Draft invoice created — check deductions and post it'));
-      editMove(mv, 'out_invoice');
-    } catch (e) { fail(e); } };
-}
+var openInvReq;   // replaced later — see the newer version
 // every posted customer invoice gets a 30-day collection with the sales person of the project
 window.onInvoicePosted = async function (mv) {
   try {

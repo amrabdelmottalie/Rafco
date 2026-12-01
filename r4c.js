@@ -78,19 +78,7 @@ async function payEvents(pno) {   // which project events already happened
   return { contract: cons.some(c => c.status === 'approved') || S.projects.some(p => p.project_no === pno), design_ab: ab('design'), shop_ab: ab('detailing'), supply: dns.length > 0,
     erection: nz(prog.installation) > 0, handover: nz(prog.installation) >= 99.9 || ords.some(o => o.stage === 'installation' && o.status === 'done'), other: false };
 }
-async function paySchedCheck(pno, rows) {
-  rows = rows || await fetchAll(() => S.sb.from('pay_schedule').select('*').eq('project_no', pno).order('seq')).catch(() => []);
-  const w = rows.filter(r => r.status === 'waiting' && r.confirmed_by_name); if (!w.length) return rows;
-  const ev = await payEvents(pno);
-  for (const r of w) if (ev[r.event]) { await S.sb.from('pay_schedule').update({ status: 'due', due_at: new Date().toISOString() }).eq('id', r.id); r.status = 'due';
-    await notify('pm', `💰 ${pno}: ${L('الدفعة', 'Payment')} ${r.seq} (${PAY_EV[r.event]}) ${L('بقت مستحقة — اطلب الفاتورة', 'is now due — request the invoice')} ${r.pct ? r.pct + '% — ' : ''}${money(r.amount)}`, { project_no: pno, kind: 'pm' }); }
-  // invoice requests / collections move the status forward
-  const irs = await fetchAll(() => S.sb.from('invoice_requests').select('id,status,move_id').eq('project_no', pno)).catch(() => []), cols = await fetchAll(() => S.sb.from('collections').select('move_id,status').eq('project_no', pno)).catch(() => []);
-  for (const r of rows.filter(x => x.ir_id)) { const ir = irs.find(i => i.id === r.ir_id); if (!ir) continue; const c = cols.find(x => x.move_id === ir.move_id);
-    const st = c?.status === 'collected' ? 'collected' : ir.status === 'issued' ? 'invoiced' : ir.status === 'rejected' ? 'due' : 'requested';
-    if (st !== r.status) { await S.sb.from('pay_schedule').update({ status: st }).eq('id', r.id); r.status = st; } }
-  return rows;
-}
+var paySchedCheck;   // replaced later — see the newer version
 async function readSchedule(pno, contract) {
   try { const f = await getBlob(contract.file_path); const x = await aiRead('payment_schedule', [f], `Project ${pno}, contract value ${contract.value || ''}`);
     if (!x.found || !(x.payments || []).length) throw new Error(x.notes || 'not found');

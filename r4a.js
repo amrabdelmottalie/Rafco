@@ -165,15 +165,6 @@ paintBadges = function () {
     let bd = $('.badge', t); if (!bd) { bd = document.createElement('span'); bd.className = 'badge'; t.appendChild(bd); } bd.textContent = n[k] || ''; bd.style.display = n[k] ? '' : 'none'; }
   const ib = $('#nav-links a[data-p="inbox"] .t'); if (ib) ib.innerHTML = L('صندوق الوارد', 'Inbox') + (n.items.length ? ` <span class="badge in-nav">${n.items.length}</span>` : '');
 };
-pageInbox = async function () {
-  await refreshInbox(true);
-  const mn = k => k === 'admin' ? 'CEO' : MODULES[k] ? L(MODULES[k].ar, MODULES[k].en) : k;
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('صندوق الوارد', 'Inbox')}</h1></div>
-    ${INBOX.items.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('القسم', 'Module')}</th><th>${L('رقم المشروع', 'Project No.')}</th><th>${L('المطلوب', 'To do')}</th></tr></thead><tbody>
-    ${INBOX.items.map((i, k) => `<tr data-k="${k}" style="cursor:pointer"><td>${esc(mn(i[0]))}</td><td><b class="ltr">${esc(i[1])}</b></td><td>${i[3] === 'notice' ? '🔔 ' : ''}${esc(i[2])}</td></tr>`).join('')}</tbody></table></div>`
-    : `<div class="empty">${L('مفيش حاجة مستنياك ✔', 'Nothing waiting for you ✔')}</div>`}`;
-  $$('tr[data-k]').forEach(tr => tr.onclick = () => openByCode(INBOX.items[Number(tr.dataset.k)]));
-};
 
 // ======================================================================
 //  A5. workers picked only from HR (note 17) — fabrication & installation

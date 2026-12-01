@@ -286,12 +286,7 @@ const PAGES = {
   users: { t: 'المستخدمين', ico: '👤', r: () => pageUsers(), g: 'admin' },
   audit: { t: 'سجل التعديلات', ico: '⟲', r: () => pageAudit(), g: 'admin' }
 };
-async function go(p) {
-  S.page = p;
-  $$('#nav-links a').forEach(a => a.classList.toggle('active', a.dataset.p === p));
-  $('#page').innerHTML = '<div class="loading">جاري التحميل…</div>';
-  try { await PAGES[p].r(); } catch (e) { fail(e); $('#page').innerHTML = `<div class="empty">تعذر التحميل: ${esc(e.message || e)}</div>`; }
-}
+var go;   // replaced later — see the newer version
 
 const projOptions = (sel = '', all = true) => (all ? '<option value="">كل المشاريع</option>' : '<option value=""></option>') +
   S.projects.map(p => `<option value="${esc(p.project_no)}" ${p.project_no === sel ? 'selected' : ''}>${esc(p.project_no)} — ${esc(p.name)}</option>`).join('');
@@ -537,18 +532,7 @@ async function openVoucher({ voucher = 'اضافه', edit = null, prefill = null
   };
 }
 
-function printVoucher(h, rows) {
-  const k = rows.some(r => nz(r.qty_in)) ? 'سند إضافة مخزن' : rows.some(r => nz(r.qty_ret)) ? 'سند ارتجاع مخزن' : 'سند صرف مخزن';
-  $('#print-area').innerHTML = `<div class="ph"><div><img src="logo.png" alt="RAFCO"><div>RAFCO Factory Company For Metal Industries</div></div>
-    <h2>${k} — ${esc(h.voucher || '')}</h2><div>رقم: ${rows.map(r => r.id).join(', ')}</div></div>
-    <div class="pmeta"><div>التاريخ: ${esc(h.mv_date || '')}</div><div>المشروع: ${esc(h.project_no || '')} — ${esc(S.projMap[h.project_no] || '')}</div><div>PR: ${esc(h.pr_no || '')}</div>
-    <div>المورد: ${esc(h.supplier || '')}</div><div>المخزن: ${esc(h.store || '')}</div><div>المبنى: ${esc(h.building || '')}</div><div>PO/INV: ${esc(h.po_inv || '')}</div><div>DN: ${esc(h.dn || '')}</div></div>
-    <table><thead><tr><th>#</th><th>الكود</th><th>الوصف</th><th>وارد</th><th>منصرف</th><th>مرتجع</th><th>وزن القطعة kg</th><th>الوزن kg</th><th>ملاحظات</th></tr></thead><tbody>
-    ${rows.map((r, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(r.code)}</td><td class="ltr">${esc(r.descr)}</td><td>${fmt(r.qty_in)}</td><td>${fmt(r.qty_out)}</td><td>${fmt(r.qty_ret)}</td><td>${fmt(r.unit_wt)}</td><td>${fmt(nz(r.unit_wt) * (nz(r.qty_in) + nz(r.qty_out) + nz(r.qty_ret)))}</td><td>${esc(r.note || '')}</td></tr>`).join('')}
-    </tbody></table>
-    <div class="psign"><div>أمين المخزن: ${esc(S.profile.full_name || '')}</div><div>المستلم: ____________</div><div>الاعتماد: ____________</div></div>`;
-  window.desktop.print();
-}
+var printVoucher;   // replaced later — see the newer version
 
 // item card: all movements of one material code
 async function showItem(code) {
@@ -871,7 +855,7 @@ async function pageAudit() {
     if (r.action !== 'UPDATE') { const d = r.new_data || r.old_data || {}; return esc([d.code || d.name, d.descr, d.qty_in ? 'وارد ' + d.qty_in : '', d.qty_out ? 'منصرف ' + d.qty_out : '', d.qty_ret ? 'مرتجع ' + d.qty_ret : '', d.ordered ? 'مطلوب ' + d.ordered : ''].filter(Boolean).join(' | ')); }
     const o = r.old_data || {}, n = r.new_data || {};
     return Object.keys(n).filter(k => !['updated_at', 'updated_by'].includes(k) && JSON.stringify(o[k]) !== JSON.stringify(n[k]))
-      .map(k => `<b>${esc(k)}</b>: ${esc(o[k] ?? '—')} ← ${esc(n[k] ?? '—')}`).join(' &nbsp; ');
+      .map(k => { const sh = v => v == null ? '—' : typeof v === 'object' ? (JSON.stringify(v).length > 60 ? L('(بيانات معدّلة)', '(changed data)') : JSON.stringify(v)) : v; return `<b>${esc(k)}</b>: ${esc(sh(o[k]))} ← ${esc(sh(n[k]))}`; }).join(' &nbsp; ');
   };
   P.innerHTML = `<div class="page-head"><h1>سجل التعديلات</h1><span class="muted">آخر 1000 عملية</span></div><div id="a-grid"></div>`;
   grid($('#a-grid'), { cols: [

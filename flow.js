@@ -135,11 +135,7 @@ const EVT = k => {
   if (a === 'ai') return '✨ RAFCO AI: ' + (b || '');
   return k;
 };
-async function timeline(el, pcode) {
-  const ev = await fetchAll(() => S.sb.from('rfq_events').select('*').eq('pcode', pcode).order('id', { ascending: false }));
-  el.innerHTML = `<div class="timeline">${ev.map(e => `<div class="tl"><span class="num muted">${esc(String(e.created_at).slice(0, 16).replace('T', ' '))}</span>
-    <b>${esc(EVT(e.kind))}</b>${e.note ? ` <span class="muted">— ${esc(e.note)}</span>` : ''} <span class="muted">${esc(e.by_name || '')}</span></div>`).join('') || `<div class="empty">${L('لا يوجد', 'Nothing yet')}</div>`}</div>`;
-}
+var timeline;   // replaced later — see the newer version
 const logEvent = (r, kind, note) => S.sb.from('rfq_events').insert({ rfq_id: r.id || null, pcode: r.pcode || r.project_no, kind, note, by_name: S.profile.full_name });
 
 // ======================================================================
@@ -345,26 +341,7 @@ async function skipStage(r) {
   } catch (e) { fail(e); }
 }
 
-function submitContract(r) {
-  const m = modal({ title: L('رفع العقد للاعتماد — ', 'Contract for approval — ') + r.pcode, body: `<div class="form-grid">
-      <div class="field"><label>${L('قيمة العقد SAR (شامل الضريبة) *', 'Contract value SAR (incl. VAT) *')}</label><input id="ct-v" class="ltr" value="${esc(r.doc_total ? Math.round(r.doc_total * 1.15 * 100) / 100 : '')}"></div>
-      <div class="field"><label>${L('رقم أمر الشراء / العقد', 'PO / contract no.')}</label><input id="ct-po" class="ltr"></div>
-      <div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="ct-d" value="${today()}"></div>
-      <div class="field span2"><label>${L('ملف العقد / PO *', 'Contract / PO file *')}</label><input type="file" id="ct-f" multiple></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ct-n"></div>
-      ${r.var_of ? `<div class="field span2"><label>🔁 Variation — ${L('نوع العقد', 'Contract type')}</label><div class="chks col"><label class="chk"><input type="radio" name="ct-fr" value="0" checked> ${L('عقد للجزء الإضافي بس (بيتضاف على قيمة العقد)', 'A contract for the extra part only (added to the contract value)')}</label><label class="chk"><input type="radio" name="ct-fr" value="1"> ${L('العقد كله معدّل (بيحل محل العقد القديم)', 'A fully revised contract (replaces the old one)')}</label></div></div>` : ''}</div>`, foot: `<button class="btn green" id="ct-ok">${L('إرسال للاعتماد', 'Send for approval')}</button>` });
-  $('#ct-ok', m.el).onclick = async () => {
-    const v = nz($('#ct-v', m.el).value), fs = [...$('#ct-f', m.el).files];
-    if (!TEST_MODE() && (!v || !fs.length)) return toast(L('القيمة وملف العقد مطلوبين', 'Value and file are required'), true);
-    try {
-      const paths = fs.length ? await uploadFiles(r.pcode, 'contract', fs) : [null];
-      const { error } = await S.sb.from('contracts').insert({ rfq_id: r.id, pcode: r.pcode, value: v, po_no: $('#ct-po', m.el).value.trim() || null, po_date: $('#ct-d', m.el).value || null, file_path: paths[0], notes: $('#ct-n', m.el).value.trim() || null, ...(r.var_of ? { full_rev: $('[name="ct-fr"]:checked', m.el)?.value === '1' } : {}) });
-      if (error) throw error;
-      await S.sb.from('rfqs').update({ status: 'contract_review' }).eq('id', r.id);
-      m.close(); toast(L('اتبعت للاعتماد', 'Sent for approval')); refreshInbox(); openRfq(r.id);
-    } catch (e) { fail(e); }
-  };
-}
+var submitContract;   // replaced later — see the newer version
 async function decideContract(r) {
   const { data: c } = await S.sb.from('contracts').select('*').eq('rfq_id', r.id).eq('status', 'pending').order('id', { ascending: false }).limit(1).maybeSingle();
   if (!c) return toast(L('مفيش عقد معلق', 'No pending contract'), true);
@@ -411,29 +388,13 @@ async function refreshInbox(first) {
   if (!first) n.items.filter(i => !old.has(i.join('|'))).slice(0, 3).forEach(i => toast(`📥 ${i[1]} — ${i[2]}`));
   INBOX = n; paintBadges();
 }
-function paintBadges() {
-  const n = INBOX; if (!n.items) return;
-  for (const k of ['sales', 'eng', 'pm', 'fab', 'inst', 'proc', 'acc', 'store', 'hr']) {
-    const t = $(`.tile[data-m="${k}"]`); if (!t) continue;
-    let bd = $('.badge', t); if (!bd) { bd = document.createElement('span'); bd.className = 'badge'; t.appendChild(bd); }
-    bd.textContent = n[k] || ''; bd.style.display = n[k] ? '' : 'none';
-  }
-  const ib = $('#nav-links a[data-p="inbox"] .t'); if (ib) ib.innerHTML = L('صندوق الوارد', 'Inbox') + (n.items.length ? ` <span class="badge in-nav">${n.items.length}</span>` : '');
-}
+var paintBadges;   // replaced later — see the newer version
 { const h = PAGES.home.r; PAGES.home.r = async () => { await h(); paintBadges(); }; }
 function startInbox() {
   S.sb.from('app_settings').select('key,value').in('key', ['test_mode', 'drive_on']).then(({ data }) => { const g = k => (data || []).find(x => x.key === k);
     S.testMode = g('test_mode') ? g('test_mode').value !== false : true; S.driveOn = !!(g('drive_on') && g('drive_on').value === true); }); refreshInbox(true); clearInterval(inboxTimer); inboxTimer = setInterval(() => refreshInbox(false), 60000); }
 PAGES.inbox = { t: 'صندوق الوارد', ico: '📥', r: () => pageInbox(), g: 'home' };
-async function pageInbox() {
-  await refreshInbox(true);
-  const MN = { sales: L('المبيعات', 'Sales'), eng: L('الهندسة', 'Engineering'), pm: L('إدارة المشاريع', 'Project Management'), fab: L('التصنيع', 'Fabrication'), inst: L('التركيب', 'Installation'), proc: L('المشتريات', 'Procurement'), acc: L('الحسابات', 'Accounting'), pc: L('بروجكت / كوست كنترول', 'Project / Cost Control') , store: L('المخازن', 'Store'), hr: L('الموارد البشرية', 'HR')};
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('صندوق الوارد', 'Inbox')}</h1></div>
-    ${INBOX.items.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('القسم', 'Module')}</th><th>${L('رقم المشروع', 'Project No.')}</th><th>${L('المطلوب', 'To do')}</th></tr></thead><tbody>
-    ${INBOX.items.map((i, k) => `<tr data-k="${k}" style="cursor:pointer"><td>${esc(MN[i[0]])}</td><td><b class="ltr">${esc(i[1])}</b></td><td>${esc(i[2])}</td></tr>`).join('')}</tbody></table></div>`
-    : `<div class="empty">${L('مفيش حاجة مستنياك ✔', 'Nothing waiting for you ✔')}</div>`}`;
-  $$('tr[data-k]').forEach(tr => tr.onclick = () => openByCode(INBOX.items[Number(tr.dataset.k)]));
-}
+var pageInbox;   // replaced later — see the newer version
 async function openByCode([mod, code, , kind, stage]) {
   if (kind === 'project') return openProject(code);
   if (kind === 'order') return go({ design: 'design_work', detailing: 'detail_work', fabrication: 'fab_work', installation: 'inst_work', procurement: 'pdash' }[stage]);
@@ -449,16 +410,7 @@ PAGES.pmprojects = { t: 'المشاريع (أوردرات)', ico: '📋', r: () 
 { const pp = PAGES.pmprojects; delete PAGES.pmprojects; const rest = Object.fromEntries(Object.entries(PAGES)); for (const k of Object.keys(PAGES)) delete PAGES[k];
   Object.assign(PAGES, { home: rest.home, inbox: rest.inbox }); PAGES.pmprojects = pp; for (const [k, v] of Object.entries(rest)) if (!PAGES[k]) PAGES[k] = v; }
 const stageChip = (st, v) => `<span class="pill ${v === 'done' ? 'in' : v === 'started' ? 'ret' : v === 'issued' ? 'gray' : 'out'}" title="${esc(STAGES[st].ar)}">${esc(L(STAGES[st].ar, STAGES[st].en))}${v === 'done' ? ' ✔' : v === 'started' ? ' …' : v === 'issued' ? ' ●' : ''}</span>`;
-async function pagePmProjects() {
-  const ps = await fetchAll(() => S.sb.from('v_projects').select('*').order('created_at', { ascending: false }));
-  const rows = ps.filter(p => /^P\d+$/.test(p.project_no) || p.rfq_id);
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('المشاريع', 'Projects')}</h1><div class="grow"></div><span class="muted">${L('كل مشروع معتمد بييجي هنا أوتوماتيك بنفس رقمه', 'Every approved order arrives here automatically with its number')}</span></div><div id="pm-grid"></div>`;
-  grid($('#pm-grid'), { rows, onRow: p => openProject(p.project_no), footer: true, cols: [
-    { key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: p => `<b class="ltr">${esc(p.project_no)}</b>` }, { key: 'name', label: L('المشروع', 'Project') },
-    { key: 'client_name', label: L('العميل', 'Client') }, { key: 'pm_name', label: L('مدير المشروع', 'PM') },
-    { key: 'contract_value', label: L('قيمة العقد', 'Contract value'), num: true, sum: true },
-    { key: 'stages', label: L('المراحل', 'Stages'), f: p => Object.keys(STAGES).map(s => p.stages?.[s] ? stageChip(s, p.stages[s]) : '').join(' ') || `<span class="pill ret">${L('بانتظار أوامر', 'Awaiting orders')}</span>` }] });
-}
+var pagePmProjects;   // replaced later — see the newer version
 async function openProject(code) {
   S.page = 'pmprojects'; buildNav();
   const [{ data: p }, orders, { data: r }] = await Promise.all([S.sb.from('v_projects').select('*').eq('project_no', code).maybeSingle(),

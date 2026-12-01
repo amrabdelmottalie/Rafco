@@ -20,43 +20,7 @@ const FAB_STAGE_ITEM = { cut: 'cutting', st_fab: 'fabrication', st_weld: 'fabric
 const stName = s => L(STAGES[s].ar, STAGES[s].en);
 
 // ---------------- PM schedule (Gantt) inside the project screen ----------------
-async function scheduleTab(B, code, prog) {
-  const rows = await fetchAll(() => S.sb.from('project_schedule').select('*').eq('project_no', code).order('sort').order('id')).catch(() => []);
-  const pm = can.pm(); const D = rows.length ? rows.map(r => ({ ...r })) : SCH_STAGES.map((st, i) => ({ stage: st, phase: null, title: '', start_date: '', end_date: '', days: '', hours: '', sort: i }));
-  const draw = () => {
-    const all = D.filter(r => r.start_date && r.end_date), t0 = all.length ? all.map(r => r.start_date).sort()[0] : today(), t1 = all.length ? all.map(r => r.end_date).sort().pop() : today();
-    const span = Math.max(1, (new Date(t1) - new Date(t0)) / 864e5 + 1), pos = d => ((new Date(d) - new Date(t0)) / 864e5) / span * 100;
-    const months = []; for (let d = new Date(t0.slice(0, 7) + '-01'); d <= new Date(t1); d.setMonth(d.getMonth() + 1)) months.push(d.toISOString().slice(0, 10));
-    B.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center"><h3 class="sec" style="margin:0">📅 ${L('الجدول الزمني للمشروع', 'Project schedule')}</h3><div class="grow"></div>
-        ${pm ? `<button class="btn ghost sm" id="sc-add">+ ${L('بند / فيز', 'Row / phase')}</button><button class="btn green sm" id="sc-save">✔ ${L('حفظ وإبلاغ الأقسام', 'Save & notify departments')}</button>` : ''}</div>
-      <p class="muted">${L('أيام العمل من السبت للخميس — 9 ساعات في اليوم. الساعات بتظهر لرئيس كل قسم كحد للمشروع، وتقدر تكتب الساعات بإيدك.', 'Working days Saturday–Thursday, 9 h a day. The hours show to each department head as the project limit; you can type the hours yourself.')}</p>
-      <div class="tbl-wrap"><table class="lines sch-t"><thead><tr><th>${L('المرحلة', 'Stage')}</th><th>Phase</th><th>${L('البند', 'Item')}</th><th>${L('البداية', 'Start')}</th><th>${L('النهاية', 'Finish')}</th><th>${L('أيام عمل', 'Work days')}</th><th>${L('ساعات', 'Hours')}</th><th>${L('بعد', 'After')}</th><th>${L('الإنجاز', 'Progress')}</th>${pm ? '<th></th>' : ''}</tr></thead><tbody>
-      ${D.map((r, i) => `<tr><td><select data-r="${i}" data-k="stage" ${pm ? '' : 'disabled'}>${SCH_STAGES.map(s => `<option value="${s}" ${s === r.stage ? 'selected' : ''}>${esc(stName(s))}</option>`).join('')}</select></td>
-        <td><input data-r="${i}" data-k="phase" value="${esc(r.phase ?? '')}" style="width:50px" class="ltr" ${pm ? '' : 'disabled'}></td><td><input data-r="${i}" data-k="title" value="${esc(r.title || '')}" ${pm ? '' : 'disabled'}></td>
-        <td><input type="date" data-r="${i}" data-k="start_date" value="${esc(r.start_date || '')}" ${pm ? '' : 'disabled'}></td><td><input type="date" data-r="${i}" data-k="end_date" value="${esc(r.end_date || '')}" ${pm ? '' : 'disabled'}></td>
-        <td><input data-r="${i}" data-k="days" value="${esc(r.days ?? '')}" style="width:60px" class="ltr" ${pm ? '' : 'disabled'}></td><td><input data-r="${i}" data-k="hours" value="${esc(r.hours ?? '')}" style="width:70px" class="ltr" ${pm ? '' : 'disabled'}></td>
-        <td><select data-r="${i}" data-k="after" ${pm ? '' : 'disabled'}><option value=""></option>${D.map((x, j) => j !== i ? `<option value="${j}" ${String(r.after) === String(j) ? 'selected' : ''}>${j + 1}. ${esc(stName(x.stage))}${x.phase ? ' P' + x.phase : ''}</option>` : '').join('')}</select></td>
-        <td>${pbar(prog?.[r.stage] || 0, 70)}</td>${pm ? `<td><span class="del-line" data-x="${i}">✕</span></td>` : ''}</tr>`).join('')}</tbody></table></div></div>
-      <div class="card gantt"><div class="g-head">${months.map(mo => `<span style="left:${pos(mo)}%">${esc(mo.slice(0, 7))}</span>`).join('')}</div>
-        ${D.map((r, i) => r.start_date && r.end_date ? `<div class="g-row"><div class="g-lab">${i + 1}. ${esc(stName(r.stage))}${r.phase ? ' P' + r.phase : ''} ${esc(r.title || '')}</div>
-          <div class="g-track"><div class="g-bar" style="left:${pos(r.start_date)}%;width:${Math.max(0.8, pos(r.end_date) - pos(r.start_date) + 100 / span)}%"><i style="width:${Math.min(100, prog?.[r.stage] || 0)}%"></i><b>${fmt(r.days || workDays(r.start_date, r.end_date))}d</b></div>${today() >= t0 && today() <= t1 ? `<span class="g-now" style="left:${pos(today())}%"></span>` : ''}</div></div>` : '').join('')}</div>`;
-    $$('[data-k]', B).forEach(x => x.onchange = () => { const r = D[Number(x.dataset.r)], k = x.dataset.k; r[k] = x.value;
-      if (k === 'after' && x.value !== '' && D[Number(x.value)]?.end_date) { const d = new Date(D[Number(x.value)].end_date); d.setDate(d.getDate() + 1); if (d.getDay() === 5) d.setDate(d.getDate() + 1); r.start_date = d.toISOString().slice(0, 10); if (nz(r.days)) r.end_date = addWorkDays(r.start_date, nz(r.days)); }
-      if (k === 'days' && r.start_date && nz(r.days)) r.end_date = addWorkDays(r.start_date, nz(r.days));
-      if (['start_date', 'end_date'].includes(k) && r.start_date && r.end_date) r.days = workDays(r.start_date, r.end_date);
-      if (k !== 'hours' && nz(r.days) && (!r._hEdited)) r.hours = nz(r.days) * H_DAY; if (k === 'hours') r._hEdited = true; draw(); });
-    $$('[data-x]', B).forEach(x => x.onclick = () => { D.splice(Number(x.dataset.x), 1); draw(); });
-    if ($('#sc-add', B)) $('#sc-add', B).onclick = () => { D.push({ stage: 'fabrication', phase: '', title: '', start_date: '', end_date: '', days: '', hours: '', sort: D.length }); draw(); };
-    if ($('#sc-save', B)) $('#sc-save', B).onclick = async () => {
-      await S.sb.from('project_schedule').delete().eq('project_no', code);
-      const recs = D.filter(r => r.start_date || r.days).map((r, i) => ({ project_no: code, stage: r.stage, phase: r.phase === '' || r.phase == null ? null : Number(r.phase), title: r.title || null, start_date: r.start_date || null, end_date: r.end_date || null,
-        days: nz(r.days) || workDays(r.start_date, r.end_date) || null, hours: nz(r.hours) || (nz(r.days) || workDays(r.start_date, r.end_date)) * H_DAY || null, sort: i, updated_by_name: ME().full_name || null }));
-      if (recs.length) { const { error } = await S.sb.from('project_schedule').insert(recs); if (error) return fail(error); }
-      await logEvent({ pcode: code }, 'note', L('الجدول الزمني اتحدّث: ', 'Schedule updated: ') + recs.map(r => `${stName(r.stage)}${r.phase ? ' P' + r.phase : ''} ${r.days || ''}d/${r.hours || ''}h`).join(' — '));
-      toast(L('اتحفظ — الأقسام شايفة الأيام والساعات', 'Saved — departments now see their days & hours')); scheduleTab(B, code, prog); };
-  };
-  draw();
-}
+var scheduleTab;   // replaced later — see the newer version
 
 // ---------------- per-project limits for a department (time from the schedule, money from the budget) ----------------
 async function deptLimits(stage) {

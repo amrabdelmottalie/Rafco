@@ -1402,7 +1402,6 @@ newRemainder = async function () {
       await notify(['storekeeper', 'pm'], `📦 ${sr_no} ${p}: ${L('مواد ناقصة', 'missing material')} (${ls.length}) — ${MM_WHY[why]}${dnNo ? ' — DN ' + dnNo : ''}`, { project_no: p, kind: 'sitereq', ref: r.id });
       m.close(); toast(L('اتبعت للمخزن ✔', 'Sent to the store ✔')); refreshInbox(); pageSiteReqs('inst'); } catch (e) { fail(e); } };
 };
-{ const base = pageSiteReqs; pageSiteReqs = async function (side) { await base(side); const b = $('#sr-rm'); if (b) b.textContent = '📦 ' + L('مواد ناقصة — طلب من المخزن', 'Missing material — request from the store'); }; }
 
 // ======================================================================
 //  K1. sub-contractors: PM request (details, files, chat) → procurement PR → PO (vendor = sub-contractor, instalments, approval) →
@@ -1485,14 +1484,7 @@ async function pageSubcon() {
       await logEvent({ pcode: x.project_no }, 'note', `💰 ${L('دفعة مقاول', 'sub-contractor payment')} ${money(x.amount)} — ${x.status === 'proc' ? 'OK ' + L('المشتريات', 'procurement') : L('اعتماد السي إي أو', 'CEO approval')} (${myName()})`);
       toast('✔'); refreshInbox(); pageSubcon(); } catch (e) { fail(e); } });
 }
-async function openSubcon(r) {
-  const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('job_id', -3000000 - r.id)).catch(() => []);
-  const m = modal({ wide: true, title: `👷 ${r.sc_no} — ${r.project_no} — ${r.title}`, body: `<p>${esc(r.scope || '')}</p><p class="muted">${L('المدة', 'Duration')}: ${esc(r.duration || '—')} — ${esc(r.location || '')} — ${L('يبدأ', 'Start')}: ${esc(r.start_date || '—')}</p><div id="scf"></div>`,
-    foot: `<button class="btn ghost" id="sc-ch">💬 Chat</button>${can.proc() && r.status === 'requested' ? `<button class="btn green" id="sc-pr">🛒 ${L('اعمل طلب شراء → أمر شراء', 'Raise the PR → PO')}</button>` : ''}` });
-  if (fs.length) folderViewer($('#scf', m.el), fs.map(f => ({ ...f })), { title: L('ملفات الطلب', 'Request files'), zip: r.sc_no });
-  $('#sc-ch', m.el).onclick = () => openChat({ type: 'subcon', id: r.id, title: `👷 ${r.sc_no} — ${r.title}`, pno: r.project_no, to: ['pm', 'procurement', 'dept:procurement'] });
-  $('#sc-pr', m.el)?.addEventListener('click', () => { m.close(); prForm({ category: 'subcontract', dept: 'pm', project_no: r.project_no, note: `${r.sc_no} — ${r.title}`, after: async pr => { if (!pr) return; await S.sb.from('subcon_requests').update({ status: 'pr', pr_id: pr.id }).eq('id', r.id); } }, [{ item: r.title, spec: r.scope, unit: 'LS', qty: '1' }]); });
-}
+var openSubcon;   // replaced later — see the newer version
 PAGES.subcon = { t: 'مقاولين الباطن', ico: '👷', r: () => pageSubcon(), g: 'proc' };
 Object.assign(EN, { 'مقاولين الباطن': 'Sub-contractors', 'قايمة الأسعار': 'Price list' });
 Object.assign(NOTICE_GO, { subcon: 'subcon', subcon_pay: 'subcon' }); Object.assign(NOTICE_MOD, { subcon: 'proc', subcon_pay: 'proc' });
@@ -1582,53 +1574,12 @@ async function mailOpen(uid) {
       await logEvent({ pcode: e.target.value }, 'note', `✉ ${m.subject} — ${who(m.from)}`); toast(L('اتربطت بالمشروع ✔', 'Linked to the project ✔')); };
   } catch (e) { v.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; } }
 // compose: new / reply / reply all / forward — prepared, the user edits and presses Send himself
-function mailCompose({ mode, src, to = '', subject = '', html = '', files = [], project_no = null, title } = {}) {
-  const me = (MB.selfAddr || '').toLowerCase(), q = src ? `<br><br><div style="border-inline-start:2px solid #ccc;padding-inline-start:8px;color:#555">${L('في', 'On')} ${esc(dtShort(src.date))} ${esc(who(src.from))} ${L('كتب', 'wrote')}:<br>${src.html || esc(src.text || '').replace(/\n/g, '<br>')}</div>` : '';
-  if (mode === 'reply') { to = (src.from[0] || {}).address || ''; subject = /^re:/i.test(src.subject) ? src.subject : 'Re: ' + src.subject; }
-  if (mode === 'all') { to = [src.from[0]?.address, ...src.to.map(x => x.address)].filter(a => a && a.toLowerCase() !== me).join(', '); subject = /^re:/i.test(src.subject) ? src.subject : 'Re: ' + src.subject; }
-  if (mode === 'fwd') { subject = /^fw/i.test(src.subject) ? src.subject : 'Fw: ' + src.subject; }
-  const F = [...files];
-  const m = modal({ wide: true, title: title || '✉ ' + (mode === 'fwd' ? 'Forward' : mode ? 'Reply' : 'New mail'), body: `<div class="form-grid"><div class="field span2"><label>To *</label><input id="mc-to" class="ltr" value="${esc(to)}"></div><div class="field"><label>Cc</label><input id="mc-cc" class="ltr" value="${esc(mode === 'all' ? src.cc.map(x => x.address).filter(a => a.toLowerCase() !== me).join(', ') : '')}"></div><div class="field"><label>Bcc</label><input id="mc-bcc" class="ltr"></div>
-      <div class="field span2"><label>Subject</label><input id="mc-s" value="${esc(subject)}"></div></div>
-      <div id="mc-b" contenteditable="true" dir="auto" style="min-height:220px;border:1px solid var(--line);border-radius:6px;padding:10px;background:#fff">${html}<br>${S._mailSig ? '<div>--<br>' + esc(S._mailSig).replace(/\n/g, '<br>') + '</div>' : ''}${q}</div>
-      <div style="margin-top:6px"><label class="btn ghost sm">📎 ${L('إرفاق', 'Attach')}<input type="file" id="mc-f" multiple hidden></label> <span id="mc-fl"></span></div>`, foot: `<button class="btn green" id="mc-go">📤 Send</button>` });
-  const drawF = () => { $('#mc-fl', m.el).innerHTML = F.map((f, i) => `<span class="pill gray">📎 ${esc(f.name)} <span class="x" data-fx="${i}">✕</span></span>`).join(' '); $$('[data-fx]', m.el).forEach(x => x.onclick = () => { F.splice(Number(x.dataset.fx), 1); drawF(); }); }; drawF();
-  $('#mc-f', m.el).onchange = e => { F.push(...e.target.files); drawF(); };
-  $('#mc-go', m.el).onclick = async () => { const to2 = $('#mc-to', m.el).value.split(/[,;]/).map(s => s.trim()).filter(Boolean); if (!to2.length) return toast(L('اكتب المرسل إليه', 'Enter the recipient'), true);
-    const b = $('#mc-go', m.el); b.disabled = true; b.textContent = L('بيبعت…', 'Sending…');
-    try { const atts = []; for (const f of F) atts.push({ name: f.name, type: f.type, data: await toB64(f) });
-      if (mode === 'fwd') for (const a of src.attachments.filter(x => !x.inline)) { const x = await mailCall('att', { folder: MB.folder, uid: src.uid, i: a.i }); atts.push({ name: x.name, type: x.type, data: x.data }); }
-      const r = await mailCall('send', { to: to2, cc: $('#mc-cc', m.el).value.split(/[,;]/).map(s => s.trim()).filter(Boolean), bcc: $('#mc-bcc', m.el).value.split(/[,;]/).map(s => s.trim()).filter(Boolean), subject: $('#mc-s', m.el).value, html: $('#mc-b', m.el).innerHTML,
-        in_reply_to: src && mode !== 'fwd' ? src.mid : undefined, references: src && mode !== 'fwd' ? [].concat(src.references || [], src.mid || []).filter(Boolean) : undefined, attachments: atts, project_no: project_no || undefined });
-      if (project_no) await logEvent({ pcode: project_no }, 'note', `✉ ${L('اتبعت', 'sent')}: ${$('#mc-s', m.el).value} → ${to2.join(', ')}`);
-      m.close(); toast(L('اتبعت ✔', 'Sent ✔')); if ($('#ml-l')) { mailList(); mailFolders(); } return r; } catch (e) { fail(e); b.disabled = false; b.textContent = '📤 Send'; } };
-  return m;
-}
+var mailCompose;   // replaced later — see the newer version
 PAGES.mail = { t: 'RAFCO Mail', ico: '✉', r: () => pageMail(), g: 'home' };
 { const base = buildNav; buildNav = function () { base(); const ib = $('#nav-links a[data-p="inbox"]'), ml = $('#nav-links a[data-p="mail"]'); if (ib && ml) ib.after(ml); else if (ib && !ml) { ib.insertAdjacentHTML('afterend', `<a data-p="mail" class="${S.page === 'mail' ? 'active' : ''}"><span class="ico">✉</span><span class="t">RAFCO Mail</span></a>`); $('#nav-links a[data-p="mail"]').onclick = () => go('mail'); } }; }
 
 // ======================================================================
 //  E2. Sales "Send to client": the quotation as a PDF — Reply on the client's project mail, or a New e-mail — prepared, not sent
 // ======================================================================
-async function sendToClient(r) {
-  const { data: d } = await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
-  if (!d?.pdf_path) return toast(L('مفيش PDF للكوتيشن — بيتعمل من برنامج الكمبيوتر (الإصدار) أول ما يتفتح', 'No quotation PDF yet — it is made by the desktop program on release'), true);
-  let st; try { st = await mailCall('status'); } catch (e) { return fail(e); } if (!st.linked) { toast(L('اربط إيميلك الأول من RAFCO Mail', 'Link your e-mail first in RAFCO Mail'), true); return go('mail'); }
-  MB.selfAddr = st.email; S._mailSig = st.signature || '';
-  const client = (S.clients || []).find(c => c.id === r.client_id) || {}, email = client.email || '';
-  const { blob } = await getBlob(d.pdf_path); const pdf = new File([blob], `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}.pdf`, { type: 'application/pdf' });
-  const m = modal({ title: `📤 Send to client — ${r.pcode} — Rev${revS(d.rev)}`, body: `<p>${L('الكوتيشن هيتبعت PDF', 'The quotation goes as a PDF')}: <b class="ltr">${esc(pdf.name)}</b></p><div class="field"><label>${L('إيميل العميل', 'Client e-mail')}</label><input id="sc-e" class="ltr" value="${esc(email)}"></div>
-      <div class="chks col"><label class="chk"><input type="radio" name="sc-m" value="reply" checked> ↩ ${L('Reply على إيميل قديم للعميل عن المشروع', 'Reply on an earlier client mail about the project')}</label><label class="chk"><input type="radio" name="sc-m" value="new"> ✉ ${L('إيميل جديد', 'New e-mail')}</label></div><div id="sc-th"></div>`, foot: `<button class="btn green" id="sc-go">${L('جهّز الإيميل ›', 'Prepare the e-mail ›')}</button>` });
-  let th = [];
-  const load = async () => { const e = $('#sc-e', m.el).value.trim(); if (!e || $('[name="sc-m"]:checked', m.el).value !== 'reply') return $('#sc-th', m.el).innerHTML = '';
-    $('#sc-th', m.el).innerHTML = '<div class="loading">…</div>'; try { th = (await mailCall('thread', { address: e, words: `${r.pcode} ${r.project_name || ''}` })).items || [];
-      $('#sc-th', m.el).innerHTML = th.length ? th.map((x, i) => `<label class="chk"><input type="radio" name="sc-t" value="${i}" ${i ? '' : 'checked'}> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span></label>`).join('<br>') : `<div class="muted">${L('مفيش إيميلات من العميل ده — اختار إيميل جديد', 'No mails from this client — choose a new e-mail')}</div>`; } catch (er) { $('#sc-th', m.el).innerHTML = `<div class="msg err">${esc(er.message)}</div>`; } };
-  $$('[name="sc-m"]', m.el).forEach(x => x.onchange = load); $('#sc-e', m.el).onchange = load; load();
-  $('#sc-go', m.el).onclick = async () => { const to = $('#sc-e', m.el).value.trim(), mode = $('[name="sc-m"]:checked', m.el).value, ti = Number($('[name="sc-t"]:checked', m.el)?.value);
-    const body = `Dear ${esc(client.contact_person || 'Sir')},<br><br>Please find attached our quotation <b>RAFCO_Quotation_${esc(r.pcode)} Rev${revS(d.rev)}</b> for <b>${esc(r.project_name || '')}</b>.<br>We remain at your disposal for any clarification.<br><br>Best regards,`;
-    m.close();
-    if (mode === 'reply' && th[ti]) { MB.folder = th[ti].folder; const src = await mailCall('get', { folder: th[ti].folder, uid: th[ti].uid, peek: true }); mailCompose({ mode: 'reply', src, html: body, files: [pdf], project_no: r.pcode, title: `↩ Reply — ${r.pcode}` }); if (to) setTimeout(() => { const i = $('#mc-to'); if (i && !i.value) i.value = to; }, 50); }
-    else mailCompose({ to, subject: `RAFCO Quotation ${r.pcode} Rev${revS(d.rev)} — ${r.project_name || ''}`, html: body, files: [pdf], project_no: r.pcode, title: `✉ New — ${r.pcode}` });
-    await S.sb.from('quote_docs').update({ status: 'sent' }).eq('id', d.id); };
-}
+var sendToClient;   // replaced later — see the newer version
 { const base = wireFlow; wireFlow = function (r) { base(r); const b = $('[data-fa="sent"]'); if (b && can.sales()) b.insertAdjacentHTML('beforebegin', `<button class="btn green" data-fa="mail_client">✉ Send to client</button>`); const mb = $('[data-fa="mail_client"]'); if (mb) mb.onclick = () => sendToClient(r); }; }

@@ -3,15 +3,7 @@
 'use strict';
 
 // ---------------- printing on the RAFCO letterhead ----------------
-async function printDoc(inner, name, opt = {}) {
-  $('#print-area').innerHTML = `<div class="lh-doc ${opt.cls || ''}">${opt.lh === false ? '' : '<img class="lh-bg" src="lh_bg.png"><img class="lh-head" src="lh_head.jpg"><img class="lh-foot" src="lh_foot.jpg">'}
-    <table class="lh-wrap"><thead><tr><td><div class="${opt.lh === false ? '' : 'lh-sp-h'}"></div></td></tr></thead><tbody><tr><td><div class="quote">${inner}</div></td></tr></tbody>
-    <tfoot><tr><td><div class="${opt.lh === false ? '' : 'lh-sp-f'}"></div></td></tr></tfoot></table></div>`;
-  await Promise.all($$('#print-area img').map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
-  document.body.classList.add('printing-quote', 'printing-lh');
-  try { const r = await window.desktop.pdf(String(name).replace(/[\\/:*?"<>|]+/g, '_')); if (r) toast(L('تم حفظ PDF', 'PDF saved')); }
-  finally { document.body.classList.remove('printing-quote', 'printing-lh'); }
-}
+var printDoc;   // replaced later — see the newer version
 async function xlsxDownload(sheets, name) {
   await needXlsx(); const wb = XLSX.utils.book_new();
   for (const [sn, aoa, widths] of sheets) { const ws = XLSX.utils.aoa_to_sheet(aoa); if (widths) ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, sn.slice(0, 31)); }
@@ -89,13 +81,7 @@ function sheetLine(sub, P, l) {
 }
 
 // one PR line → code / description / unit weight (same formulas as the sheets)
-function prCalc(cat, l, P = {}, sub) {
-  if (cat === 'fasteners') return { code: fastCode(l), descr: fastDesc(l), unit_wt: fastWeight(l) };
-  if (cat === 'consumables' || cat === 'spare_parts') return { code: '', descr: [l.item, l.spec].filter(Boolean).join(' — '), unit_wt: null };
-  if (cat === 'sheeting') { if (l.acc) return { code: '', descr: l.item || '', unit_wt: null }; return sheetLine(sub, P, l); }
-  const it = { type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length };
-  return { code: Calc.materialCode(it), descr: Calc.description(it), unit_wt: Calc.unitWeight(it, S.sections || {}) };
-}
+var prCalc;   // replaced later — see the newer version
 // the editable columns of each sheet
 const PR_COLS = {
   fasteners: [['cat', 'Category', F_CATS], ['sub_type', 'Sub-Type'], ['size', 'Size (Metric)'], ['flen', 'Length'], ['grade', 'Grade / Class', F_GRADES], ['finish', 'Finish / Coating', F_FINISH], ['standard', 'Standard'], ['unit', 'Unit', PR_UNITS], ['qty', 'Qty Required']],
@@ -110,14 +96,7 @@ const SH_PROPS = {
     ['skin_out', L('الصاج الخارجي mm', 'Outer skin mm'), ['0.3', '0.4', '0.5', '0.6', '0.7']], ['skin_in', L('الصاج الداخلي mm', 'Inner skin mm'), ['0.3', '0.4', '0.5', '0.6']], ['ral', L('اللون (RAL)', 'Colour (RAL)'), ['9003', '9002', '9010', '9006', '9007', '7035']], ['width_mm', L('العرض mm', 'Width mm')]] };
 
 // ---------------- chooser (design / detailing heads, engineers, store…) ----------------
-function prChooser(dept, project) {
-  const m = modal({ title: L('طلب شراء جديد — اختار النوع', 'New purchase request — choose the type'), body: `<div class="pr-cats">
-      ${Object.entries(PRC).map(([k, c]) => `<a data-c="${k}"><span class="i">${c.ico}</span><b>${c.en}</b><span>${c.ar}</span></a>`).join('')}</div>
-      <div id="prc-sub" style="display:none"><h3 class="sec">Sheeting</h3><div class="pr-cats">${Object.entries(SHEET_SUB).map(([k, [en, ar]]) => `<a data-s="${k}"><b>${en}</b><span>${ar}</span></a>`).join('')}
-        <a data-s="tekla" class="tekla"><span class="i">⬆</span><b>${L('رفع إكسل تكلا', 'Upload Tekla Excel')}</b><span>${L('يقرا الساندويتش والميتال ديك والكوريجيتد أوتوماتيك', 'reads sandwich / metal deck / corrugated automatically')}</span></a></div></div>` });
-  $$('[data-c]', m.el).forEach(a => a.onclick = () => { if (a.dataset.c === 'sheeting') { $('#prc-sub', m.el).style.display = ''; return; } m.close(); prForm({ category: a.dataset.c, dept, project_no: project }); });
-  $$('[data-s]', m.el).forEach(a => a.onclick = () => { m.close(); a.dataset.s === 'tekla' ? teklaSheetingImport(dept, project) : prForm({ category: 'sheeting', sub: a.dataset.s, dept, project_no: project }); });
-}
+var prChooser;   // replaced later — see the newer version
 
 // ---------------- the PR form (same columns as the Excel sheet) ----------------
 function prForm(h, lines) {
@@ -192,18 +171,7 @@ function prForm(h, lines) {
     m.close(); toast(L('اتلغى', 'Cancelled')); h.after && h.after(null); };
   return m;
 }
-async function savePR(hd, rows) {
-  const { data: no } = await S.sb.rpc('next_pr_no', { p_project: hd.project_no });
-  const { data: pr, error } = await S.sb.from('purchase_requests').insert({ ...hd, pr_no: no, status: 'submitted', requested_by_name: ME().full_name || ME().email }).select().single(); if (error) throw error;
-  const recs = rows.map(({ l, c }, i) => ({ pr_id: pr.id, project_no: hd.project_no, pr_no: no, pr_date: today(), category: hd.category, sort: i,
-    type: hd.category === 'plates' || hd.category === 'hot_rolled' ? l.type : prCatName(hd.category, hd.sub), grade: l.grade || null,
-    thk: isNumS(l.thk) ? Number(l.thk) : null, size: l.size != null && l.size !== '' ? String(l.size) : (l.length_mm ? null : null), length: isNumS(l.length) ? Number(l.length) : (isNumS(l.length_mm) ? Number(l.length_mm) / 1000 : null),
-    ordered: nz(l.qty), unit: l.unit || (hd.category === 'sheeting' ? 'PCS' : null), unit_wt: c.unit_wt ?? null, code: c.code || null, descr: c.descr || l.item || null, note: l.note || null,
-    attrs: l, requested_by: ME().full_name || ME().email, source: hd.dept }));
-  for (let i = 0; i < recs.length; i += 300) { const { error: e2 } = await S.sb.from('pr_lines').insert(recs.slice(i, i + 300)); if (e2) { await S.sb.from('purchase_requests').delete().eq('id', pr.id); throw e2; } }
-  await logEvent({ pcode: hd.project_no }, 'note', `${no} — ${prCatName(hd.category, hd.sub)} → ${L('المشتريات', 'procurement')}`);
-  return pr;
-}
+var savePR;   // replaced later — see the newer version
 
 // ---------------- Tekla "Assembly List" → sheeting PRs (sandwich roof / wall, metal deck, corrugated) + fasteners ----------------
 function parseTeklaExtras(raw) {
@@ -349,70 +317,9 @@ async function openPR(id) {
   if ($('#pr-x', m.el)) $('#pr-x', m.el).onclick = async () => { if (!(await confirmBox(L('إلغاء طلب الشراء؟', 'Cancel the purchase request?')))) return; await S.sb.from('purchase_requests').update({ status: 'cancelled' }).eq('id', pr.id); m.close(); go(S.page); };
 }
 const PAY_TERMS = { cash: [L('كاش', 'Cash'), 0], advance: [L('دفعة مقدمة 100%', '100% advance'), 0], net15: [L('آجل 15 يوم', 'Net 15 days'), 15], net30: [L('آجل 30 يوم', 'Net 30 days'), 30], net45: [L('آجل 45 يوم', 'Net 45 days'), 45], net60: [L('آجل 60 يوم', 'Net 60 days'), 60], net90: [L('آجل 90 يوم', 'Net 90 days'), 90] };
-async function prToPo(pr, lines, stock = {}) {
-  await reloadSuppliers();
-  const D = lines.map(l => ({ l, qty: Math.max(0, nz(l.ordered) - nz(l.store_qty)), price: '' }));
-  const priceBasis = pr.category === 'plates' || pr.category === 'hot_rolled';
-  const m = modal({ wide: true, title: `${L('أمر شراء من', 'Purchase order from')} ${pr.pr_no}`, body: `<p class="muted">${L('البنود والكميات جاية من طلب الشراء زي ما هي — بتضيف المورد والأسعار وشروط الدفع بس.', 'Lines and quantities come from the PR as they are — you only add the supplier, prices and payment terms.')}</p>
-    ${pr.deliver_to === 'site' ? `<div class="msg wait">🏗 ${L('التسليم على الموقع مباشرة', 'Delivered straight to site')}${pr.rent ? ' — ' + L('إيجار', 'Rent') + ' ' + pr.rent_days + ' ' + L('يوم', 'days') : ''}</div>` : ''}
-    <div class="form-grid"><div class="field span2"><label>${L('المورد', 'Supplier')} *</label><div style="display:flex;gap:6px"><select id="tp-s" style="flex:1">${supplierOptions('')}</select><button class="btn ghost sm" id="tp-ns">+</button></div></div>
-      <div class="field"><label>${L('شروط الدفع (الديو)', 'Payment terms (due)')} *</label><select id="tp-t"><option value=""></option>${Object.entries(PAY_TERMS).map(([k, [t]]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('التوريد المتوقع', 'Expected delivery')}</label><input type="date" id="tp-eta" value="${esc(pr.required_date || '')}"></div>
-      <div class="field"><label>${L('مكان التسليم', 'Delivery place')}</label><input id="tp-pl" value="${esc(pr.deliver_to === 'site' ? (pname(pr.project_no) || pr.project_no) + ' — SITE' : 'RAFCO Factory – Dammam')}"></div>
-      ${priceBasis ? `<div class="field"><label>${L('التسعير', 'Price basis')}</label><select id="tp-b"><option value="pc">${L('بالقطعة', 'Per piece')}</option><option value="t">${L('بالطن', 'Per ton')}</option></select></div>` : ''}</div>
-    <div class="tbl-wrap"><table class="lines"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('الوحدة', 'Unit')}</th><th>${L('الوزن kg', 'Weight kg')}</th><th id="tp-ph">${L('سعر الوحدة', 'Unit price')}</th><th>${L('الإجمالي', 'Amount')}</th></tr></thead><tbody></tbody></table></div>
-    <div id="tp-tot" class="pr-tot"></div>`, foot: `<button class="btn green" id="tp-ok">✔ ${L('إصدار أمر الشراء', 'Issue the purchase order')}</button>` });
-  const tb = $('tbody', m.el), basis = () => $('#tp-b', m.el)?.value || 'pc';
-  const amt = d => basis() === 't' ? nz(d.price) * nz(d.l.unit_wt) * d.qty / 1000 : nz(d.price) * d.qty;
-  const draw = () => {
-    $('#tp-ph', m.el).textContent = basis() === 't' ? L('السعر / طن', 'Price / ton') : L('سعر الوحدة', 'Unit price');
-    tb.innerHTML = D.map((d, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(d.l.descr || '')}${stock[d.l.code] ? ` <span class="pill gray">${L('في المخزن', 'in store')} ${fmt(stock[d.l.code])}</span>` : ''}</td><td class="num">${fmt(d.qty)}</td><td>${esc(d.l.unit || '')}</td><td class="num">${d.l.unit_wt == null ? '' : fmt(nz(d.l.unit_wt) * d.qty, 1)}</td>
-      <td><input type="number" step="0.01" data-pr="${i}" value="${esc(d.price)}" style="width:110px"></td><td class="num">${money(amt(d))}</td></tr>`).join('');
-    $$('[data-pr]', tb).forEach(x => x.onchange = () => { D[Number(x.dataset.pr)].price = x.value; draw(); });
-    const u = D.reduce((a, d) => a + amt(d), 0);
-    $('#tp-tot', m.el).innerHTML = `${L('قبل الضريبة', 'Untaxed')}: <b class="num">${money(u)}</b> — ${L('الضريبة 15%', 'VAT 15%')}: <b class="num">${money(u * .15)}</b> — ${L('الإجمالي', 'Total')}: <b class="num">${money(u * 1.15)}</b>`;
-  };
-  draw(); if ($('#tp-b', m.el)) $('#tp-b', m.el).onchange = draw;
-  $('#tp-ns', m.el).onclick = () => editSupplier(null, async () => { await reloadSuppliers(); $('#tp-s', m.el).innerHTML = supplierOptions(S.suppliers[S.suppliers.length - 1]?.id); });
-  $('#tp-ok', m.el).onclick = async () => {
-    const sid = Number($('#tp-s', m.el).value), term = $('#tp-t', m.el).value;
-    if (!sid) return toast(L('اختار المورد', 'Choose the supplier'), true); if (!term) return toast(L('اختار شروط الدفع (الديو)', 'Choose the payment terms (due)'), true);
-    if (D.some(d => d.qty > 0 && !(nz(d.price) > 0))) return toast(L('اكتب سعر كل بند', 'Enter a price for every line'), true);
-    $('#tp-ok', m.el).disabled = true;
-    try {
-      const { data: no } = await S.sb.rpc('next_po_no');
-      const { data: po, error } = await S.sb.from('purchase_orders').insert({ po_no: no, po_date: today(), supplier_id: sid, project_no: pr.project_no, pr_no: pr.pr_no, pr_id: pr.id, category: pr.category,
-        required_date: $('#tp-eta', m.el).value || null, eta: $('#tp-eta', m.el).value || null, payment_term: term, due_days: PAY_TERMS[term][1], payment_terms: PAY_TERMS[term][0],
-        delivery_place: $('#tp-pl', m.el).value.trim() || null, vat_pct: 15, discount: 0, status: 'draft', issued_by_name: ME().full_name || ME().email, deliver_to: pr.deliver_to || 'factory', rent: !!pr.rent, rent_days: pr.rent_days || null }).select().single(); if (error) throw error;
-      const pl = D.filter(d => d.qty > 0).map((d, i) => ({ po_id: po.id, sort: i, pr_line_id: d.l.id, type: d.l.type, grade: d.l.grade, thk: d.l.thk, size: d.l.size, length: d.l.length, code: d.l.code, descr: d.l.descr,
-        unit: d.l.unit || 'pcs', qty: d.qty, unit_price: basis() === 't' ? Math.round(nz(d.price) * nz(d.l.unit_wt) / 1000 * 100) / 100 : nz(d.price), unit_wt: d.l.unit_wt, attrs: d.l.attrs }));
-      const { error: e2 } = await S.sb.from('po_lines').insert(pl); if (e2) { await S.sb.from('purchase_orders').delete().eq('id', po.id); throw e2; }
-      await S.sb.from('purchase_requests').update({ status: 'po' }).eq('id', pr.id);
-      await logEvent({ pcode: pr.project_no }, 'note', `${pr.pr_no} → ${no}`);
-      m.close(); toast(`${no} ✔`); refreshInbox(); openPo(po.id);
-    } catch (e) { fail(e); $('#tp-ok', m.el).disabled = false; }
-  };
-}
+var prToPo;   // replaced later — see the newer version
 
 // ---------------- PO on the letterhead with supplier + procurement-manager signatures ----------------
-poPdf = async function (p, lines) {
-  await reloadSuppliers();
-  const s = (S.suppliers || []).find(x => x.id === p.supplier_id) || {}, e = v => esc(v ?? ''), vat = nz(p.subtotal) * nz(p.vat_pct) / 100;
-  const due = p.due_days != null ? (p.due_days ? `${p.due_days} days from invoice` : (p.payment_term === 'advance' ? '100% advance' : 'Cash')) : '';
-  await printDoc(`<h2 class="doc-t">PURCHASE ORDER — أمر شراء${p.status === 'draft' ? ' <span style="color:#c8102e">(DRAFT)</span>' : ''}</h2>
-    <div class="qmeta"><div><b>Supplier / المورد:</b> ${e(s.name)}${s.name_ar ? ' — ' + e(s.name_ar) : ''}${s.address ? '<br>' + e(s.address) : ''}${s.vat_no ? '<br>VAT No.: ' + e(s.vat_no) : ''}${s.cr_no ? ' — C.R: ' + e(s.cr_no) : ''}${s.contact_person ? '<br><b>Attn:</b> ' + e(s.contact_person) : ''}${s.phone ? ' – ' + e(s.phone) : ''}</div>
-      <div><b>PO No.:</b> ${e(p.po_no)}<br><b>Date:</b> ${e(p.po_date)}<br><b>Project:</b> ${e(p.project_no)} – ${e(p.project_name || pname(p.project_no))}${p.pr_no ? '<br><b>PR No.:</b> ' + e(p.pr_no) : ''}${p.eta || p.required_date ? '<br><b>Delivery by:</b> ' + e(p.eta || p.required_date) : ''}</div></div>
-    <table class="qt"><thead><tr><th>#</th><th>Code</th><th>Description</th><th>Qty</th><th>Unit</th><th>Unit Wt (kg)</th><th>Unit Price (SAR)</th><th>Amount (SAR)</th></tr></thead><tbody>
-      ${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${e(l.code)}</td><td>${e(l.descr)}</td><td class="r">${fmt(l.qty)}</td><td>${e(l.unit)}</td><td class="r">${l.unit_wt == null ? '' : fmt(l.unit_wt, 2)}</td><td class="r">${m2(l.unit_price)}</td><td class="r">${m2(l.amount)}</td></tr>`).join('')}
-    </tbody><tfoot>${nz(p.discount) ? `<tr><td colspan="7" class="r">Discount</td><td class="r">- ${m2(p.discount)}</td></tr>` : ''}
-      <tr><td colspan="7" class="r">Total before VAT</td><td class="r">${m2(p.subtotal)}</td></tr><tr><td colspan="7" class="r">VAT ${fmt(p.vat_pct)}%</td><td class="r">${m2(vat)}</td></tr>
-      <tr class="tot"><td colspan="7" class="r">Grand Total (SAR)</td><td class="r">${m2(p.total)}</td></tr></tfoot></table>
-    <table class="qt terms" style="margin-top:8px"><tbody><tr><td class="lbl">Payment Terms / الدفع</td><td><b>${e(p.payment_terms || '')}</b>${due ? ' — Due: ' + e(due) : ''}</td></tr>
-      <tr><td class="lbl">Delivery Place</td><td>${e(p.delivery_place)}</td></tr>${p.delivery_terms ? `<tr><td class="lbl">Delivery Terms</td><td>${e(p.delivery_terms)}</td></tr>` : ''}${p.notes ? `<tr><td class="lbl">Notes</td><td>${e(p.notes)}</td></tr>` : ''}
-      <tr><td class="lbl">General</td><td>Please quote the PO number on the delivery note and invoice. Material must comply with the specified grade and be supplied with mill certificates.</td></tr></tbody></table>
-    <div class="sign2"><div>Supplier Signature & Stamp<br>توقيع وختم المورد<div class="sl"></div></div><div>Procurement Manager<br>مدير المشتريات<br><b>${e(p.issued_by_name || '')}</b><div class="sl"></div></div></div>`,
-    `RAFCO_PO_${p.po_no}_${String(s.name || '').replace(/\s+/g, '_').slice(0, 40)}.pdf`);
-};
 async function poXlsx(p, lines) {
   const s = (S.suppliers || []).find(x => x.id === p.supplier_id) || {};
   await xlsxDownload([['PO', [['PURCHASE ORDER', p.po_no], ['Date', p.po_date], ['Supplier', s.name || ''], ['Project', `${p.project_no || ''} - ${p.project_name || ''}`], ['PR', p.pr_no || ''], ['Payment terms', p.payment_terms || ''], [],

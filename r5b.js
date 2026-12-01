@@ -103,17 +103,7 @@ async function pageSiteAttOk() {
     { key: 'n', label: L('حاضر', 'Present'), num: true, v: x => x.rs.filter(r => r.present).length }, { key: 't', label: L('من', 'of'), num: true, v: x => x.rs.length }, { key: 'h', label: L('ساعات', 'Hours'), num: true, v: x => x.rs.reduce((a, r) => a + nz(r.hours), 0) },
     { key: 'by', label: L('سجّله', 'Recorded by') }, { key: 'ok', label: L('الحالة', 'Status'), f: x => x.ok ? `<span class="pill in">✔ ${L('معتمد', 'Approved')}</span>` : `<span class="pill ret">${L('مستني اعتمادك', 'Waiting')}</span>` }] });
 }
-function attApproveModal(x) {
-  const ed = instMgr() && !x.ok;
-  const m = modal({ wide: true, title: `🕘 ${x.pno} — ${x.day}`, body: `<table class="grid"><thead><tr><th>${L('الاسم', 'Name')}</th><th>${L('حاضر', 'Present')}</th><th>${L('حضور', 'In')}</th><th>${L('انصراف', 'Out')}</th><th>${L('ساعات', 'Hours')}</th><th>${L('ملاحظات', 'Notes')}</th></tr></thead><tbody>
-    ${x.rs.map(r => `<tr><td>${esc(r.name || '')}</td><td>${r.present ? ynh('yes') : `<span class="pill out">${L('غايب', 'Absent')}</span>`}</td><td class="num">${esc(String(r.time_in || '').slice(0, 5))}</td><td class="num">${esc(String(r.time_out || '').slice(0, 5))}</td><td class="num">${fmt(r.hours, 1)}</td><td>${esc(r.notes || '')}</td></tr>`).join('')}</tbody></table>
-    <p class="muted">${L('سجّله', 'Recorded by')}: ${esc(x.by || '')}${x.ok ? ' — ' + L('اعتمده', 'approved by') + ' ' + esc(x.rs[0].approved_by_name || '') : ''}</p>`,
-    foot: ed ? `<button class="btn red" id="ao-back">↩ ${L('رجّعه للتعديل', 'Return for correction')}</button><button class="btn green" id="ao-ok">✔ ${L('اعتماد', 'Approve')}</button>` : '' });
-  if (!ed) return;
-  $('#ao-ok', m.el).onclick = async () => { const { error } = await S.sb.from('site_attendance').update({ approved: true, approved_by_name: myName(), approved_at: new Date().toISOString() }).in('id', x.rs.map(r => r.id)); if (error) return fail(error); m.close(); toast(L('اتعتمد ✔', 'Approved ✔')); refreshInbox(); go(S.page); };
-  $('#ao-back', m.el).onclick = async () => { const n = await prompt2(L('المطلوب تعديله', 'What to correct'), ''); if (!n) return; const rid = x.rs[0].recorded_by;
-    if (rid) await notify('user:' + rid, `↩ ${x.pno} — ${x.day}: ${L('مدير التركيبات رجّع الحضور للتعديل', 'the manager returned the attendance')} — ${n}`, { project_no: x.pno, kind: 'inst_site' }); m.close(); toast(L('اتبعت للمهندس / المشرف', 'Sent back')); };
-}
+var attApproveModal;   // replaced later — see the newer version
 Object.assign(PAGES, { inst_team: { t: 'فريق المواقع', ico: '👷', r: () => pageInstTeam(), g: 'inst' }, inst_att: { t: 'حضور الموقع', ico: '🕘', r: () => pageSiteAtt(), g: 'inst' }, inst_att_ok: { t: 'اعتماد حضور المواقع', ico: '✅', r: () => pageSiteAttOk(), g: 'inst' } });
 Object.assign(NOTICE_GO, { inst_site: 'inst_att', inst_att: 'inst_att_ok' }); Object.assign(NOTICE_MOD, { inst_site: 'inst', inst_att: 'inst' });
 

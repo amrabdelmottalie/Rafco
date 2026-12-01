@@ -267,19 +267,7 @@ async function afterReceipt(p, lines) {
 //  27 / 29. site requests
 // ======================================================================
 const SR_ST = { open: [L('مفتوح', 'Open'), 'out'], store: [L('عند المخزن', 'With the store'), 'ret'], available: [L('متوفر — هيتشحن', 'Available — shipping'), 'in'], short: [L('مش متوفر', 'Not available'), 'out'], po: [L('اتعمل طلب شراء', 'PR / PO raised'), 'ret'], closed: [L('اتقفل', 'Closed'), 'gray'], cancelled: [L('ملغي', 'Cancelled'), 'gray'] };
-async function pageSiteReqs(side) {
-  const rs = await fetchAll(() => S.sb.from('site_requests').select('*').order('id', { ascending: false })).catch(() => []);
-  const inst = isCEO() || ME().role === 'installation' || (typeof isHead === 'function' && isHead('installation'));
-  $('#page').innerHTML = `<div class="page-head"><h1>🏗 ${L('طلبات الموقع', 'Site requests')}</h1><div class="grow"></div>
-      ${side === 'inst' && inst ? `<button class="btn red" id="sr-sh">⚠ ${L('الشيتنج ما وصلش', 'Sheeting has not arrived')}</button><button class="btn green" id="sr-rm">📦 ${L('طلب الباقي من المخزن', 'Ask the store for the remainder')}</button>` : ''}</div>
-    <p class="muted">${L('"الشيتنج ما وصلش" من غير كميات — بيروح للمشتريات ومدير المشروع والموقع ويتقفل لما أمر الشراء يتعمل ويتستلم في الموقع. "طلب الباقي" (بولتس / قطع مصنعة) بيروح للمخزن، ولو مش متوفر بيطلع زرار طلب شراء للباقي.', '"Sheeting has not arrived" needs no quantities — it goes to procurement, the PM and the site and closes when the PO is issued and received at site. "Remainder" requests go to the store; when not available a "PR for the rest" button appears.')}</p><div id="sr-g"></div>`;
-  grid($('#sr-g'), { rows: rs, footer: false, onRow: r => openSiteReq(r), cols: [{ key: 'sr_no', label: L('الرقم', 'No.'), f: r => `<b class="ltr">${esc(r.sr_no || '#' + r.id)}</b>` },
-    { key: 'kind', label: L('النوع', 'Kind'), f: r => r.kind === 'sheeting' ? '⚠ ' + L('الشيتنج ما وصلش', 'Sheeting not arrived') : '📦 ' + L('باقي من المخزن', 'Remainder from the store') },
-    { key: 'project_no', label: L('المشروع', 'Project'), f: r => `<span class="ltr">${esc(r.project_no)}</span> ${esc(pname(r.project_no))}` }, { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${SR_ST[r.status]?.[1]}">${esc(SR_ST[r.status]?.[0] || r.status)}</span>` },
-    { key: 'requested_by_name', label: L('طلبه', 'By') }, { key: 'created_at', label: L('التاريخ', 'Date'), f: r => `<span class="num">${esc(String(r.created_at).slice(0, 10))}</span>` }] });
-  if ($('#sr-sh')) $('#sr-sh').onclick = () => newSheetingAlert();
-  if ($('#sr-rm')) $('#sr-rm').onclick = () => newRemainder();
-}
+var pageSiteReqs;   // replaced later — see the newer version
 async function newSheetingAlert() {
   const m = modal({ title: '⚠ ' + L('الشيتنج ما وصلش الموقع', 'Sheeting has not arrived at site'), body: `<div class="form-grid"><div class="field span2"><label>${L('المشروع', 'Project')} *</label>${projSel('ns-p')}</div><div class="field span2"><label>${L('ملاحظة', 'Note')}</label><input id="ns-n"></div></div>
     <p class="muted">${L('مش محتاج كميات — البرنامج بيربطه بطلب الشيتنج اللي طالع من الديتيلنج.', 'No quantities needed — it is linked to the sheeting PR from detailing.')}</p>`, foot: `<button class="btn red" id="ns-ok">⚠ ${L('ابعت التنبيه', 'Send the alert')}</button>` });
@@ -291,45 +279,8 @@ async function newSheetingAlert() {
       await notify(['procurement', 'pm', 'dept:installation'], `⚠ ${sr_no} ${p}: ${L('الشيتنج ما وصلش الموقع', 'sheeting has not arrived at site')}${pr ? ' — ' + pr.pr_no : ' — ' + L('مفيش طلب شراء شيتنج من الديتيلنج!', 'no sheeting PR from detailing!')}${po ? ' — ' + po.po_no : ''}`, { project_no: p, kind: 'sitereq', ref: r.id });
       m.close(); toast(L('اتبعت ✔', 'Sent ✔')); refreshInbox(); pageSiteReqs('inst'); } catch (e) { fail(e); } };
 }
-async function newRemainder() {
-  const m = modal({ wide: true, title: '📦 ' + L('طلب الباقي من المخزن', 'Remainder from the store'), body: `<div class="form-grid"><div class="field span2"><label>${L('المشروع', 'Project')} *</label>${projSel('nr-p')}</div></div>
-    <table class="lines"><thead><tr><th>${L('الصنف (بولتس / قطعة مصنعة)', 'Item (bolts / fabricated)')}</th><th style="width:110px">${L('الكمية الباقية', 'Remaining qty')}</th><th style="width:90px">${L('الوحدة', 'Unit')}</th><th></th></tr></thead><tbody id="nr-b"></tbody></table>
-    <button class="btn ghost sm" id="nr-add">+ ${L('بند', 'Line')}</button><datalist id="nr-dl"></datalist><div class="field"><label>${L('ملاحظة', 'Note')}</label><input id="nr-n"></div>`, foot: `<button class="btn green" id="nr-ok">📤 ${L('ابعت للمخزن', 'Send to the store')}</button>` });
-  const rows = [{ descr: '', qty: '', unit: 'PCS' }];
-  const draw = () => { $('#nr-b', m.el).innerHTML = rows.map((r, i) => `<tr><td><input data-r="${i}" data-k="descr" list="nr-dl" value="${esc(r.descr)}" class="ltr"></td><td><input data-r="${i}" data-k="qty" value="${esc(r.qty)}" class="ltr"></td><td><input data-r="${i}" data-k="unit" value="${esc(r.unit)}"></td><td><span class="del-line" data-x="${i}">✕</span></td></tr>`).join('');
-    $$('[data-r]', m.el).forEach(x => x.oninput = () => { rows[Number(x.dataset.r)][x.dataset.k] = x.value; }); $$('[data-x]', m.el).forEach(x => x.onclick = () => { rows.splice(Number(x.dataset.x), 1); draw(); }); };
-  draw(); $('#nr-add', m.el).onclick = () => { rows.push({ descr: '', qty: '', unit: 'PCS' }); draw(); };
-  $('#nr-p', m.el).onchange = async () => { const p = $('#nr-p', m.el).value; const its = await fetchAll(() => S.sb.from('fab_items').select('mark,profile,kind').eq('project_no', p).eq('approved', true).in('kind', ['bolt', 'assembly'])).catch(() => []);
-    $('#nr-dl', m.el).innerHTML = [...new Set(its.map(i => `${i.mark}${i.profile ? ' — ' + i.profile : ''}`))].slice(0, 500).map(v => `<option value="${esc(v)}">`).join(''); };
-  $('#nr-ok', m.el).onclick = async () => { const p = $('#nr-p', m.el).value, ls = rows.filter(r => r.descr.trim() && Number(r.qty) > 0).map(r => ({ descr: r.descr.trim(), qty: Number(r.qty), unit: r.unit || 'PCS' }));
-    if (!p || !ls.length) return toast(L('اختار المشروع واكتب البنود والكميات', 'Choose the project and enter the lines'), true);
-    try { const sr_no = await seqNo('site_requests', 'SR');
-      const { data: r, error } = await S.sb.from('site_requests').insert({ sr_no, kind: 'remainder', project_no: p, lines: ls, status: 'store', note: $('#nr-n', m.el).value.trim() || null, requested_by_name: myName() }).select().single(); if (error) throw error;
-      await notify(['storekeeper'], `📦 ${sr_no} ${p}: ${L('الموقع طالب الباقي من المخزن', 'the site asks for the remainder')} (${ls.length})`, { project_no: p, kind: 'sitereq', ref: r.id });
-      m.close(); toast(L('اتبعت للمخزن ✔', 'Sent to the store ✔')); refreshInbox(); pageSiteReqs('inst'); } catch (e) { fail(e); } };
-}
-async function openSiteReq(r) {
-  const inst = isCEO() || ME().role === 'installation' || (typeof isHead === 'function' && isHead('installation')), pm = pmRole(), proc = ['procurement', 'admin'].includes(ME().role);
-  const { data: pr } = r.pr_id ? await S.sb.from('purchase_requests').select('id,pr_no,status').eq('id', r.pr_id).maybeSingle() : { data: null };
-  const { data: po } = r.po_id ? await S.sb.from('purchase_orders').select('id,po_no,status,received_at').eq('id', r.po_id).maybeSingle()
-    : r.pr_id ? await S.sb.from('purchase_orders').select('id,po_no,status,received_at').eq('pr_id', r.pr_id).neq('status', 'cancelled').limit(1).maybeSingle() : { data: null };
-  if (po && r.status === 'open') { await S.sb.from('site_requests').update({ status: 'po', po_id: po.id }).eq('id', r.id); r.status = 'po'; }
-  const m = modal({ wide: true, title: `${r.kind === 'sheeting' ? '⚠' : '📦'} ${r.sr_no || ''} — ${r.project_no} ${pname(r.project_no)}`, body: `<p><span class="pill ${SR_ST[r.status]?.[1]}">${esc(SR_ST[r.status]?.[0] || r.status)}</span> ${L('طلبه', 'By')}: ${esc(r.requested_by_name || '')} — ${esc(String(r.created_at).slice(0, 10))}${r.note ? ' — ' + esc(r.note) : ''}</p>
-    ${r.kind === 'remainder' ? `<table class="grid"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('الكمية', 'Qty')}</th></tr></thead><tbody>${(r.lines || []).map(l => `<tr><td class="ltr">${esc(l.descr)}</td><td class="num">${fmt(l.qty)} ${esc(l.unit || '')}</td></tr>`).join('')}</tbody></table>` : ''}
-    <p>${pr ? `PR: <b class="ltr">${esc(pr.pr_no)}</b> ` : r.kind === 'sheeting' ? `<span class="pill out">${L('مفيش طلب شراء شيتنج من الديتيلنج', 'no sheeting PR from detailing')}</span> ` : ''}${po ? `PO: <b class="ltr">${esc(po.po_no)}</b> ${po.received_at ? '✔' : ''}` : ''}</p>${r.store_note ? `<p class="muted">${L('المخزن', 'Store')}: ${esc(r.store_note)}</p>` : ''}`,
-    foot: `${isStore() && r.status === 'store' ? `<button class="btn green" id="so-av">✔ ${L('متوفر — هيتشحن', 'Available — will ship')}</button><button class="btn red" id="so-no">✖ ${L('مش متوفر', 'Not available')}</button>` : ''}
-      ${(pm || proc || inst) && r.status === 'short' && !r.pr_id ? `<button class="btn green" id="so-pr">🛒 ${L('اعمل طلب شراء للباقي', 'Make a PR for the rest')}</button>` : ''}
-      ${inst && r.status === 'available' ? `<button class="btn green" id="so-rc">✔ ${L('استلمت', 'Received')}</button>` : ''}${(inst || isCEO()) && !['closed', 'cancelled'].includes(r.status) ? `<button class="btn ghost" id="so-x">${L('إلغاء', 'Cancel')}</button>` : ''}` });
-  addChat?.('sitereq', r.id, `${r.sr_no || ''}`, r.project_no, ['storekeeper', 'procurement', 'dept:installation']);
-  const upd = async (patch, msg, to) => { await S.sb.from('site_requests').update(patch).eq('id', r.id); if (msg) await notify(to, msg, { project_no: r.project_no, kind: 'sitereq', ref: r.id }); m.close(); refreshInbox(); go(S.page); };
-  $('#so-av', m.el)?.addEventListener('click', () => upd({ status: 'available' }, `✔ ${r.sr_no} ${r.project_no}: ${L('المخزن: الباقي متوفر وهيتشحن', 'store: the remainder is available and will ship')}`, ['dept:installation', 'installation', 'pm']));
-  $('#so-no', m.el)?.addEventListener('click', async () => { const n = await prompt2(L('ملاحظة (اختياري)', 'Note (optional)')); if (n === null) return;
-    upd({ status: 'short', store_note: n || null }, `⚠ ${r.sr_no} ${r.project_no}: ${L('الباقي مش متوفر في المخزن — اعملوا طلب شراء للباقي', 'the remainder is not in the store — raise a PR for the rest')}${n ? ' — ' + n : ''}`, ['pm', 'procurement', 'dept:installation', 'installation']); });
-  $('#so-pr', m.el)?.addEventListener('click', () => { m.close(); prForm({ category: 'consumables', dept: 'installation', project_no: r.project_no, deliver_to: 'site', note: `${r.sr_no} — ${L('الباقي من الموقع', 'remainder for the site')}`,
-    after: async x => { if (x) { await S.sb.from('site_requests').update({ status: 'po', pr_id: x.id }).eq('id', r.id); refreshInbox(); } } }, (r.lines || []).map(l => ({ item: l.descr, unit: l.unit || 'PCS', qty: String(l.qty) }))); });
-  $('#so-rc', m.el)?.addEventListener('click', () => upd({ status: 'closed', closed_at: new Date().toISOString() }, `✔ ${r.sr_no} ${r.project_no}: ${L('الموقع استلم الباقي', 'the site received the remainder')}`, ['storekeeper', 'pm']));
-  $('#so-x', m.el)?.addEventListener('click', () => upd({ status: 'cancelled' }));
-}
+var newRemainder;   // replaced later — see the newer version
+var openSiteReq;   // replaced later — see the newer version
 
 // ======================================================================
 //  30 / 31. spare parts store + opening-stock lock

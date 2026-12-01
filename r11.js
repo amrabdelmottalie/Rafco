@@ -71,7 +71,7 @@ const poMayReceive = from => ['storekeeper', 'installation', 'fleet'].includes(M
 Object.assign(PO_ST, { draft: 'Draft — مسودة', approved: 'Released', sent: 'Released — اتبعت للمورد' });
 Object.assign(PR_ST, { po: 'Done', partial: L('Done جزئي', 'Partly done') });
 let PO_LIM = null;
-async function poLimit() { if (PO_LIM == null) { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'po_limits').maybeSingle(); PO_LIM = Number(data?.value?.ceo) || 10000; } return PO_LIM; }
+var poLimit;   // replaced later — see the newer version
 const procMgr = () => isAdm() || (ME().role === 'dept_head' && ME().dept === 'procurement');
 const poNeedOf = (net, lim) => net >= lim ? 'ceo' : 'proc';
 const poCanApprove = need => need === 'ceo' ? isAdm() : procMgr();
@@ -82,9 +82,7 @@ function poTotalsHtml(t) {
   return `${L('المجموع', 'Total')}: <b class="num">${money(t.gross)}</b>${t.pct ? ` — ${L('خصم', 'Discount')} ${fmt(t.pct, 2)}%: <b class="num">- ${money(t.disc)}</b> — ${L('بعد الخصم', 'After discount')}: <b class="num">${money(t.net)}</b>` : ''}
     — ${L('الضريبة', 'VAT')} ${fmt(t.vatPct, 0)}%: <b class="num">${money(t.vat)}</b> — ${L('الإجمالي', 'Grand total')}: <b class="num">${money(t.total)}</b>`;
 }
-async function poNotifyApprover(po, need, net) {
-  await notify(need === 'ceo' ? ['ceo'] : ['dept:procurement'], `✍ ${po.po_no} ${po.project_no || ''}: ${L('أمر شراء Draft مستني اعتمادك', 'draft PO waiting for your approval')} — ${money(net)} SAR`, { project_no: po.project_no, kind: 'po', ref: po.id });
-}
+var poNotifyApprover;   // replaced later — see the newer version
 // T&C typed by hand → numbered, tidy list (each line or "-" bullet is one clause; blank lines start a new block)
 function termsItems(txt) {
   return String(txt || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => s.replace(/^([-–•*]|\d+[.)-]|[a-z][.)])\s*/i, ''));

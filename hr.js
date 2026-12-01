@@ -15,66 +15,8 @@ MODULES.pc = { ar: 'بروجكت / كوست كنترول', en: 'Project / Cost C
 }
 
 // ---------------- employees ----------------
-async function pageEmployees() {
-  const [emps, hs] = await Promise.all([fetchAll(() => S.sb.from('employees').select('*').order('name')), fetchAll(() => S.sb.from('housings').select('*').order('name'))]);
-  S._hs = hs;
-  const exp = emps.filter(e => e.active && daysTo(e.iqama_expiry) !== null && daysTo(e.iqama_expiry) <= 30);
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('الموظفين', 'Employees')}</h1><div class="grow"></div><button class="btn green" id="em-new">+ ${L('موظف', 'Employee')}</button><button class="btn ghost" id="em-xl">${L('تصدير Excel', 'Export Excel')}</button></div>
-    ${exp.length ? `<div class="msg wait">⚠ ${exp.length} ${L('إقامة منتهية أو هتنتهي خلال 30 يوم', 'iqamas expired or expiring within 30 days')}: ${exp.map(e => esc(e.name)).join('، ')}</div>` : ''}
-    <div class="kpis">${Object.entries(WORK_PLACES).map(([k, v]) => `<div class="kpi" data-wp="${k}" style="cursor:pointer"><div class="v num">${emps.filter(e => e.active && e.work_place === k).length}</div><div class="l">${L(v, k)}</div></div>`).join('')}
-      <div class="kpi"><div class="v num">${money(emps.filter(e => e.active).reduce((a, e) => a + nz(e.salary), 0))}</div><div class="l">${L('إجمالي الرواتب الشهرية', 'Monthly payroll')}</div></div></div>
-    <div class="filters"><div><label>${L('مكان الشغل', 'Work place')}</label><select id="em-wp"><option value="">${L('الكل', 'All')}</option>${Object.entries(WORK_PLACES).map(([k, v]) => `<option value="${k}">${L(v, k)}</option>`).join('')}</select></div>
-      <div><label>${L('القسم', 'Department')}</label><select id="em-dp"><option value="">${L('الكل', 'All')}</option>${[...new Set(emps.map(e => e.dept).filter(Boolean))].map(d => `<option>${esc(d)}</option>`).join('')}</select></div>
-      <div><label>${L('المسكن', 'Housing')}</label><select id="em-hs"><option value="">${L('الكل', 'All')}</option>${hs.map(h => `<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></div>
-      <div><label>${L('بحث', 'Search')}</label><input type="search" id="em-q"></div><div><label class="chk"><input type="checkbox" id="em-in"> ${L('يشمل غير النشطين', 'Include inactive')}</label></div></div><div id="em-g"></div>`;
-  const hn = Object.fromEntries(hs.map(h => [h.id, h.name]));
-  const cols = [{ key: 'emp_no', label: L('الرقم', 'No.') }, { key: 'name', label: L('الاسم', 'Name') }, { key: 'position', label: L('الوظيفة', 'Position') },
-    { key: 'work_place', label: L('مكان الشغل', 'Work place'), f: e => esc(L(WORK_PLACES[e.work_place] || e.work_place || '', e.work_place || '')) }, { key: 'dept', label: L('القسم', 'Dept') },
-    { key: 'nationality', label: L('الجنسية', 'Nationality') }, { key: 'iqama_no', label: L('الإقامة', 'Iqama') }, { key: 'iqama_expiry', label: L('انتهاء الإقامة', 'Iqama expiry'), f: e => expPill(e.iqama_expiry) },
-    { key: 'housing', label: L('المسكن', 'Housing'), f: e => esc(hn[e.housing_id] || '') }, { key: 'salary', label: L('الراتب', 'Salary'), num: true, sum: true },
-    { key: 'rate', label: L('تكلفة الساعة', 'Hourly cost'), num: true, v: e => nz(e.salary) / HOURS_MONTH, f: e => `<span class="num">${fmt(nz(e.salary) / HOURS_MONTH, 2)}</span>` }];
-  const g = grid($('#em-g'), { cols, rows: [], onRow: e => editEmployee(e) });
-  let cur = [];
-  const filter = () => { const wp = $('#em-wp').value, dp = $('#em-dp').value, h = $('#em-hs').value, q = $('#em-q').value.trim().toLowerCase(), inc = $('#em-in').checked;
-    cur = emps.filter(e => (inc || e.active) && (!wp || e.work_place === wp) && (!dp || e.dept === dp) && (!h || String(e.housing_id) === h) && (!q || [e.name, e.name_ar, e.emp_no, e.iqama_no, e.position, e.phone].some(v => String(v || '').toLowerCase().includes(q)))); g.set(cur); };
-  ['em-wp', 'em-dp', 'em-hs', 'em-in'].forEach(id => $('#' + id).onchange = filter); $('#em-q').oninput = filter;
-  $$('[data-wp]').forEach(k => k.onclick = () => { $('#em-wp').value = k.dataset.wp; filter(); });
-  $('#em-new').onclick = () => editEmployee(null);
-  $('#em-xl').onclick = () => exportXlsx(cur, cols.map(c => ({ ...c, x: c.key === 'housing' ? e => hn[e.housing_id] || '' : c.v })), 'Employees');
-  filter();
-}
-function editEmployee(e) {
-  const hs = S._hs || [], v = k => esc(e?.[k] ?? '');
-  const m = modal({ wide: true, title: e ? e.name : L('موظف جديد', 'New employee'), body: `<div class="form-grid">
-      <div class="field"><label>${L('رقم الموظف', 'Emp. No.')}</label><input id="e-no" value="${v('emp_no')}"></div><div class="field span2"><label>${L('الاسم *', 'Name *')}</label><input id="e-name" value="${v('name')}"></div>
-      <div class="field"><label>${L('الاسم بالعربي', 'Arabic name')}</label><input id="e-nar" value="${v('name_ar')}"></div><div class="field"><label>${L('الجنسية', 'Nationality')}</label><input id="e-nat" value="${v('nationality')}"></div>
-      <div class="field"><label>${L('الوظيفة (Position)', 'Position')}</label><input id="e-pos" value="${v('position')}"></div>
-      <div class="field"><label>${L('مكان الشغل', 'Work place')}</label><select id="e-wp">${Object.entries(WORK_PLACES).map(([k, t]) => `<option value="${k}" ${e?.work_place === k ? 'selected' : ''}>${L(t, k)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('القسم', 'Department')}</label><input id="e-dp" value="${v('dept')}" list="dl-dp">${datalist('dl-dp', Object.values(DEPTS))}</div>
-      <div class="field"><label>${L('التليفون', 'Phone')}</label><input id="e-ph" value="${v('phone')}"></div><div class="field"><label>${L('تاريخ التعيين', 'Hire date')}</label><input type="date" id="e-hd" value="${v('hire_date')}"></div>
-      <div class="field"><label>${L('رقم الإقامة', 'Iqama No.')}</label><input id="e-iq" value="${v('iqama_no')}"></div><div class="field"><label>${L('انتهاء الإقامة', 'Iqama expiry')}</label><input type="date" id="e-ie" value="${v('iqama_expiry')}"></div>
-      <div class="field"><label>${L('رقم الجواز', 'Passport No.')}</label><input id="e-pp" value="${v('passport_no')}"></div>
-      <div class="field"><label>${L('الراتب الشهري SAR', 'Monthly salary SAR')}</label><input id="e-sal" type="number" value="${v('salary')}"></div>
-      <div class="field"><label>${L('المسكن', 'Housing')}</label><select id="e-hs"><option value=""></option>${hs.map(h => `<option value="${h.id}" ${h.id === e?.housing_id ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('حساب البرنامج (لو عنده)', 'App account (if any)')}</label><select id="e-pr"><option value=""></option>${(S._users || []).map(u => `<option value="${u.id}" ${u.id === e?.profile_id ? 'selected' : ''}>${esc(u.full_name || u.id)}</option>`).join('')}</select></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="e-act" ${!e || e.active ? 'checked' : ''}> ${L('نشط', 'Active')}</label></div>
-      <div class="field span2"><label>${L('صورة الإقامة / الجواز', 'Iqama / passport copy')}</label><input type="file" id="e-f" multiple></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="e-n" value="${v('notes')}"></div></div><div id="e-files"></div>
-      <p class="muted">${L('تكلفة الساعة = الراتب ÷ ', 'Hourly cost = salary ÷ ')}${HOURS_MONTH} ${L('ساعة (9 ساعات × 6 أيام)', 'hours (9 h × 6 days)')}</p>`,
-    foot: `${e ? `<button class="btn red" id="e-del">${L('حذف', 'Delete')}</button>` : ''}<button class="btn green" id="e-ok">${L('حفظ', 'Save')}</button>` });
-  if (!S._users) fetchAll(() => S.sb.from('v_users').select('*')).then(u => { S._users = u; });
-  if (e) fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', 'HR').eq('job_id', e.id)).then(fs => { $('#e-files', m.el).innerHTML = filesHtml(fs); wireFiles(m.el, fs); }).catch(() => {});
-  $('#e-ok', m.el).onclick = async () => {
-    const g = id => $('#' + id, m.el).value.trim() || null;
-    const row = { emp_no: g('e-no'), name: g('e-name'), name_ar: g('e-nar'), nationality: g('e-nat'), position: g('e-pos'), work_place: g('e-wp'), dept: g('e-dp'), phone: g('e-ph'), hire_date: g('e-hd'),
-      iqama_no: g('e-iq'), iqama_expiry: g('e-ie'), passport_no: g('e-pp'), salary: Number(g('e-sal')) || null, housing_id: g('e-hs') ? Number(g('e-hs')) : null, profile_id: g('e-pr'), active: $('#e-act', m.el).checked, notes: g('e-n') };
-    if (!row.name) return toast(L('الاسم مطلوب', 'Name required'), true);
-    const { data, error } = e ? await S.sb.from('employees').update(row).eq('id', e.id).select().single() : await S.sb.from('employees').insert(row).select().single(); if (error) return fail(error);
-    const fs = [...$('#e-f', m.el).files]; if (fs.length) try { await attachFiles('HR', 'hr', fs, { job_id: data.id, kind: 'iqama' }); } catch (x) { fail(x); }
-    m.close(); toast(L('تم الحفظ', 'Saved')); go('hr_emps');
-  };
-  if (e) $('#e-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف الموظف؟', 'Delete employee?')))) return; const { error } = await S.sb.from('employees').delete().eq('id', e.id); if (error) return fail(error); m.close(); go('hr_emps'); };
-}
+var pageEmployees;   // replaced later — see the newer version
+var editEmployee;   // replaced later — see the newer version
 
 // ---------------- housing ----------------
 async function pageHousing() {
@@ -100,15 +42,7 @@ function editHousing(h, residents) {
 }
 
 // ---------------- vehicles ----------------
-async function pageVehicles() {
-  const [vs, emps] = await Promise.all([fetchAll(() => S.sb.from('vehicles').select('*').order('plate')), fetchAll(() => S.sb.from('v_people').select('id,name'))]);
-  S._people = emps; const en = Object.fromEntries(emps.map(e => [e.id, e.name]));
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('المركبات', 'Vehicles')}</h1><div class="grow"></div><button class="btn green" id="vh-new">+ ${L('مركبة', 'Vehicle')}</button></div><div id="vh-g"></div>`;
-  grid($('#vh-g'), { rows: vs, onRow: v => editVehicle(v), footer: true, cols: [{ key: 'plate', label: L('رقم اللوحة', 'Plate'), f: v => `<b>${esc(v.plate)}</b>` }, { key: 'make_model', label: L('النوع / الموديل', 'Make / model') },
-    { key: 'year', label: L('السنة', 'Year') }, { key: 'drv', label: L('السواق', 'Driver'), f: v => esc(en[v.driver_emp_id] || '') }, { key: 'reg_expiry', label: L('انتهاء الاستمارة', 'Registration expiry'), f: v => expPill(v.reg_expiry) },
-    { key: 'insurance_expiry', label: L('انتهاء التأمين', 'Insurance expiry'), f: v => expPill(v.insurance_expiry) }] });
-  $('#vh-new').onclick = () => editVehicle(null);
-}
+var pageVehicles;   // replaced later — see the newer version
 function editVehicle(v) {
   const m = modal({ title: v ? v.plate : L('مركبة جديدة', 'New vehicle'), body: `<div class="form-grid"><div class="field"><label>${L('رقم اللوحة *', 'Plate *')}</label><input id="v-p" value="${esc(v?.plate || '')}"></div>
       <div class="field"><label>${L('النوع / الموديل', 'Make / model')}</label><input id="v-m" value="${esc(v?.make_model || '')}"></div><div class="field"><label>${L('السنة', 'Year')}</label><input id="v-y" type="number" value="${esc(v?.year || '')}"></div>

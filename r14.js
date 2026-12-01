@@ -528,7 +528,6 @@ async function ensureQuotePdf(r) {
     toast(L('Word مقدرش يحول الكوتيشن PDF: ', 'Word could not make the PDF: ') + (e.message || e), true); return d;
   }
 }
-{ const base = sendToClient; sendToClient = async function (r) { await ensureQuotePdf(r); return base(r); }; }
 
 // ======================================================================
 //  2.12.3 — a task the PM put on hold: no timer start / resume for the engineer or the department head until the PM lifts it
@@ -877,3 +876,12 @@ qaDocModal = async function (d, after, view) {
         await notify(['pm', 'qa'], `🧪 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} — Code ${c}${c === 'C' ? ' — ' + L('ريفيجن جديدة', 'new revision') : ''}`, { project_no: d.project_no, kind: 'qa' });
         cm.close(); m.close(); refreshInbox(); after(); } catch (e) { fail(e); } }; });
 };
+
+// Cleanup round: the 💬 chat button on trips and invoice requests (added in r6) was lost when those two
+// screens were rebuilt in r12 — hook it again on the current versions.
+{ const hook = (name, info) => { const base = window[name]; if (typeof base !== 'function') return;
+    window[name] = async function (...a) { const r = await base.apply(this, a); try { const x = await info(...a); if (x) await addChat(x.type, x.id, x.title, x.pno, x.to); } catch (e) { console.warn(e); } return r; }; };
+  const one = async (tbl, id, cols) => (await S.sb.from(tbl).select(cols).eq('id', id).maybeSingle()).data || {};
+  hook('openTrip', async id => { const t = await one('transport_requests', id, 'tr_no,project_no'); return { type: 'trip', id, title: `🚚 ${t.tr_no || '#' + id}`, pno: t.project_no }; });
+  hook('openInvReq', async r => ({ type: 'invreq', id: r.id, title: `🧾 ${L('طلب فاتورة', 'Invoice request')} — ${r.project_no} ${r.milestone || ''}`, pno: r.project_no, to: ['accountant'] }));
+}

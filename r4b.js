@@ -59,49 +59,8 @@ function finishingRead(el, cur) {
   const coats = []; $$('[data-fc]', el).forEach(x => { const [i, k] = x.dataset.fc.split(':'); (coats[i] = coats[i] || {})[k] = x.value.trim(); });
   const c = coats.filter(x => x && (x.coat || x.product)); return { system: $('#fn-s', el).value, type: $('#fn-t', el).value.trim(), coats: c, total_dft: c.reduce((a, x) => a + nz(x.dft), 0) };
 }
-async function qaDocModal(d, after, view) {
-  const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('kind', 'qa').eq('job_id', d.id).order('id')).catch(() => []);
-  const qa = qaCan() && !view, pm = can.pm() && !view;
-  const m = modal({ wide: true, title: `🧪 ${qaLabel(d.kind)} — ${d.project_no} — Rev${d.rev}`, body: `<p><span class="pill ${QA_ST[d.status][1]}">${esc(QA_ST[d.status][0])}</span> ${d.prepared_by_name ? '— ' + esc(d.prepared_by_name) : ''}</p>
-      <div class="form-grid"><div class="field span2"><label>${L('العنوان', 'Title')}</label><input id="qd-t" value="${esc(d.title || '')}" ${qa ? '' : 'disabled'}></div></div>
-      ${d.kind === 'finishing' ? `<h3 class="sec">${L('نظام التشطيب', 'Finishing system')}</h3><div id="qd-fin">${finishingForm(d.finishing)}</div>` : ''}
-      <h3 class="sec">${L('الملفات', 'Files')}</h3><div id="qd-f">${filesHtml(fs, 'qf')}</div>${qa && ['required', 'in_progress', 'ready'].includes(d.status) ? `<input type="file" id="qd-up" multiple>` : ''}
-      ${d.client_comments ? `<div class="msg wait">${L('كومنتات العميل', 'Client comments')}: ${esc(d.client_comments)}</div>` : ''}
-      <div class="field"><label>${L('ملاحظات', 'Notes')}</label><textarea id="qd-n" rows="2" ${qa || pm ? '' : 'disabled'}>${esc(d.notes || '')}</textarea></div>`,
-    foot: `${qa && ['required', 'in_progress'].includes(d.status) ? `<button class="btn ghost" id="qd-save">${L('حفظ', 'Save')}</button><button class="btn green" id="qd-ready">✔ ${L('جاهز — ابعته لمدير المشروع', 'Ready — send to the PM')}</button>` : ''}
-      ${pm && d.status === 'ready' ? `<button class="btn green" id="qd-sent">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>` : ''}
-      ${pm && d.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'}" data-code="${c}">Code ${c}</button>`).join('') : ''}${isCEO() ? ceoBtn('qa_docs', d.id) : ''}` });
-  wireFiles(m.el, fs, 'qf');
-  const fin = $('#qd-fin', m.el); if (fin) { const rd = () => { $('#fn-tot', m.el).textContent = fmt(finishingRead(m.el).total_dft, 0); };
-    fin.addEventListener('input', rd);
-    fin.addEventListener('click', e => { if (e.target.closest('#fn-add')) { const f = finishingRead(m.el); f.coats.push({ coat: '', product: '', dft: '' }); fin.innerHTML = finishingForm(f); return; }
-      const x = e.target.closest('[data-fx]'); if (!x) return; const f = finishingRead(m.el); f.coats.splice(Number(x.dataset.fx), 1); fin.innerHTML = finishingForm(f); }); }
-  const save = async (extra = {}) => { const patch = { title: $('#qd-t', m.el).value.trim() || null, notes: $('#qd-n', m.el).value.trim() || null, ...extra };
-    if (fin && qa) patch.finishing = finishingRead(m.el);
-    const up = $('#qd-up', m.el); if (up && up.files.length) await attachFiles(d.project_no, 'qa', [...up.files], { kind: 'qa', job_id: d.id });
-    const { error } = await S.sb.from('qa_docs').update(patch).eq('id', d.id); if (error) throw error; };
-  const on = (s, f) => { const b = $(s, m.el); if (b) b.onclick = async () => { try { await f(); m.close(); refreshInbox(); after(); } catch (e) { fail(e); } }; };
-  on('#qd-save', () => save({ status: d.status === 'required' ? 'in_progress' : d.status, prepared_by_name: myName() }));
-  on('#qd-ready', async () => { if (!fs.length && !($('#qd-up', m.el)?.files.length) && d.kind !== 'finishing') throw new Error(L('ارفع ملف المستند', 'Attach the document file'));
-    await save({ status: 'ready', prepared_by_name: myName() }); await logEvent({ pcode: d.project_no }, 'qa:ready', `${qaLabel(d.kind)} Rev${d.rev}`);
-    await notify('pm', `🧪 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} ${L('جاهز — ابعته للعميل', 'is ready — send it to the client')}`, { project_no: d.project_no, kind: 'pm' }); });
-  on('#qd-sent', async () => { await save({ status: 'sent', sent_at: new Date().toISOString() }); await logEvent({ pcode: d.project_no }, 'qa:sent', `${qaLabel(d.kind)} Rev${d.rev}`); });
-  $$('[data-code]', m.el).forEach(b => b.onclick = async () => { const c = b.dataset.code; let cm = '';
-    if (c !== 'A') { cm = await prompt2(L('كومنتات العميل', 'Client comments'), ''); if (cm === null) return; }
-    try { await S.sb.from('qa_docs').update({ status: c, coded_at: new Date().toISOString(), client_comments: cm || null }).eq('id', d.id);
-      if (c === 'C') await S.sb.from('qa_docs').insert({ project_no: d.project_no, kind: d.kind, rev: d.rev + 1, status: 'in_progress', title: d.title, finishing: d.finishing });
-      await logEvent({ pcode: d.project_no }, 'qa:code', `${qaLabel(d.kind)} Rev${d.rev}: Code ${c}${cm ? ' — ' + cm : ''}`);
-      await notify('qa', `🧪 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} — Code ${c}${c === 'C' ? ' — ' + L('اعمل ريفيجن جديدة', 'issue a new revision') : ''}`, { project_no: d.project_no, kind: 'qa' });
-      m.close(); refreshInbox(); after(); } catch (e) { fail(e); } });
-}
-async function pageQaProjects() {
-  const [ps, docs] = await Promise.all([fetchAll(() => S.sb.from('projects').select('project_no,name,qa_started_at,status').not('qa_started_at', 'is', null).order('project_no')).catch(() => []), fetchAll(() => S.sb.from('qa_docs').select('*')).catch(() => [])]);
-  $('#page').innerHTML = `<div class="page-head"><h1>🧪 ${L('مشاريع الجودة QA/QC', 'QA / QC projects')}</h1></div><div id="qp-g"></div><div id="qp-b" style="margin-top:12px"></div>`;
-  const st = pno => { const l = Object.values(qaLast(docs.filter(d => d.project_no === pno))).filter(d => d.status !== 'not_needed'); return { n: l.length, ok: l.filter(d => ['A', 'B'].includes(d.status)).length, wait: l.filter(d => ['required', 'in_progress'].includes(d.status)).length, c: l.filter(d => d.status === 'C').length }; };
-  grid($('#qp-g'), { rows: ps, footer: false, onRow: p => qaPanel($('#qp-b'), p.project_no), cols: [{ key: 'project_no', label: L('المشروع', 'Project'), f: p => `<b class="ltr">${esc(p.project_no)}</b> ${esc(p.name)}` },
-    { key: 'qa_started_at', label: L('بدأت', 'Started'), f: p => `<span class="num">${esc(String(p.qa_started_at).slice(0, 10))}</span>` }, { key: 'n', label: L('المستندات', 'Documents'), num: true, v: p => st(p.project_no).n },
-    { key: 'ok', label: L('معتمد A/B', 'Approved A/B'), num: true, v: p => st(p.project_no).ok }, { key: 'w', label: L('لسه بيتعمل', 'To prepare'), num: true, v: p => st(p.project_no).wait }] });
-}
+var qaDocModal;   // replaced later — see the newer version
+var pageQaProjects;   // replaced later — see the newer version
 async function pageQaLib() {
   const docs = await fetchAll(() => S.sb.from('qa_docs').select('*').order('id', { ascending: false })).catch(() => []);
   $('#page').innerHTML = `<div class="page-head"><h1>📄 ${L('كل مستندات الجودة', 'All QA documents')}</h1></div><div id="ql-g"></div>`;

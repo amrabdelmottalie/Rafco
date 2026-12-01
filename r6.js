@@ -87,21 +87,7 @@ async function chatLoad(poll) {
   if (ms.length) { CHAT.last = ms[ms.length - 1].id; B.scrollTop = B.scrollHeight;
     S.sb.from('chat_reads').upsert({ thread_id: t.id, user_id: S.user.id, last_id: CHAT.last }, { onConflict: 'thread_id,user_id' }).then(() => {}); }
 }
-async function chatSend() {
-  const t = CHAT.t, ctx = CHAT.ctx; if (!t || t.locked) return;
-  const body = $('#cp-in').value.trim(), fl = [...$('#cp-file').files]; if (!body && !fl.length) return;
-  const b = $('#cp-send'); b.disabled = true;
-  try {
-    let files = null; if (fl.length) { const ps = await attachFiles(t.project_no || 'CHAT', 'chat', fl, { kind: 'chat' }); files = ps.map((p, i) => ({ path: p, name: fl[i].name })); }
-    const { error } = await S.sb.from('chat_messages').insert({ thread_id: t.id, body: body || null, files, by: S.user.id, by_name: myName() }); if (error) throw error;
-    $('#cp-in').value = ''; $('#cp-file').value = ''; $('#cp-fn').textContent = '';
-    const ps = await fetchAll(() => S.sb.from('chat_messages').select('by').eq('thread_id', t.id).eq('sys', false)).catch(() => []);
-    const tg = [...new Set([...ps.map(x => x.by).filter(x => x && x !== S.user.id).map(u => 'user:' + u), ...(ctx?.to || [])])];
-    if (tg.length) await notify(tg, `💬 ${t.title || ''} — ${myName()}: ${(body || '📎').slice(0, 90)}`, { project_no: t.project_no, kind: 'chat', ref: t.ref_type + '|' + t.ref_id });
-    await chatLoad(true);
-  } catch (e) { fail(e); }
-  b.disabled = false;
-}
+var chatSend;   // replaced later — see the newer version
 async function chatLock() {
   const t = CHAT.t; if (!isCEO() || !t) return;
   let reason = null; if (!t.locked) { reason = await prompt2(L('سبب إيقاف المحادثة (سطر واحد)', 'Reason for stopping the chat (one line)'), ''); if (reason === null) return; }

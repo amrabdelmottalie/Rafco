@@ -234,14 +234,7 @@ async function pagePartners() {
     const { error } = await S.sb.from('acc_partners').insert(rows); if (error) return fail(error); toast(rows.length + ' ✔'); go('acc_partners');
   };
 }
-function editPartner(p) {
-  const m = modal({ title: p ? p.name : L('شريك جديد', 'New partner'), body: `<div class="form-grid"><div class="field span2"><label>${L('الاسم', 'Name')}</label><input id="pp-n" value="${esc(p?.name || '')}"></div>
-      <div class="field"><label>${L('النوع', 'Type')}</label><select id="pp-k"><option value="customer">${L('عميل', 'Customer')}</option><option value="vendor" ${p?.kind === 'vendor' ? 'selected' : ''}>${L('مورد', 'Vendor')}</option><option value="both" ${p?.kind === 'both' ? 'selected' : ''}>${L('الاتنين', 'Both')}</option></select></div>
-      <div class="field"><label>${L('الرقم الضريبي', 'VAT No.')}</label><input id="pp-v" value="${esc(p?.vat_no || '')}"></div><div class="field"><label>${L('التليفون', 'Phone')}</label><input id="pp-ph" value="${esc(p?.phone || '')}"></div>
-      <div class="field span2"><label>${L('العنوان', 'Address')}</label><input id="pp-a" value="${esc(p?.address || '')}"></div></div>`, foot: `<button class="btn green" id="pp-ok">${L('حفظ', 'Save')}</button>` });
-  $('#pp-ok', m.el).onclick = async () => { const row = { name: $('#pp-n', m.el).value.trim(), kind: $('#pp-k', m.el).value, vat_no: $('#pp-v', m.el).value.trim() || null, phone: $('#pp-ph', m.el).value.trim() || null, address: $('#pp-a', m.el).value.trim() || null };
-    if (!row.name) return; const { error } = p ? await S.sb.from('acc_partners').update(row).eq('id', p.id) : await S.sb.from('acc_partners').insert(row); if (error) return fail(error); m.close(); go('acc_partners'); };
-}
+var editPartner;   // replaced later — see the newer version
 
 // ---------------- reports ----------------
 async function pageAccReports() {
