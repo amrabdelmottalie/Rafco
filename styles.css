@@ -693,3 +693,14 @@ table.erows.mini tr.g td { color: var(--navy2); }
 .road-alert .roads { margin-top: 8px; }
 .gp-map { height: 430px; border-radius: 12px; border: 1px solid var(--line); margin: 10px 0 14px; background: #eef2f7; }
 .sa-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+/* update screen */
+#upd-screen { position: fixed; inset: 0; z-index: 100000; background: rgba(15, 30, 74, .92); display: grid; place-items: center; }
+#upd-screen .upd-card { background: #fff; border-radius: 16px; padding: 26px 30px; width: min(560px, 92vw); text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+#upd-screen img { height: 64px; margin-bottom: 8px; }
+#upd-screen h2 { margin: 4px 0 10px; color: var(--navy2); }
+#upd-screen .upd-notes { font-size: 12.5px; color: var(--muted); max-height: 110px; overflow: auto; margin-bottom: 14px; }
+#upd-screen .upd-msg { margin: 10px 0; font-weight: 600; }
+#upd-screen .upd-msg.ok { color: #15803d; } #upd-screen .upd-msg.bad { color: #b91c1c; }
+#upd-screen .upd-prog { height: 14px; background: #e5e7eb; border-radius: 8px; overflow: hidden; margin: 12px 0 6px; }
+#upd-screen #upd-fill { height: 100%; width: 0; background: linear-gradient(90deg, #22c55e, #16a34a); transition: width .5s; }
+#upd-screen .upd-sub { font-size: 12px; color: var(--muted); }

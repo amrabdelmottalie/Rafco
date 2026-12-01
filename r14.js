@@ -428,3 +428,74 @@ MOD_ALERT_HOOKS.push(async (g, out, q) => {
   if (al.length) out.push({ cls: 'warn', txt: `🔔 ${al.length} ${L('تنبيه دفع لموردين لسه الحسابات ما ردتش عليه', 'supplier payment alert(s) not answered by accounts yet')} — ${al.slice(0, 3).map(a => esc(a.payee)).join('، ')}`, btn: L('افتح', 'Open'), fn: () => go('proc_pay') });
 });
 if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_dues', supalert: 'acc_sup_dues' });
+
+// =====================================================================================
+// Desktop updates: a full-screen update screen — the program stops, the download shows on screen,
+// then the program reopens on the new version (the installed shell stays as it is)
+// =====================================================================================
+(function () {
+  if (!window.desktop || !window.desktop.checkUpdate || !window.desktop.applyUpdate) return;
+  const cmpV = (a, b) => { const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
+  let shown = false;
+  async function currentVer() { const v = String(await window.desktop.version() || ''); return /web/.test(v) ? null : v.trim(); }
+  async function manifest() {
+    const cfg = await window.desktop.getConfig(); if (!cfg?.supabaseUrl) return null;
+    const base = cfg.supabaseUrl.replace(/\/+$/, '') + '/storage/v1/object/public/app-updates/';
+    const r = await fetch(base + 'manifest.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return null;
+    const m = await r.json(); m._base = base; return m;
+  }
+  // rough download speed from a ~1 MB sample, to show a progress estimate while the program downloads
+  async function sampleSpeed(m) {
+    const f = (m.files || []).filter(x => x.s > 300000 && x.s < 2000000).sort((a, b) => a.s - b.s)[0]; if (!f) return null;
+    const t0 = performance.now(); const r = await fetch(m._base + m.folder + '/' + f.p + '?s=' + Date.now(), { cache: 'no-store' }); await r.arrayBuffer();
+    return f.s / Math.max(0.2, (performance.now() - t0) / 1000);   // bytes per second
+  }
+  function overlay(m) {
+    let o = $('#upd-screen'); if (!o) { o = document.createElement('div'); o.id = 'upd-screen'; document.body.appendChild(o); }
+    $('#upd-bar')?.remove();
+    const total = (m.files || []).reduce((a, f) => a + (f.s || 0), 0);
+    o.innerHTML = `<div class="upd-card"><img src="logo.png" alt="RAFCO"><h2>${L('تحديث جديد للبرنامج', 'New program update')} <span class="ltr">v${esc(m.version)}</span></h2>
+      <div class="upd-notes">${esc(((t) => { const k = t.slice(1).search(/تحديث \d+\.\d+\.\d+:/); return k >= 0 ? t.slice(0, k + 1) : t; })(String(m.notes || '')).split(' — ').slice(0, 8).join(' • ')).slice(0, 700)}</div>
+      <div id="upd-st"><div class="upd-msg">⏳ ${L('البرنامج هيقف ويبدأ التحديث خلال', 'The program will stop and update in')} <b id="upd-cd">20</b> ${L('ثانية — احفظ أي شغل مفتوح', 'seconds — save any open work')}</div>
+        <button class="btn green" id="upd-now">⬇ ${L('ابدأ التحديث دلوقتي', 'Update now')}</button></div></div>`;
+    let left = 20; const tm = setInterval(() => { left--; const c = $('#upd-cd'); if (c) c.textContent = left; if (left <= 0) { clearInterval(tm); go1(); } }, 1000);
+    $('#upd-now').onclick = () => { clearInterval(tm); go1(); };
+    let started = false;
+    async function go1() {
+      if (started) return; started = true;
+      const st = $('#upd-st'); const t0 = Date.now(); let speed = null, pct = 0;
+      st.innerHTML = `<div class="upd-msg">⬇ ${L('جاري تحميل التحديث… البرنامج واقف لحد ما يخلص', 'Downloading the update… the program is stopped until it finishes')}</div>
+        <div class="upd-prog"><div id="upd-fill"></div></div><div class="upd-sub"><span id="upd-pct">0%</span> · <span class="ltr">${(total / 1048576).toFixed(1)} MB</span> · <span id="upd-el">0 ${L('ث', 's')}</span></div>`;
+      sampleSpeed(m).then(s => { speed = s; }, () => {});
+      const ti = setInterval(() => { const el = (Date.now() - t0) / 1000; $('#upd-el') && ($('#upd-el').textContent = Math.round(el) + ' ' + L('ث', 's'));
+        pct = speed ? Math.min(95, (el * speed / Math.max(total, 1)) * 100) : Math.min(90, pct + (90 - pct) * 0.04);
+        if ($('#upd-fill')) $('#upd-fill').style.width = pct.toFixed(0) + '%'; if ($('#upd-pct')) $('#upd-pct').textContent = pct.toFixed(0) + '%'; }, 500);
+      let v = null, err = null; try { v = await window.desktop.checkUpdate(); } catch (e) { err = e.message; }
+      clearInterval(ti);
+      if (v) {
+        $('#upd-fill').style.width = '100%'; $('#upd-pct').textContent = '100%';
+        st.insertAdjacentHTML('beforeend', `<div class="upd-msg ok">✔ ${L('التحديث خلص — البرنامج بيفتح تاني…', 'Update finished — the program is reopening…')}</div>`);
+        setTimeout(() => window.desktop.applyUpdate(), 1500);
+      } else {
+        st.innerHTML = `<div class="upd-msg bad">⚠ ${L('التحميل ما كملش', 'The download did not finish')}${err ? ' — ' + esc(err) : ''} — ${L('غالباً النت', 'probably the connection')}</div>
+          <button class="btn green" id="upd-retry">🔁 ${L('حاول تاني', 'Try again')}</button> <button class="btn ghost" id="upd-skip">${L('كمّل على النسخة الحالية', 'Continue on the current version')}</button>`;
+        $('#upd-retry').onclick = () => { started = false; go1(); };
+        $('#upd-skip').onclick = () => { o.remove(); shown = false; };
+      }
+    }
+  }
+  async function poll() {
+    if (shown) return;
+    try {
+      const cur = await currentVer(); if (!cur) return;
+      const m = await manifest(); if (!m || !m.version || cmpV(m.version, cur) <= 0) return;
+      const sv = window.desktop.shellVersion ? await window.desktop.shellVersion() : null;
+      if (m.minShell && sv && cmpV(sv, m.minShell) < 0) return;   // needs a new installer — the old message handles it
+      shown = true; overlay(m);
+    } catch (e) { console.warn('update poll', e); }
+  }
+  // the program's own background download finished → same screen (it goes fast because the files are already there)
+  window.desktop.onUpdateReady && window.desktop.onUpdateReady(() => { if (!shown) poll(); });
+  setTimeout(poll, 6000);
+  setInterval(poll, 5 * 60 * 1000);
+})();
