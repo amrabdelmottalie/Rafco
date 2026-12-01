@@ -39,6 +39,13 @@ function oilInfo(v) {
 }
 
 // ---------------- shipments on the road: from → to, speed, ETA ----------------
+// short Google Maps links (maps.app.goo.gl/…) carry no coordinates: the server follows the link once, the project keeps the result
+async function siteFromLink(url, pno) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  S._llCache = S._llCache || {}; if (url in S._llCache) return S._llCache[url];
+  let ll = null; try { const r = await gpsCall('resolve', { url, project_no: pno }); if (r?.ok) ll = { lat: Number(r.lat), lng: Number(r.lng) }; } catch (e) { console.warn('resolve', e); }
+  S._llCache[url] = ll; return ll;
+}
 async function roadTrips(filter = {}) {
   let q = S.sb.from('transport_requests').select('*').eq('status', 'departed');
   if (filter.project_no) q = q.eq('project_no', filter.project_no);
@@ -54,7 +61,8 @@ async function roadTrips(filter = {}) {
   const out = [];
   for (const t of trs) {
     const P = prj.find(p => p.project_no === t.project_no) || {};
-    let dest = P.site_lat != null ? { lat: Number(P.site_lat), lng: Number(P.site_lng) } : (typeof mapsLL === 'function' ? mapsLL(P.site_map) : null);
+    let dest = P.site_lat != null ? { lat: Number(P.site_lat), lng: Number(P.site_lng) } : (typeof mapsLL === 'function' ? (mapsLL(P.site_map) || mapsLL(t.location_url)) : null);
+    if (!dest) dest = await siteFromLink(P.site_map || t.location_url, t.project_no);
     const legs = tvs.filter(x => x.tr_id === t.id); if (!legs.length) legs.push({ vehicle_id: t.vehicle_id, rented: !!t.rent, plate: t.rent_vehicle || '' });
     for (const lg of legs) {
       const v = vs.find(x => x.id === lg.vehicle_id);
@@ -563,3 +571,309 @@ async function ensureQuotePdf(r) {
     }
     return base(o);
   }; }
+
+// ======================================================================
+//  2.12.5 — the PM (or the CEO) can take back a shipping request: "Cancel for now" with a reason, as long as nothing left the factory
+// ======================================================================
+{ const PRE = ['requested', 'prod_ok', 'store_ok', 'rent_requested', 'fleet', 'scheduled', 'loading'];
+  const base = openTrip; openTrip = async function (id, after) {
+    await base(id, after);
+    if (!(isCEO() || can.pm())) return;
+    const [{ data: t }, tvs] = await Promise.all([S.sb.from('transport_requests').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('trip_vehicles').select('id,dn_id').eq('tr_id', id)).catch(() => [])]);
+    if (!t || !PRE.includes(t.status)) return;
+    const { bg, foot } = lastModal(); if (!foot) return;
+    if (tvs.some(v => v.dn_id)) { foot.insertAdjacentHTML('afterbegin', `<span class="muted">${L('في عربيات اتعمل لها دليفري نوت — مينفعش تتلغي', 'Some vehicles already have a delivery note — cannot be cancelled')}</span>`); return; }
+    foot.insertAdjacentHTML('afterbegin', `<button class="btn red" id="tp-cfn">✖ ${L('إلغاء الشحن دلوقتي (Cancel for now)', 'Cancel for now')}</button>`);
+    $('#tp-cfn', foot).onclick = async () => {
+      const r = await prompt2(L('سبب إلغاء طلب الشحن (إجباري)', 'Reason for cancelling the shipment (required)'), ''); if (r === null) return;
+      if (!r.trim()) return toast(L('السبب إجباري', 'The reason is required'), true);
+      if (!(await confirmBox(`${L('إلغاء طلب الشحن', 'Cancel shipping request')} ${t.tr_no}؟ ${L('القطع هترجع متاحة للشحن تاني.', 'The pieces become available to ship again.')}`))) return;
+      const note = `${L('اتلغى', 'Cancelled')} (${myName()}): ${r.trim()}`;
+      const { error } = await S.sb.from('transport_requests').update({ status: 'cancelled', notes: (t.notes ? t.notes + ' — ' : '') + note }).eq('id', id); if (error) return fail(error);
+      await logEvent({ pcode: t.project_no }, 'trip:cancelled', `${t.tr_no} — ${r.trim()} (${myName()})`);
+      const to = ['fabrication', 'dept:fabrication', 'storekeeper', 'fleet', isCEO() ? 'pm' : 'ceo'];
+      await notify(to, `✖ ${t.tr_no} ${t.project_no}: ${isCEO() ? L('المدير العام', 'the CEO') : L('مدير المشروع', 'the PM')} ${L('لغى طلب الشحن — وقّفوا التجهيز', 'cancelled the shipping request — stop preparing it')} — ${r.trim()}`, { project_no: t.project_no, kind: 'fleet', ref: id });
+      bg?.remove(); refreshInbox(); toast(L('طلب الشحن اتلغى ✔', 'Shipping request cancelled ✔')); after ? after() : go(S.page);
+    };
+  }; }
+
+// ======================================================================
+//  2.12.5 — the store gets an alert on its module when fleet has set the vehicles and drivers (status "loading")
+// ======================================================================
+MOD_ALERT_HOOKS.push(async (g, out, q) => {
+  if (g !== 'store' || !isStore()) return;
+  const trs = await q(() => fetchAll(() => S.sb.from('transport_requests').select('id,tr_no,project_no,item_ids,weight_kg,destination,depart_at').eq('status', 'loading').order('id')));
+  if (!trs.length) return;
+  const tvs = await q(() => fetchAll(() => S.sb.from('trip_vehicles').select('tr_id,plate,driver_name,dn_id').in('tr_id', trs.map(t => t.id))));
+  trs.forEach(t => { const vs = tvs.filter(v => v.tr_id === t.id), left = vs.filter(v => !v.dn_id);
+    out.push({ txt: `🚛 <b class="ltr">${esc(t.tr_no || '')}</b> — ${esc(t.project_no)} ${esc(pname(t.project_no))} — ${fmt((t.item_ids || []).length)} ${L('قطعة', 'pcs')} / ${fmt(nz(t.weight_kg) / 1000, 2)} t → ${esc(t.destination || '')}
+      — ${vs.map(v => `<span class="ltr">${esc(v.plate || '')}</span>${v.driver_name ? ' (' + esc(v.driver_name) + ')' : ''}${v.dn_id ? ' ✔' : ''}`).join('، ')}${t.depart_at ? ` — ${L('التحرك', 'departs')} <span class="num">${esc(String(t.depart_at).slice(0, 16).replace('T', ' '))}</span>` : ''}
+      <span class="muted">${L('الحركة جهزت العربيات والسواقين — حمّل واعمل الدليفري نوت', 'fleet set the vehicles and drivers — load and issue the delivery notes')}${vs.length && left.length < vs.length ? ` (${vs.length - left.length}/${vs.length} ${L('اتحملت', 'loaded')})` : ''}</span>`,
+      btn: L('افتح', 'Open'), fn: () => openTrip(t.id) }); });
+});
+{ const ob = openByCode; openByCode = async function (it) { const [, , , kind, x] = it;
+    if (kind === 'trip') { const { data: t } = await S.sb.from('transport_requests').select('status').eq('id', x).maybeSingle();
+      if (t?.status === 'loading') { await go('store_ship'); return openTrip(x); } }
+    return ob(it); }; }
+
+// ======================================================================
+//  2.12.5 — QC check record per item: every OK / Reject is kept (date + time automatic, note, photos of the problem);
+//  the item history (production stages → QC checks → shipping) opens from QC, Fabrication and Project Management
+// ======================================================================
+function qcCheckForm(st, sel, k) {
+  return new Promise(res => {
+    const lbl = (QC_ST.find(x => x[0] === k) || [k, k, k]);
+    const m = modal({ title: `${st === 'ok' ? '✔ QC OK' : '✖ QC Reject'} — ${L(lbl[2], lbl[1])} — ${sel.length} ${L('قطعة', 'pcs')}`,
+      body: `<p class="ltr muted">${esc(sel.slice(0, 12).map(i => i.mark + (i.kind === 'part' ? '' : '-' + (i.piece_no || 1))).join('، '))}${sel.length > 12 ? ' …' : ''}</p>
+        <div class="field"><label>${st === 'rej' ? L('المشكلة / سبب الرفض *', 'Problem / reject reason *') : L('ملاحظة (اختياري)', 'Note (optional)')}</label><textarea id="qf-n" rows="3"></textarea></div>
+        <div class="field"><label>📷 ${L('صور (اختياري)', 'Photos (optional)')}</label><input type="file" id="qf-f" accept="image/*" multiple capture="environment"><div id="qf-pv" class="qc-thumbs"></div></div>
+        <div class="muted" style="font-size:12px">🕘 ${L('التاريخ والوقت بيتسجلوا أوتوماتيك', 'Date and time are recorded automatically')}: <span class="num">${esc(dtShort(new Date().toISOString()))}</span> — ${esc(myName())}</div>`,
+      foot: `<button class="btn ${st === 'ok' ? 'green' : 'red'}" id="qf-ok">${st === 'ok' ? '✔ QC OK' : '✖ Reject'}</button>` });
+    let done = false; const fin = v => { if (done) return; done = true; res(v); };
+    $('#qf-f', m.el).onchange = e => { $('#qf-pv', m.el).innerHTML = [...e.target.files].map(f => `<img src="${URL.createObjectURL(f)}">`).join(''); };
+    $('#qf-ok', m.el).onclick = () => { const note = $('#qf-n', m.el).value.trim(); if (st === 'rej' && !note) return toast(L('اكتب المشكلة', 'Describe the problem'), true);
+      const files = [...$('#qf-f', m.el).files]; m.close(); fin({ note, files }); };
+    new MutationObserver((_, o) => { if (!document.body.contains(m.el)) { o.disconnect(); fin(null); } }).observe(document.body, { childList: true, subtree: true });
+  });
+}
+const QC_STAGE_ORDER = [['cut', 'Cutting', 'القص'], ['st_fab', 'Fabrication', 'التجميع'], ['st_weld', 'Welding', 'اللحام'], ['st_blast', 'Sand Blasting', 'الساند بلاست'], ['st_paint', 'Painting', 'الدهان'], ['ship', 'Before shipping', 'قبل الشحن']];
+async function itemHistory(id) {
+  const { data: i } = await S.sb.from('fab_items').select('*').eq('id', id).maybeSingle(); if (!i) return toast(L('القطعة مش موجودة', 'Item not found'), true);
+  const [checks, work, dn] = await Promise.all([
+    fetchAll(() => S.sb.from('qc_checks').select('*').eq('item_id', id).order('checked_at')).catch(() => []),
+    fetchAll(() => S.sb.from('stage_work').select('stage,person_name,role,hours,work_date').eq('item_id', id)).catch(() => []),
+    i.dn_id ? S.sb.from('delivery_notes').select('*').eq('id', i.dn_id).maybeSingle().then(r => r.data, () => null) : null]);
+  const tag = i.mark + (i.kind === 'part' ? '' : '-' + (i.piece_no || 1));
+  const stages = QC_STAGE_ORDER.filter(([k]) => i.kind === 'part' ? k === 'cut' : k !== 'cut');
+  const doneOf = k => k === 'cut' ? (i.cut ? i.cut_at || true : null) : k === 'ship' ? (i.ready_ship ? i.ready_at || true : null) : (i[k] === 'yes' ? i[k + '_at'] || true : i[k] === 'na' ? 'na' : null);
+  const rows = stages.map(([k, en, ar]) => { const d = doneOf(k), ws = work.filter(w => w.stage === k), cs = checks.filter(c => c.stage === k), last = cs[cs.length - 1];
+    const state = d === 'na' ? '<span class="muted">N/A</span>' : last ? (last.result === 'ok' ? '<span class="pill in">QC ✔</span>' : '<span class="pill out">✖ ' + L('مرفوضة', 'Rejected') + '</span>') : d ? '<span class="pill ret">' + L('مستنية QC', 'Waiting QC') + '</span>' : '<span class="muted">—</span>';
+    return `<div class="ih-st"><div class="ih-h"><b>${L(ar, en)}</b> ${state}${d && d !== 'na' && d !== true ? ` <span class="muted num">${L('اتعمل', 'done')} ${esc(String(d).slice(0, 10))}</span>` : ''}
+        ${ws.length ? `<span class="muted"> — ${esc([...new Set(ws.map(w => w.person_name))].join('، '))} · ${fmt(ws.reduce((a, w) => a + nz(w.hours), 0), 1)}h</span>` : ''}</div>
+      ${cs.length ? `<div class="ih-cs">${cs.map((c, n) => `<div class="ih-c ${c.result}"><span class="num">${n + 1}.</span> ${c.result === 'ok' ? '✔ OK' : '✖ Reject'} — <span class="num">${esc(dtShort(c.checked_at))}</span> — ${esc(c.checked_by_name || '')}
+          ${c.note ? `<div>${esc(c.note)}</div>` : ''}${(c.photos || []).length ? `<div class="qc-thumbs">${c.photos.map(p => `<img data-ph="${esc(p)}" alt="📷" title="${L('دوس للتكبير', 'click to enlarge')}">`).join('')}</div>` : ''}</div>`).join('')}</div>` : ''}</div>`; }).join('');
+  const ship = dn ? `<div class="ih-st"><div class="ih-h"><b>🚚 ${L('الشحن', 'Shipping')}</b> <span class="pill in">DN ${esc(dn.dn_no || '')}</span> <span class="muted">${esc(dn.truck_no || '')} — ${esc(dn.driver_name || '')} — <span class="num">${esc(dtShort(dn.issued_at || dn.created_at))}</span>${(dn.received_at || dn.recv_at) ? ` — ${L('اتستلمت في الموقع', 'received at site')} <span class="num">${esc(dtShort(dn.received_at || dn.recv_at))}</span>` : ''}</span></div></div>` : '';
+  const m = modal({ wide: true, title: `🕘 ${L('سجل القطعة', 'Item history')} — ${i.project_no} — ${tag}`,
+    body: `<div class="form-grid ro"><div><label>Mark</label><b class="ltr">${esc(tag)}</b></div><div><label>${L('القطاع', 'Profile')}</label><span class="ltr">${esc(i.profile || '')}</span></div><div><label>${L('الطول', 'Length')}</label>${fmt(i.length_mm)} mm</div><div><label>${L('الوزن', 'Weight')}</label>${fmt(i.weight_kg, 1)} kg</div>
+      <div><label>${L('عدد فحوصات QC', 'QC checks')}</label>${checks.length} (${checks.filter(c => c.result === 'rej').length} ${L('رفض', 'rejected')})</div><div><label>${L('المكان', 'Location')}</label>${esc(i.location || 'factory')}</div></div>
+      <div class="ih">${rows}${ship}</div>${!checks.length && Object.keys(i.qc || {}).length ? `<p class="muted">${L('الفحوصات القديمة قبل التحديث ده محفوظ منها آخر نتيجة بس.', 'Checks before this update kept only their latest result.')}</p>` : ''}` });
+  $$('[data-ph]', m.el).forEach(async img => { try { const { blob } = await getBlob(img.dataset.ph); img.src = URL.createObjectURL(blob); img.onclick = () => modal({ wide: true, title: '📷 ' + tag, body: `<img src="${img.src}" style="max-width:100%">` }); } catch (e) { img.alt = '⚠'; } });
+}
+// open the history by clicking a mark in the QC and Fabrication tables (rows that carry the item id)
+document.addEventListener('click', e => {
+  const g = PAGES[S.page]?.g; if (!['qa', 'fab', 'pm'].includes(g)) return;
+  const cell = e.target.closest('td'); const tr = cell?.closest('tr'); if (!tr || !cell.querySelector('b') || !cell.classList.contains('ltr')) return;
+  const id = Number(tr.dataset.iid || tr.querySelector('input[data-id]')?.dataset.id); if (!id || cell.cellIndex > 2) return;
+  e.preventDefault(); itemHistory(id);
+}, true);
+// PM: a search by mark + the pieces with QC rejects, inside the project's Fabrication tab
+{ const base = pmFab; pmFab = function (el, prog) { base(el, prog);
+    const pno = S._pjCode || $('#page .page-head h1')?.textContent?.match(/P\d{4}/)?.[0]; if (!pno) return;
+    el.insertAdjacentHTML('beforeend', `<div class="card"><h3 class="sec">🕘 ${L('سجل القطع — فحوصات QC والمراحل لحد الشحن', 'Item history — QC checks and stages up to shipping')}</h3>
+      <input type="search" id="ih-q" placeholder="${L('اكتب المارك (مثلاً C3)', 'Type the mark (e.g. C3)')}" class="ltr"><div id="ih-r"></div></div>`);
+    const R = $('#ih-r', el);
+    const draw = async () => { const q = $('#ih-q', el).value.trim();
+      let rows;
+      if (q) rows = await fetchAll(() => S.sb.from('fab_items').select('id,mark,piece_no,kind,profile,qc').eq('project_no', pno).eq('approved', true).ilike('mark', q + '%').in('kind', ['assembly', 'part']).order('mark').order('piece_no').limit(60)).catch(() => []);
+      else { const rej = await fetchAll(() => S.sb.from('qc_checks').select('item_id').eq('project_no', pno).eq('result', 'rej')).catch(() => []); const ids = [...new Set(rej.map(r => r.item_id))].slice(0, 60);
+        rows = ids.length ? await fetchAll(() => S.sb.from('fab_items').select('id,mark,piece_no,kind,profile,qc').in('id', ids).order('mark')).catch(() => []) : []; }
+      R.innerHTML = rows.length ? `${q ? '' : `<p class="muted">${L('القطع اللي اترفضت من QC مرة واحدة على الأقل:', 'Pieces rejected by QC at least once:')}</p>`}<div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>QC</th><th></th></tr></thead><tbody>
+        ${rows.map(i => { const qs = Object.entries(i.qc || {}), rj = qs.filter(([, v]) => v?.st === 'rej'); return `<tr><td class="ltr"><b>${esc(i.mark)}${i.kind === 'part' ? '' : '-' + (i.piece_no || 1)}</b></td><td class="ltr">${esc(i.profile || '')}</td>
+          <td>${rj.length ? `<span class="pill out">✖ ${rj.length}</span>` : qs.length ? '<span class="pill in">✔</span>' : '—'}</td><td><button class="btn ghost sm" data-ih="${i.id}">🕘 ${L('السجل', 'History')}</button></td></tr>`; }).join('')}</tbody></table></div>`
+        : `<div class="muted">${q ? L('مفيش قطع بالمارك ده', 'No piece with that mark') : L('مفيش قطع اترفضت من QC', 'No QC rejects')}</div>`;
+      $$('[data-ih]', R).forEach(b => b.onclick = () => itemHistory(Number(b.dataset.ih))); };
+    let t; $('#ih-q', el).oninput = () => { clearTimeout(t); t = setTimeout(draw, 350); }; draw();
+  }; }
+{ const base = openProject; openProject = async function (code, tab) { S._pjCode = code; return base(code, tab); }; }
+
+// ======================================================================
+//  2.12.5 — Round 13: client contacts (Sales / PM / QC), Word + PDF quotation editing by Sales,
+//  automatic "Send to client" e-mails (quotation, design / detailing packages, QA/QC documents), QC records the client code
+// ======================================================================
+const CT_DEPTS = [['commercial', 'Commercial / Procurement', 'تجاري / مشتريات'], ['technical', 'Technical office', 'مكتب فني'], ['qa', 'QA/QC', 'الجودة'], ['project', 'Project management', 'إدارة المشروع'],
+  ['installation', 'Installation', 'التركيبات'], ['site', 'Site', 'الموقع'], ['accounts', 'Accounts', 'الحسابات'], ['other', 'Other', 'أخرى']];
+const ctDept = k => { const d = CT_DEPTS.find(x => x[0] === k); return d ? L(d[2], d[1]) : (k || ''); };
+const canCt = () => isCEO() || can.sales() || can.pm() || qaCan();
+async function loadContacts(pno) { return pno ? fetchAll(() => S.sb.from('project_contacts').select('*').eq('project_no', pno).order('dept').order('id')).catch(() => []) : []; }
+
+async function contactsPanel(el, pno, opt = {}) {
+  const rows = await loadContacts(pno), ed = canCt();
+  const client = opt.client_id ? (S.clients || []).find(c => c.id === opt.client_id) : null;
+  el.innerHTML = `<div class="card ct-card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><h3 class="sec" style="margin:0">📇 ${L('جهات اتصال العميل', 'Client contacts')} <span class="muted">(${rows.length})</span></h3><div class="grow"></div>
+      ${ed ? `<button class="btn green sm" id="ct-add">+ ${L('إضافة', 'Add')}</button>` : ''}</div>
+    <p class="muted" style="font-size:12px;margin:4px 0">${L('لستة واحدة للمشروع — السيلز ومدير المشروع والجودة بيضيفوا عليها، وكل "Send to client" بيختار منها.', 'One list per project — Sales, the PM and QC add to it; every "Send to client" picks from it.')}</p>
+    ${rows.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الاسم', 'Name')}</th><th>${L('الوظيفة', 'Position')}</th><th>${L('القسم', 'Department')}</th><th>E-mail</th><th>${L('موبايل', 'Mobile')}</th><th>${L('أضافه', 'Added by')}</th><th></th></tr></thead><tbody>
+      ${rows.map(c => `<tr><td>${esc(c.name || '')}</td><td>${esc(c.position || '')}</td><td>${esc(ctDept(c.dept))}</td><td class="ltr">${esc(c.email || '')}</td><td class="ltr">${esc(c.phone || '')}</td><td class="muted">${esc(c.added_by_name || '')}</td>
+        <td style="white-space:nowrap">${ed ? `<button class="btn ghost sm" data-cte="${c.id}">✎</button> <button class="btn ghost sm" data-ctd="${c.id}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="muted">${L('لسه مفيش جهات اتصال', 'No contacts yet')}${client?.email && ed ? ` — <a class="link" id="ct-cl">${L('أضف إيميل العميل من بياناته', 'add the client e-mail from its record')} (<span class="ltr">${esc(client.email)}</span>)</a>` : ''}</div>`}</div>`;
+  const form = c => { const m = modal({ title: c ? '✎ ' + L('تعديل جهة اتصال', 'Edit contact') : '+ ' + L('جهة اتصال للعميل', 'Client contact'), body: `<div class="form-grid">
+      <div class="field"><label>${L('الاسم', 'Name')}</label><input id="cf-n" value="${esc(c?.name || '')}"></div><div class="field"><label>${L('الوظيفة', 'Position')}</label><input id="cf-p" value="${esc(c?.position || '')}" placeholder="Project Manager / QA Engineer…"></div>
+      <div class="field"><label>${L('القسم عند العميل', 'Client department')}</label><select id="cf-d">${CT_DEPTS.map(([k, en, ar]) => `<option value="${k}" ${k === (c?.dept || opt.dept || 'commercial') ? 'selected' : ''}>${L(ar, en)}</option>`).join('')}</select></div>
+      <div class="field"><label>E-mail *</label><input id="cf-e" class="ltr" type="email" value="${esc(c?.email || '')}"></div><div class="field"><label>${L('موبايل', 'Mobile')}</label><input id="cf-m" class="ltr" value="${esc(c?.phone || '')}"></div></div>`,
+      foot: `${c ? '' : `<button class="btn ghost" id="cf-more">${L('حفظ وإضافة غيره', 'Save & add another')}</button>`}<button class="btn green" id="cf-ok">${L('حفظ', 'Save')}</button>` });
+    const save = async more => { const row = { name: $('#cf-n', m.el).value.trim() || null, position: $('#cf-p', m.el).value.trim() || null, dept: $('#cf-d', m.el).value, email: $('#cf-e', m.el).value.trim().toLowerCase(), phone: $('#cf-m', m.el).value.trim() || null };
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email)) return toast(L('اكتب إيميل صحيح', 'Enter a valid e-mail'), true);
+      const { error } = c ? await S.sb.from('project_contacts').update(row).eq('id', c.id) : await S.sb.from('project_contacts').insert({ ...row, project_no: pno, client_id: opt.client_id || null, added_by_name: myName() });
+      if (error) return fail(error); m.close(); await contactsPanel(el, pno, opt); if (more) form(null); };
+    $('#cf-ok', m.el).onclick = () => save(false); $('#cf-more', m.el)?.addEventListener('click', () => save(true)); };
+  $('#ct-add', el)?.addEventListener('click', () => form(null));
+  $('#ct-cl', el)?.addEventListener('click', async () => { const { error } = await S.sb.from('project_contacts').insert({ project_no: pno, client_id: client.id, name: client.contact_person || client.name || null, dept: 'commercial', email: String(client.email).toLowerCase(), phone: client.phone || null, added_by_name: myName() }); if (error) return fail(error); contactsPanel(el, pno, opt); });
+  $$('[data-cte]', el).forEach(b => b.onclick = () => form(rows.find(c => c.id === Number(b.dataset.cte))));
+  $$('[data-ctd]', el).forEach(b => b.onclick = async () => { if (!(await confirmBox(L('حذف جهة الاتصال دي؟', 'Delete this contact?')))) return; const { error } = await S.sb.from('project_contacts').delete().eq('id', Number(b.dataset.ctd)); if (error) return fail(error); contactsPanel(el, pno, opt); });
+}
+
+// the e-mail to the client, written and attached automatically: recipients from the project contacts (department first),
+// New e-mail or Reply on the client's latest mail about the project; onSent runs only after the mail really left
+async function composeToClient({ pno, dept, subject, html, files = [], fileChoices = null, words, extra = [], preferReply = false, onSent, title }) {
+  let st; try { st = await mailCall('status'); } catch (e) { return fail(e); }
+  if (!st.linked) { toast(L('اربط إيميلك الأول من RAFCO Mail', 'Link your e-mail first in RAFCO Mail'), true); return go('mail'); }
+  MB.selfAddr = st.email; S._mailSig = st.signature || '';
+  const cts = await loadContacts(pno);
+  const all = [...cts.map(c => ({ email: c.email, name: c.name, pos: c.position, dept: c.dept })), ...extra.filter(e => e && !cts.some(c => c.email === String(e).toLowerCase())).map(e => ({ email: String(e).toLowerCase(), name: '', dept: '' }))];
+  const inDept = all.filter(c => c.dept === dept); const def = new Set((inDept.length ? inDept : all).map(c => c.email));
+  const m = modal({ wide: true, title: title || '📤 Send to client — ' + pno, body: `
+      ${all.length ? `<h4>${L('هيتبعت لمين', 'Recipients')}</h4><div class="ct-pick">${all.map((c, i) => `<label class="chk"><select data-rc="${i}" class="sm"><option value="to" ${def.has(c.email) ? 'selected' : ''}>To</option><option value="cc">Cc</option><option value="" ${def.has(c.email) ? '' : 'selected'}>—</option></select>
+        <b>${esc(c.name || c.email)}</b> <span class="muted">${esc([c.pos, ctDept(c.dept)].filter(Boolean).join(' — '))}</span> <span class="ltr muted">${esc(c.email)}</span></label>`).join('')}</div>`
+        : `<div class="msg wait">${L('مفيش جهات اتصال للمشروع ده — ضيفها من "جهات اتصال العميل"، أو اكتب الإيميل في الخطوة الجاية', 'No contacts for this project — add them in "Client contacts", or type the address in the next step')}</div>`}
+      ${fileChoices ? `<h4>📎 ${L('الملفات', 'Files')}</h4><div class="ct-pick">${fileChoices.map((f, i) => `<label class="chk"><input type="checkbox" data-fc="${i}" ${f.on ? 'checked' : ''}> <span class="ltr">${esc(f.name)}</span> <span class="muted">${f.size ? fmt(f.size / 1048576, 1) + ' MB' : ''}</span></label>`).join('')}</div>
+        <div class="muted" style="font-size:12px">${L('الإيميل بيستحمل لحد حوالي 20 ميجا مرفقات', 'An e-mail takes up to about 20 MB of attachments')}</div>` : ''}
+      <div class="chks col" style="margin-top:8px"><label class="chk"><input type="radio" name="ctm" value="new" ${preferReply ? '' : 'checked'}> ✉ ${L('إيميل جديد', 'New e-mail')}</label>
+        <label class="chk"><input type="radio" name="ctm" value="reply" ${preferReply ? 'checked' : ''}> ↩ ${L('Reply على آخر إيميل للعميل عن المشروع', "Reply on the client's latest mail about the project")}</label></div><div id="ct-th"></div>`,
+    foot: `<button class="btn green" id="ct-go">${L('جهّز الإيميل ›', 'Prepare the e-mail ›')}</button>` });
+  let th = [];
+  const pickNow = () => { const to = [], cc = []; $$('[data-rc]', m.el).forEach(s => { const c = all[Number(s.dataset.rc)]; if (s.value === 'to') to.push(c.email); if (s.value === 'cc') cc.push(c.email); }); return { to, cc }; };
+  const loadTh = async () => { const box = $('#ct-th', m.el); if ($('[name="ctm"]:checked', m.el).value !== 'reply') return box.innerHTML = '';
+    box.innerHTML = '<div class="loading">…</div>'; th = [];
+    const addrs = [...new Set([...pickNow().to, ...pickNow().cc, ...all.map(c => c.email)])].slice(0, 6);
+    for (const a of addrs) { try { th.push(...((await mailCall('thread', { address: a, words })).items || [])); } catch (e) { /* */ } }
+    const seen = new Set(); th = th.filter(x => { const k = x.folder + ':' + x.uid; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 12);
+    box.innerHTML = th.length ? th.map((x, i) => `<label class="chk"><input type="radio" name="ct-t" value="${i}" ${i ? '' : 'checked'}> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span></label>`).join('<br>')
+      : `<div class="muted">${L('مفيش إيميلات قديمة مع العميل عن المشروع — هيتعمل إيميل جديد', 'No earlier mails with the client about the project — a new e-mail will be made')}</div>`; };
+  $$('[name="ctm"]', m.el).forEach(x => x.onchange = loadTh); if (preferReply) loadTh();
+  $('#ct-go', m.el).onclick = async () => {
+    const { to, cc } = pickNow(), mode = $('[name="ctm"]:checked', m.el).value, ti = Number($('[name="ct-t"]:checked', m.el)?.value);
+    const b = $('#ct-go', m.el); b.disabled = true; b.textContent = L('بيجهز…', 'Preparing…');
+    let F = [...files];
+    try { if (fileChoices) for (const [i, f] of fileChoices.entries()) { if (!$(`[data-fc="${i}"]`, m.el)?.checked) continue; const { blob } = await getBlob(f.path); F.push(new File([blob], f.name, { type: blob.type || '' })); } }
+    catch (e) { b.disabled = false; b.textContent = L('جهّز الإيميل ›', 'Prepare the e-mail ›'); return fail(e); }
+    const mb = F.reduce((a, f) => a + f.size, 0) / 1048576; if (mb > 20 && !(await confirmBox(`${L('المرفقات', 'Attachments')} ${fmt(mb, 1)} MB — ${L('ممكن الإيميل يترفض. تكمل؟', 'the mail may be refused. Continue?')}`))) { b.disabled = false; b.textContent = L('جهّز الإيميل ›', 'Prepare the e-mail ›'); return; }
+    m.close();
+    let cm;
+    if (mode === 'reply' && th[ti]) { MB.folder = th[ti].folder; const src = await mailCall('get', { folder: th[ti].folder, uid: th[ti].uid, peek: true });
+      cm = mailCompose({ mode: 'reply', src, html, files: F, project_no: pno, title: `↩ Reply — ${pno}` });
+      const from = (src.from[0] || {}).address?.toLowerCase(); const ccAll = [...to, ...cc].filter(a => a && a !== from); setTimeout(() => { const i = $('#mc-cc', cm.el); if (i) i.value = [i.value, ...ccAll].filter(Boolean).join(', '); }, 30); }
+    else { cm = mailCompose({ to: to.join(', '), subject, html, files: F, project_no: pno, title: title || `✉ ${pno}` }); setTimeout(() => { const i = $('#mc-cc', cm.el); if (i && cc.length) i.value = cc.join(', '); }, 30); }
+    const sb = $('#mc-go', cm.el), orig = sb.onclick; sb.onclick = async () => { const r = await orig(); if (r && onSent) { try { await onSent(r); } catch (e) { fail(e); } } return r; };
+  };
+}
+
+// ---------------- Sales: contacts card on the order + the quotation Word / PDF (download, edit in Word, upload → new PDF) ----------------
+{ const base = openRfq; openRfq = async function (id, tab) { await base(id, tab);
+    try { const { data: r } = await S.sb.from('rfqs').select('id,pcode,client_id,status,project_name').eq('id', id).maybeSingle(); if (!r?.pcode) return;
+      const anchor = $('#r8-ban') || $('.flowbar'); if (!anchor || $('#rfq-ct')) return;
+      anchor.insertAdjacentHTML('afterend', `<details id="rfq-ct" class="ct-det"><summary>📇 ${L('جهات اتصال العميل', 'Client contacts')}</summary><div id="rfq-ct-b"></div></details><div id="rfq-q"></div>`);
+      const det = $('#rfq-ct'); const n = (await loadContacts(r.pcode)).length; if (!n && can.sales()) det.open = true;
+      $('summary', det).insertAdjacentHTML('beforeend', ` <span class="muted">(${n})</span>`);
+      det.addEventListener('toggle', () => { if (det.open && !$('#rfq-ct-b').innerHTML) contactsPanel($('#rfq-ct-b'), r.pcode, { client_id: r.client_id, dept: 'commercial' }); }); if (det.open) contactsPanel($('#rfq-ct-b'), r.pcode, { client_id: r.client_id, dept: 'commercial' });
+      quoteFilesBox($('#rfq-q'), r);
+    } catch (e) { console.warn(e); } }; }
+async function quoteFilesBox(el, r) {
+  const { data: d } = await S.sb.from('quote_docs').select('id,rev,docx_path,pdf_path,released_at,edited_by_name,edited_at').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
+  if (!d || !(isCEO() || can.sales() || ME().role === 'engineering')) return;
+  el.innerHTML = `<div class="card q-files"><b>📄 ${L('الكوتيشن', 'Quotation')} Rev${revS(d.rev)}</b>
+    ${d.docx_path ? `<button class="btn ghost sm" id="qf-w">⬇ Word</button>` : ''}${d.pdf_path ? `<button class="btn ghost sm" id="qf-p">⬇ PDF</button>` : `<span class="pill ret">PDF ${L('لسه', 'not yet')}</span>`}
+    ${d.docx_path && window.desktop?.docxToPdf ? `<label class="btn green sm">✎ ${L('ارفع الوورد بعد التعديل → PDF جديد', 'Upload the edited Word → new PDF')}<input type="file" id="qf-up" accept=".docx" hidden></label>` : ''}
+    ${d.edited_by_name ? `<span class="muted">${L('آخر تعديل', 'last edited')}: ${esc(d.edited_by_name)} <span class="num">${esc(dtShort(d.edited_at))}</span></span>` : ''}
+    <div class="muted" style="font-size:12px">${L('عايز تعدل التنسيق أو تضيف الكارت بتاعك؟ نزّل الوورد، عدّل وسيڤ، وارفعه هنا — البرنامج بيعمل PDF جديد ويحفظ الاتنين على الكوتيشن.', 'Want to change the format or add your card? Download the Word, edit and save, then upload it here — a new PDF is made and both are kept on the quotation.')}</div></div>`;
+  $('#qf-w', el)?.addEventListener('click', () => downloadPath(d.docx_path)); $('#qf-p', el)?.addEventListener('click', () => downloadPath(d.pdf_path));
+  $('#qf-up', el)?.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
+    const base = `RAFCO_Quotation_${r.pcode}_${String(r.project_name || '').replace(/[^A-Za-z0-9 _.-]+/g, ' ').trim().replace(/\s+/g, '_')}_Rev${revS(d.rev)}`;
+    const st = toast(L('جاري رفع الوورد وعمل الـ PDF…', 'Uploading the Word and making the PDF…'));
+    try { const res = await window.desktop.docxToPdf(new Uint8Array(await f.arrayBuffer()), base + '.pdf'); if (res?.error) throw new Error('Word: ' + res.error);
+      const dx = await putFile(r.pcode, 'quotation', base + '.docx', f); const px = await putFile(r.pcode, 'quotation', base + '.pdf', new Blob([res.pdf], { type: 'application/pdf' }));
+      const { error } = await S.sb.from('quote_docs').update({ docx_path: dx, pdf_path: px, edited_by_name: myName(), edited_at: new Date().toISOString() }).eq('id', d.id); if (error) throw error;
+      await logEvent(r, 'note', `${L('الكوتيشن اتعدلت من السيلز (Word + PDF جديد)', 'Quotation edited by Sales (new Word + PDF)')} Rev${revS(d.rev)} — ${myName()}`);
+      toast(L('اتحفظ الوورد والـ PDF الجديد ✔', 'New Word and PDF saved ✔')); quoteFilesBox(el, r); } catch (er) { fail(er); } });
+}
+// Sales "Send to client": the quotation PDF, To = the client contacts, Reply on the client's last mail (the RFQ) by default
+sendToClient = async function (r) {
+  const d0 = await ensureQuotePdf(r); const { data: d } = await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
+  if (!d?.pdf_path) return toast(L('مفيش PDF للكوتيشن لسه', 'No quotation PDF yet'), true);
+  const client = (S.clients || []).find(c => c.id === r.client_id) || {};
+  const { blob } = await getBlob(d.pdf_path); const pdf = new File([blob], `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}.pdf`, { type: 'application/pdf' });
+  const html = `Dear ${esc(client.contact_person || 'Sir')},<br><br>Please find attached our quotation <b>RAFCO_Quotation_${esc(r.pcode)} Rev${revS(d.rev)}</b> for <b>${esc(r.project_name || '')}</b>.<br>We remain at your disposal for any clarification.<br><br>Best regards,`;
+  composeToClient({ pno: r.pcode, dept: 'commercial', subject: `RAFCO Quotation ${r.pcode} Rev${revS(d.rev)} — ${r.project_name || ''}`, html, files: [pdf], words: `${r.pcode} ${r.project_name || ''}`, extra: [client.email], preferReply: true,
+    title: `📤 Send to client — ${r.pcode} — Rev${revS(d.rev)}`,
+    onSent: async () => { await S.sb.from('quote_docs').update({ status: 'sent' }).eq('id', d.id); await logEvent(r, 'note', `Quotation Rev${revS(d.rev)} ${L('اتبعتت للعميل بالإيميل', 'e-mailed to the client')}`); } });
+};
+
+// ---------------- PM: contacts tab on the project + design / detailing packages e-mailed to the client ----------------
+addProjTab('contacts', () => '📇 ' + L('جهات اتصال العميل', 'Client contacts'), async (el, code) => { const { data: p } = await S.sb.from('projects').select('client_id').eq('project_no', code).maybeSingle(); contactsPanel(el, code, { client_id: p?.client_id, dept: 'project' }); });
+async function pmSendPackage(p, stage, j, after) {
+  const lbl = L(STAGES[stage].ar, STAGES[stage].en), tag = `${p.project_no} ${STAGES[stage].en} P${j.phase || 1} Rev${revS(j.rev)}`;
+  const markSent = async how => { const { error } = await S.sb.from('eng_jobs').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', j.id); if (error) throw error;
+    await logEvent({ pcode: p.project_no }, 'order:' + stage + ':sent', `P${j.phase || 1} Rev${revS(j.rev)}${how ? ' — ' + how : ''}`); refreshInbox(); after(); };
+  const m = modal({ title: `📤 ${lbl} — P${j.phase || 1} Rev${revS(j.rev)} — ${L('للعميل', 'to the client')}`, body: `<p>${L('تبعته بالإيميل من هنا (الإيميل والمرفقات بيتجهزوا أوتوماتيك)، ولا اتبعت خلاص بطريقة تانية؟', 'E-mail it from here (mail and attachments are prepared automatically), or was it already sent another way?')}</p>`,
+    foot: `<button class="btn ghost" id="ps-done">✔ ${L('اتبعت خلاص (من غير إيميل)', 'Already sent (no e-mail)')}</button><button class="btn green" id="ps-mail">✉ ${L('ابعت بالإيميل', 'Send by e-mail')}</button>` });
+  $('#ps-done', m.el).onclick = async () => { m.close(); try { await markSent(''); } catch (e) { fail(e); } };
+  $('#ps-mail', m.el).onclick = async () => { m.close(); const fs = await jobFiles(j.id);
+    const fileChoices = fs.map(f => ({ name: f.name, path: fileRef(f), size: f.size, on: /\.pdf$/i.test(f.name) }));
+    const html = `Dear Sir,<br><br>Please find attached the <b>${esc(STAGES[stage].en)} package — Phase ${j.phase || 1} Rev${revS(j.rev)}</b> for project <b>${esc(p.project_no)} — ${esc(p.name || '')}</b>, submitted for your review and approval.<br><br>Best regards,`;
+    composeToClient({ pno: p.project_no, dept: 'technical', subject: `${tag} — ${p.name || ''} — For Approval`, html, fileChoices, words: `${p.project_no} ${p.name || ''}`, title: `📤 ${tag}`, onSent: () => markSent(L('بالإيميل', 'by e-mail')) }); };
+}
+
+// ---------------- QA/QC documents: QC prepares → PM OK → QC (or the PM) e-mails it → QC records Code A / B / C with the approval ----------------
+QA_ST.pm_ok = [L('مدير المشروع وافق — الجودة تبعته', 'PM OK — QC sends it'), 'ret'];
+{ const base = qaPanel; qaPanel = async function (el, pno) { await base(el, pno); if (!el.isConnected) return;
+    el.insertAdjacentHTML('beforeend', '<div id="qa-ct"></div>'); const { data: p } = await S.sb.from('projects').select('client_id').eq('project_no', pno).maybeSingle(); contactsPanel($('#qa-ct', el), pno, { client_id: p?.client_id, dept: 'qa' }); }; }
+qaDocModal = async function (d, after, view) {
+  const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('job_id', d.id).in('kind', ['qa', 'qa_approval']).order('id')).catch(() => []);
+  const docF = fs.filter(f => f.kind === 'qa'), apprF = fs.filter(f => f.kind === 'qa_approval');
+  const qa = qaCan() && !view, pm = can.pm() && !view;
+  const m = modal({ wide: true, title: `🧪 ${qaLabel(d.kind)} — ${d.project_no} — Rev${d.rev}`, body: `<p><span class="pill ${(QA_ST[d.status] || ['', 'gray'])[1]}">${esc((QA_ST[d.status] || [d.status])[0])}</span> ${d.prepared_by_name ? '— ' + esc(d.prepared_by_name) : ''}${d.pm_ok_by_name ? ` — ${L('موافقة مدير المشروع', 'PM OK')}: ${esc(d.pm_ok_by_name)}` : ''}</p>
+      <div class="form-grid"><div class="field span2"><label>${L('العنوان', 'Title')}</label><input id="qd-t" value="${esc(d.title || '')}" ${qa ? '' : 'disabled'}></div></div>
+      ${d.kind === 'finishing' ? `<h3 class="sec">${L('نظام التشطيب', 'Finishing system')}</h3><div id="qd-fin">${finishingForm(d.finishing)}</div>` : ''}
+      <h3 class="sec">${L('الملفات', 'Files')}</h3><div id="qd-f">${filesHtml(docF, 'qf')}</div>${qa && ['required', 'in_progress', 'ready'].includes(d.status) ? `<input type="file" id="qd-up" multiple>` : ''}
+      ${apprF.length ? `<h3 class="sec">✅ ${L('اعتماد العميل', 'Client approval')}</h3><div>${filesHtml(apprF, 'qa2')}</div>` : ''}
+      ${d.client_comments ? `<div class="msg wait">${L('كومنتات العميل', 'Client comments')}: ${esc(d.client_comments)}</div>` : ''}
+      <div class="field"><label>${L('ملاحظات', 'Notes')}</label><textarea id="qd-n" rows="2" ${qa || pm ? '' : 'disabled'}>${esc(d.notes || '')}</textarea></div>`,
+    foot: `${qa && ['required', 'in_progress'].includes(d.status) ? `<button class="btn ghost" id="qd-save">${L('حفظ', 'Save')}</button><button class="btn green" id="qd-ready">✔ ${L('جاهز — لمدير المشروع', 'Ready — to the PM')}</button>` : ''}
+      ${pm && d.status === 'ready' ? `<button class="btn green" id="qd-ok">✔ ${L('موافق — الجودة تبعته للعميل', 'OK — QC sends it to the client')}</button><button class="btn ghost" id="qd-mail">📤 ${L('هبعته أنا', 'I will send it')}</button>` : ''}
+      ${qa && d.status === 'pm_ok' ? `<button class="btn green" id="qd-mail">📤 Send to client</button><button class="btn ghost" id="qd-sent">✔ ${L('اتبعت خلاص (من غير إيميل)', 'Already sent (no e-mail)')}</button>` : ''}
+      ${(qa || isCEO()) && !view && d.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'}" data-code="${c}">Code ${c}</button>`).join('') : ''}${isCEO() ? ceoBtn('qa_docs', d.id) : ''}` });
+  wireFiles(m.el, docF, 'qf'); wireFiles(m.el, apprF, 'qa2');
+  const fin = $('#qd-fin', m.el); if (fin) { const rd = () => { $('#fn-tot', m.el).textContent = fmt(finishingRead(m.el).total_dft, 0); };
+    fin.addEventListener('input', rd);
+    fin.addEventListener('click', e => { if (e.target.closest('#fn-add')) { const f = finishingRead(m.el); f.coats.push({ coat: '', product: '', dft: '' }); fin.innerHTML = finishingForm(f); return; }
+      const x = e.target.closest('[data-fx]'); if (!x) return; const f = finishingRead(m.el); f.coats.splice(Number(x.dataset.fx), 1); fin.innerHTML = finishingForm(f); }); }
+  const save = async (extra = {}) => { const patch = { title: $('#qd-t', m.el).value.trim() || null, notes: $('#qd-n', m.el).value.trim() || null, ...extra };
+    if (fin && qa) patch.finishing = finishingRead(m.el);
+    const up = $('#qd-up', m.el); if (up && up.files.length) await attachFiles(d.project_no, 'qa', [...up.files], { kind: 'qa', job_id: d.id });
+    const { error } = await S.sb.from('qa_docs').update(patch).eq('id', d.id); if (error) throw error; };
+  const on = (s, f) => { const b = $(s, m.el); if (b) b.onclick = async () => { try { await f(); m.close(); refreshInbox(); after(); } catch (e) { fail(e); } }; };
+  on('#qd-save', () => save({ status: d.status === 'required' ? 'in_progress' : d.status, prepared_by_name: myName() }));
+  on('#qd-ready', async () => { if (!docF.length && !($('#qd-up', m.el)?.files.length) && d.kind !== 'finishing') throw new Error(L('ارفع ملف المستند', 'Attach the document file'));
+    await save({ status: 'ready', prepared_by_name: myName() }); await logEvent({ pcode: d.project_no }, 'qa:ready', `${qaLabel(d.kind)} Rev${d.rev}`);
+    await notify('pm', `🧪 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} ${L('جاهز — مستني موافقتك', 'is ready — waiting for your OK')}`, { project_no: d.project_no, kind: 'pm' }); });
+  on('#qd-ok', async () => { const { error } = await S.sb.from('qa_docs').update({ status: 'pm_ok', pm_ok_at: new Date().toISOString(), pm_ok_by_name: myName(), notes: $('#qd-n', m.el).value.trim() || null }).eq('id', d.id); if (error) throw error;
+    await logEvent({ pcode: d.project_no }, 'qa:pm_ok', `${qaLabel(d.kind)} Rev${d.rev}`);
+    await notify(['qa', 'dept:qa'], `📤 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} — ${L('مدير المشروع وافق — ابعته للعميل', 'the PM approved — send it to the client')}`, { project_no: d.project_no, kind: 'qa' }); });
+  on('#qd-sent', async () => { await save({ status: 'sent', sent_at: new Date().toISOString() }); await logEvent({ pcode: d.project_no }, 'qa:sent', `${qaLabel(d.kind)} Rev${d.rev}`); });
+  $('#qd-mail', m.el)?.addEventListener('click', async () => { m.close(); const { data: p } = await S.sb.from('projects').select('name').eq('project_no', d.project_no).maybeSingle();
+    const t = `${d.project_no} — ${qaLabel(d.kind)} Rev${revS(d.rev)}${d.title ? ' — ' + d.title : ''}`;
+    composeToClient({ pno: d.project_no, dept: 'qa', subject: `${t} — For Approval`, html: `Dear Sir,<br><br>Please find attached <b>${esc(QA_KINDS[d.kind]?.[0] || d.kind)} Rev${revS(d.rev)}</b>${d.title ? ' — ' + esc(d.title) : ''} for project <b>${esc(d.project_no)} — ${esc(p?.name || '')}</b>, submitted for your review and approval.<br><br>Best regards,`,
+      fileChoices: docF.map(f => ({ name: f.name, path: fileRef(f), size: f.size, on: true })), words: `${d.project_no} ${p?.name || ''}`, title: `📤 ${t}`,
+      onSent: async () => { await S.sb.from('qa_docs').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', d.id); await logEvent({ pcode: d.project_no }, 'qa:sent', `${qaLabel(d.kind)} Rev${d.rev} — ${L('بالإيميل', 'by e-mail')}`); refreshInbox(); after(); } }); });
+  // the client's answer: QC records the code and attaches the approval (required for A and B)
+  $$('[data-code]', m.el).forEach(b => b.onclick = () => { const c = b.dataset.code;
+    const cm = modal({ title: `Code ${c} — ${qaLabel(d.kind)} Rev${d.rev}`, body: `<div class="field"><label>📎 ${L('الاعتماد / رد العميل (ملف أو صورة)', 'Approval / client reply (file or photo)')} ${c === 'C' ? '' : '*'}</label><input type="file" id="cc-f" multiple></div>
+        <div class="field"><label>${L('كومنتات العميل', 'Client comments')} ${c === 'A' ? '' : '*'}</label><textarea id="cc-n" rows="3"></textarea></div>`, foot: `<button class="btn ${c === 'C' ? 'red' : 'green'}" id="cc-ok">Code ${c}</button>` });
+    $('#cc-ok', cm.el).onclick = async () => { const files = [...$('#cc-f', cm.el).files], txt = $('#cc-n', cm.el).value.trim();
+      if (c !== 'C' && !files.length) return toast(L('ارفق الاعتماد', 'Attach the approval'), true); if (c !== 'A' && !txt) return toast(L('اكتب كومنتات العميل', 'Enter the client comments'), true);
+      try { if (files.length) await attachFiles(d.project_no, 'qa', files, { kind: 'qa_approval', job_id: d.id });
+        await S.sb.from('qa_docs').update({ status: c, coded_at: new Date().toISOString(), client_comments: txt || null, coded_by_name: myName() }).eq('id', d.id);
+        if (c === 'C') await S.sb.from('qa_docs').insert({ project_no: d.project_no, kind: d.kind, rev: d.rev + 1, status: 'in_progress', title: d.title, finishing: d.finishing });
+        await logEvent({ pcode: d.project_no }, 'qa:code', `${qaLabel(d.kind)} Rev${d.rev}: Code ${c}${txt ? ' — ' + txt : ''} (${myName()})`);
+        await notify(['pm', 'qa'], `🧪 ${d.project_no}: ${qaLabel(d.kind)} Rev${d.rev} — Code ${c}${c === 'C' ? ' — ' + L('ريفيجن جديدة', 'new revision') : ''}`, { project_no: d.project_no, kind: 'qa' });
+        cm.close(); m.close(); refreshInbox(); after(); } catch (e) { fail(e); } }; });
+};

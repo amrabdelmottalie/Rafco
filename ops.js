@@ -206,10 +206,7 @@ function pmJobs(el, p, stage, jobs, after) {
     : `<div class="empty">${L('لسه مفيش شغل — ابدأ المرحلة عشان توصل لرئيس القسم', 'Nothing yet — start the stage so it reaches the department head')}</div>`;
   $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = await jobFiles(j.id);
     const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: filesHtml(fs) }); wireFiles(m.el, fs); });
-  $$('[data-js]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.js)];
-    if (!(await confirmBox(L('تأكيد: الملف اتبعت للعميل؟', 'Confirm: sent to the client?')))) return;
-    const { error } = await S.sb.from('eng_jobs').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', j.id); if (error) return fail(error);
-    await logEvent({ pcode: p.project_no }, 'order:' + stage + ':sent', 'Rev' + revS(j.rev)); after(); });
+  $$('[data-js]', el).forEach(b => b.onclick = () => pmSendPackage(p, stage, jobs[Number(b.dataset.js)], after));
   $$('[data-jc]', el).forEach(b => b.onclick = () => { const [i, c] = b.dataset.jc.split(':'); clientCode(p, stage, jobs[Number(i)], c, after); });
   $$('[data-jh]', el).forEach(b => b.onclick = () => pmHoldJob(p, stage, jobs[Number(b.dataset.jh)], after));
 }

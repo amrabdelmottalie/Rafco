@@ -829,7 +829,7 @@ async function loadDue(force) { if (force || !S._dueAt || Date.now() - S._dueAt 
     try { const d = (await loadDue(true))[code]; const h = $('#page .page-head'); if (d && h && !$('#pj-due') && (can.pm() || isCEO())) {
         h.querySelector('h1:last-of-type')?.insertAdjacentHTML('afterend', `<span class="pill out due-pill" id="pj-due" style="cursor:pointer">⚠ ${L('في فاتورة مستحقة — اطلبها', 'Invoice due — request it')} (${L('دفعة', 'payment')} ${d.join(', ')})</span>`);
         $('#pj-due').onclick = () => openProject(code, 'pay'); } } catch (e) { console.warn(e); } }; }
-new MutationObserver(() => { if (!S._due) return; $$('.pcard[data-pc]').forEach(c => { const d = S._due[c.dataset.pc]; if (!d || c.dataset.due) return; c.dataset.due = '1';
+new MutationObserver(() => { if (!S._due || !/^pm/.test(S.page || '') || !(can.pm() || isCEO())) return; $$('.pcard[data-pc]').forEach(c => { const d = S._due[c.dataset.pc]; if (!d || c.dataset.due) return; c.dataset.due = '1';
   $('.pc-no', c)?.insertAdjacentHTML('beforeend', ` <span class="pill out" title="${L('فاتورة مستحقة — اطلبها', 'Invoice due — request it')}">⚠ ${L('فاتورة مستحقة', 'Invoice due')}</span>`); }); }).observe(document.body, { childList: true, subtree: true });
 { const base = inboxCounts; inboxCounts = async function () { const out = await base(); try { await loadDue(); } catch (e) {} return out; }; }
 
@@ -1091,7 +1091,7 @@ async function qcProject(pno, el, kind = 'assembly') {
     ${canQC() ? `<div class="bulk"><select id="qc-s">${ST.map(([k, en, ar]) => `<option value="${k}">${L(ar, en)}</option>`).join('')}</select><button class="btn green sm" data-qv="ok">✔ QC OK</button><button class="btn red sm" data-qv="rej">✖ Reject</button>
       <label class="chk"><input type="checkbox" id="fw-all"> ${L('تحديد الكل', 'Select all')}</label><input type="search" id="fw-q" placeholder="${L('بحث بالمارك', 'Search mark')}"></div>` : ''}
     <div class="tbl-wrap"><table class="grid qc-t"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}</tr></thead><tbody>
-    ${items.map(i => `<tr data-m="${esc(String(i.mark).toLowerCase())}"><td>${canQC() ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>${kind === 'part' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>
+    ${items.map(i => `<tr data-iid="${i.id}" data-m="${esc(String(i.mark).toLowerCase())}"><td>${canQC() ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>${kind === 'part' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>
       ${ST.map(([k]) => { const q = qcOf(i, k); return `<td>${done(i, k) ? `<span class="pill gray">${L('اتعمل', 'Done')}</span>` : i[k] === 'na' ? '<span class="muted">N/A</span>' : '<span class="muted">—</span>'} ${q ? (q.st === 'ok' ? `<div class="qc-ok">✔ ${esc(shortName(q.by))} <span class="muted">${esc(dtShort(q.at))}</span></div>` : `<div class="qc-rej">✖ ${esc(q.note || '')} — ${esc(shortName(q.by))} <span class="muted">${esc(dtShort(q.at))}</span></div>`) : done(i, k) ? '<div class="qc-p">QC …</div>' : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
   $$('[data-qk]', el).forEach(a => a.onclick = () => qcProject(pno, el, a.dataset.qk));
   if (!canQC()) return;
@@ -1099,11 +1099,17 @@ async function qcProject(pno, el, kind = 'assembly') {
   $$('[data-qv]', el).forEach(b => b.onclick = async () => { const ids = $$('input[data-id]:checked', el).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد قطع', 'Select pieces'), true);
     const k = $('#qc-s', el).value, sel = items.filter(i => ids.includes(i.id)), notDone = sel.filter(i => !done(i, k));
     if (notDone.length) return toast(`${notDone.length} ${L('قطعة المرحلة دي لسه ماتعملتش في الإنتاج', 'pieces have not done this stage in production yet')}`, true);
-    let note = null; if (b.dataset.qv === 'rej') { note = await prompt2(L('سبب الرفض / الملاحظة', 'Reject reason / note'), ''); if (!note) return; }
+    // the check form: note (required on reject) + photos of the problem; date and time are set automatically
+    const form = await qcCheckForm(b.dataset.qv, sel, k); if (!form) return; const note = form.note || null;
     const rec = { st: b.dataset.qv, by: myName(), at: new Date().toISOString(), note };
+    let photos = []; try { for (const f of form.files) photos.push(await putFile(pno, 'qa', `QC_${k}_${today()}_${f.name}`, f)); } catch (e) { return fail(e); }
+    if (photos.length) rec.photos = photos.length;
     try { for (const i of sel) { const qc = { ...(i.qc || {}), [k]: rec }; const patch = { qc, updated_at: new Date().toISOString() };
         if (rec.st === 'rej') { if (k === 'cut') Object.assign(patch, { cut: false, cut_at: null }); else if (k === 'ship') Object.assign(patch, { ready_ship: false, ready_at: null, location: 'factory' }); else Object.assign(patch, { [k]: 'no', [k + '_at']: null }); }
         const { error } = await S.sb.from('fab_items').update(patch).eq('id', i.id); if (error) throw error; }
+      // the permanent record of every check (the item keeps only the latest one)
+      const hist = sel.map(i => ({ item_id: i.id, project_no: pno, mark: i.mark, piece_no: i.piece_no || null, kind: i.kind || kind, stage: k, result: rec.st, note, photos, checked_by: S.user.id, checked_by_name: myName(), checked_at: rec.at }));
+      for (let x = 0; x < hist.length; x += 300) { const { error } = await S.sb.from('qc_checks').insert(hist.slice(x, x + 300)); if (error) throw error; }
       const lbl = L(QC_ST.find(x => x[0] === k)[2], QC_ST.find(x => x[0] === k)[1]);
       await logEvent({ pcode: pno }, 'note', `QC ${lbl}: ${rec.st === 'ok' ? 'OK' : 'Reject — ' + note} — ${sel.length} ${L('قطعة', 'pcs')} (${myName()})`);
       if (rec.st === 'rej') await notify(['fabrication', 'dept:fabrication'], `✖ QC ${pno}: ${sel.length} ${L('قطعة مرفوضة', 'pieces rejected')} (${lbl}) — ${note} — ${L('اعمل الشغل تاني', 'rework them')}`, { project_no: pno, kind: 'fab' });
@@ -1217,6 +1223,8 @@ function lenTable(items, t, canTick) { const s = lenSummary(items.filter(i => i.
 function wireLenTable(el, t, after) { $$('[data-lr]', el).forEach(r => r.onclick = () => $('#lr-' + r.dataset.lr, el).classList.toggle('hidden'));
   $$('[data-ck]', el).forEach(c => c.onchange = async () => { const C = new Set((t.checked || []).map(Number)); c.checked ? C.add(Number(c.dataset.ck)) : C.delete(Number(c.dataset.ck)); t.checked = [...C];
     await S.sb.from('transport_requests').update({ checked: t.checked }).eq('id', t.id); after && after(); }); }
+// each step of a shipping request is done from its own module: the CEO (who has every role) sees a step's buttons only in that module
+const inMod = g => ME().role !== 'admin' || PAGES[S.page]?.g === g;
 openTrip = async function (id, after) {
   const [{ data: t }, tvs] = await Promise.all([S.sb.from('transport_requests').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('trip_vehicles').select('*').eq('tr_id', id).order('seq')).catch(() => [])]);
   if (!t) return toast(L('الطلب مش موجود', 'Request not found'), true);
@@ -1243,11 +1251,11 @@ openTrip = async function (id, after) {
     if (ev) await logEvent({ pcode: t.project_no }, 'trip:' + ev, `${t.tr_no} ${msg || ''}`); if (who) await notify(who, `🚚 ${t.tr_no} ${t.project_no}: ${msg}`, { project_no: t.project_no, kind: kind || 'fleet', ref: id });
     m.close(); refreshInbox(); after ? after() : go(S.page); };
   // 1. production
-  if (t.status === 'requested' && isProd()) { A.innerHTML = `<div class="act-box"><b>${L('مطلوب موافقتك على شحن الكمية دي', 'Your approval is needed to ship this load')}</b><div><button class="btn green" id="tp-p">✔ ${L('موافقة الإنتاج', 'Production OK')}</button> <button class="btn red" id="tp-px">✖ ${L('رفض', 'Reject')}</button></div></div>`;
+  if (t.status === 'requested' && isProd() && inMod('fab')) { A.innerHTML = `<div class="act-box"><b>${L('مطلوب موافقتك على شحن الكمية دي', 'Your approval is needed to ship this load')}</b><div><button class="btn green" id="tp-p">✔ ${L('موافقة الإنتاج', 'Production OK')}</button> <button class="btn red" id="tp-px">✖ ${L('رفض', 'Reject')}</button></div></div>`;
     $('#tp-p', A).onclick = () => done({ status: 'prod_ok', prod_by_name: myName(), prod_at: nowIso() }, 'prod_ok', L('الإنتاج وافق — مطلوب مراجعة التحميلة وتحديد العربيات', 'production OK — review the load and choose the vehicles'), 'storekeeper', 'store_ship');
     $('#tp-px', A).onclick = async () => { const n = await prompt2(L('سبب الرفض', 'Reason'), ''); if (n) done({ status: 'cancelled', notes: (t.notes ? t.notes + ' — ' : '') + n }, 'cancelled', L('الإنتاج رفض', 'production rejected') + ': ' + n, 'pm', 'pm'); }; }
   // 2. store: vehicle types + numbers
-  if (t.status === 'prod_ok' && isStore()) {
+  if (t.status === 'prod_ok' && isStore() && inMod('store')) {
     const plan = (t.vehicle_plan && t.vehicle_plan.length ? t.vehicle_plan : [{ vtype: nz(s.longest?.length_mm) > 9000 ? 'trailer' : 'truck', n: Math.max(1, Math.ceil(s.w / 25000)) }]).map(x => ({ ...x }));
     const draw = () => { $('#vp-rows', A).innerHTML = plan.map((x, i) => `<div class="vp-row"><select data-vp="${i}" data-k="vtype">${SHIP_VT.map(k => `<option value="${k}" ${k === x.vtype ? 'selected' : ''}>${VTYPES[k]}</option>`).join('')}</select>
         <input type="number" min="1" step="1" data-vp="${i}" data-k="n" value="${x.n}" style="width:80px"> <span class="del-line" data-vpx="${i}">✕</span></div>`).join('');
@@ -1261,10 +1269,10 @@ openTrip = async function (id, after) {
       done({ status: 'store_ok', vehicle_plan: p, vtype: p[0].vtype, store_note: $('#vp-n', A).value.trim() || null, store_by_name: myName(), store_at: nowIso() }, 'store', `${L('مطلوب', 'needed')}: ${p.map(x => `${x.n} × ${VTYPES[x.vtype]}`).join(' + ')}`, 'fleet', 'fleet'); };
     $('#vp-x', A).onclick = async () => { const n = await prompt2(L('السبب', 'Reason'), ''); if (n) done({ status: 'requested', prod_by_name: null, prod_at: null, notes: (t.notes ? t.notes + ' — ' : '') + L('المخازن', 'Store') + ': ' + n }, 'store_back', n, ['fabrication', 'dept:fabrication'], 'fab_ship'); }; }
   // 3. fleet: vehicles + drivers only
-  if (['store_ok', 'fleet'].includes(t.status) && isFleet()) await fleetPick(A, t, done);
+  if (['store_ok', 'fleet'].includes(t.status) && isFleet() && inMod('fleet')) await fleetPick(A, t, done);
   // 4. store: load each vehicle and issue its delivery note
-  if (t.status === 'loading' && isStore()) storeLoad(A, t, items, tvs, loadedTo, m, after);
-  if (t.status === 'departed' && isInst()) A.innerHTML = `<div class="act-box"><b>📥 ${L('الاستلام بيتسجل من الدليفري نوت — كل عربية لوحدها', 'Receive each vehicle from its delivery note')}</b>
+  if (t.status === 'loading' && isStore() && inMod('store')) storeLoad(A, t, items, tvs, loadedTo, m, after);
+  if (t.status === 'departed' && isInst() && inMod('inst')) A.innerHTML = `<div class="act-box"><b>📥 ${L('الاستلام بيتسجل من الدليفري نوت — كل عربية لوحدها', 'Receive each vehicle from its delivery note')}</b>
       <div>${tvs.filter(v => v.dn_id).map(v => `<button class="btn green sm" data-rcv="${v.dn_id}">📥 ${esc(v.plate || '')}</button>`).join(' ')}</div></div>`;
   $$('[data-rcv]', A).forEach(b => b.onclick = async () => { const { data: dn } = await S.sb.from('delivery_notes').select('*').eq('id', Number(b.dataset.rcv)).single(); if (dn?.status === 'received') return toast(L('اتستلم قبل كده', 'Already received')); m.close(); receiveDN(dn); });
 };
@@ -1337,10 +1345,17 @@ function storeLoad(A, t, items, tvs, loadedTo, m, after) {
         if (v.vehicle_id) await S.sb.from('vehicles').update({ status: 'on_trip' }).eq('id', v.vehicle_id);
         await logEvent({ pcode: t.project_no }, 'trip:dn', `${t.tr_no} — DN ${dn.dn_no} — ${v.plate} — ${ids.length}`);
         const left = items.filter(i => !tvs.some(x => (x.item_ids || []).includes(i.id))).length;
-        if (tvs.every(x => x.dn_id) && !left) { await S.sb.from('transport_requests').update({ status: 'departed', issued_at: nowIso(), load_by_name: myName() }).eq('id', t.id);
-          await notify(['installation', 'pm'], `🚚 ${t.tr_no} ${t.project_no}: ${tvs.length} ${L('دليفري نوت طلع — في الطريق', 'delivery notes issued — on the way')}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id }); }
-        else await notify(['installation'], `🚚 ${t.tr_no} ${t.project_no}: DN ${dn.dn_no} — ${v.plate}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id });
-        toast('✔ DN ' + dn.dn_no); printDN(dn); refreshInbox(); draw(); } catch (e) { fail(e); } });
+        const allOut = tvs.every(x => x.dn_id) && !left;
+        if (allOut) { await S.sb.from('transport_requests').update({ status: 'departed', issued_at: nowIso(), load_by_name: myName() }).eq('id', t.id);
+          await logEvent({ pcode: t.project_no }, 'trip:departed', `${t.tr_no} — ${L('التحميل خلص وكل الدليفري نوت طلعت', 'loading done, all delivery notes issued')} (${myName()})`);
+          await notify(['installation', 'pm', 'fleet'], `🚚 ${t.tr_no} ${t.project_no}: ${L('المخزن خلّص التحميل', 'the store finished loading')} — ${tvs.length} ${L('دليفري نوت طلع — الشحنة في الطريق', 'delivery notes issued — on the way')}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id }); }
+        else await notify(['installation', 'fleet'], `🚚 ${t.tr_no} ${t.project_no}: DN ${dn.dn_no} — ${v.plate} ${L('اتحملت وطلعت', 'loaded and left')}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id });
+        printDN(dn); refreshInbox();
+        // show the new state right away: the trip window reopens with the step ticked
+        m.close(); await openTrip(t.id, after);
+        if (allOut) modal({ title: '✔ ' + L('الشحنة خرجت', 'Shipment dispatched'), body: `<p>${L('التحميل خلص وكل الدليفري نوت طلعت.', 'Loading is done and all delivery notes are issued.')} <b class="ltr">${esc(t.tr_no)}</b></p><p class="muted">${L('اتبلغ مدير المشروع والتركيبات والحركة — الشحنة دلوقتي "في الطريق" ومستنية الاستلام في الموقع.', 'The PM, installation and fleet were notified — the shipment is now "on the way", waiting to be received at site.')}</p>` });
+        else toast(`✔ DN ${dn.dn_no} — ${L('كمّل العربيات الباقية', 'carry on with the other vehicles')}`);
+      } catch (e) { fail(e); } });
     $('#ld-defer', A)?.addEventListener('click', async () => { const fr2 = items.filter(i => !tvs.some(x => (x.item_ids || []).includes(i.id))); if (!(await confirmBox(`${fr2.length} ${L('بند هيترجع جاهز للشحن في طلب نقل جديد. تكمل؟', 'items go back to ready for a new request. Continue?')}`))) return;
       const keepIds = (t.item_ids || []).filter(x => !fr2.some(i => i.id === x)); const all = tvs.every(x => x.dn_id);
       await S.sb.from('transport_requests').update({ item_ids: keepIds, ...(all ? { status: 'departed', issued_at: nowIso(), load_by_name: myName() } : {}) }).eq('id', t.id);

@@ -356,7 +356,7 @@ receiveDN = async function (d) {
 // one shipping page per module — each department works from its own module
 async function pageShip(scope) {
   const trs = await fetchAll(() => S.sb.from('transport_requests').select('*').order('id', { ascending: false })).catch(() => []);
-  const mine = { fab: ['requested'], store: ['prod_ok'], fleet: ['store_ok', 'fleet'], inst: ['departed'] }[scope] || [];
+  const mine = { fab: ['requested'], store: ['prod_ok', 'loading'], fleet: ['store_ok', 'fleet'], inst: ['departed'] }[scope] || [];
   const show = { fab: () => true, store: t => t.status !== 'requested', fleet: t => !['requested', 'prod_ok'].includes(t.status), inst: t => ['departed', 'delivered', 'scheduled'].includes(t.status) }[scope] || (() => true);
   const rows = trs.filter(show).sort((a, b) => (mine.includes(b.status) - mine.includes(a.status)) || b.id - a.id);
   const ttl = { fab: L('طلبات الشحن — موافقة الإنتاج', 'Shipping requests — production approval'), store: L('أوامر الشحن — المخازن', 'Shipping orders — store'), fleet: L('طلبات النقل — الحركة', 'Transport requests — fleet'), inst: L('الشحنات للمواقع', 'Shipments to site') }[scope];
