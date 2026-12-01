@@ -323,7 +323,32 @@ function renderQuoteDocx(D) {
   const z = doc.getZip();
   Object.keys(z.files).filter(n => /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/.test(n)).forEach(n => {
     const x = z.file(n).asText(), y = x.replace(/<w:bookmarkStart\b[^>]*\/>/g, '').replace(/<w:bookmarkEnd\b[^>]*\/>/g, ''); if (y !== x) z.file(n, y); });
+  quoteFrameFix(z);
   return z.generate({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
+}
+// round 14: the page border (pgBorders, max 31pt from the page edge) ran through the letterhead banner and footer.
+// Replace it with a double-line rectangle in the default header, drawn between the banner (≈105pt) and the footer (≈59pt).
+function quoteFrameFix(z) {
+  const d = z.file('word/document.xml'); if (!d) return;
+  let dx = d.asText(); if (!/<w:pgBorders\b/.test(dx)) return;
+  const sect = dx.slice(dx.lastIndexOf('<w:sectPr'));
+  const rid = (sect.match(/<w:headerReference w:type="default" r:id="([^"]+)"/) || [])[1]; if (!rid) return;
+  const rels = z.file('word/_rels/document.xml.rels').asText();
+  const tgt = (rels.match(new RegExp('Id="' + rid + '"[^>]*Target="([^"]+)"')) || rels.match(new RegExp('Target="([^"]+)"[^>]*Id="' + rid + '"')) || [])[1]; if (!tgt) return;
+  const hn = 'word/' + tgt.replace(/^\/?word\//, ''), h = z.file(hn); if (!h) return;
+  const pw = +(sect.match(/<w:pgSz w:w="(\d+)"/) || [0, 11906])[1] / 20, ph = +(sect.match(/w:h="(\d+)"/) || [0, 16838])[1] / 20;
+  const E = pt => Math.round(pt * 12700), X = 15, TOP = 106, BOT = 62;
+  const w = pw - 2 * X, hh = ph - TOP - BOT;
+  const run = `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251640000" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${E(X)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${E(TOP)}</wp:posOffset></wp:positionV><wp:extent cx="${E(w)}" cy="${E(hh)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="90901" name="RAFCO Page Frame"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${E(w)}" cy="${E(hh)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="22225" cmpd="dbl"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:rect style="position:absolute;margin-left:${X}pt;margin-top:${TOP}pt;width:${w.toFixed(1)}pt;height:${hh.toFixed(1)}pt;z-index:-251640000;mso-position-horizontal-relative:page;mso-position-vertical-relative:page" filled="f" strokeweight="1.75pt"><v:stroke linestyle="thinThin"/></v:rect></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+  const hx = h.asText(), m = hx.match(/<w:p\b[^>]*>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?/); if (!m) return;
+  const i = m.index + m[0].length;
+  z.file(hn, hx.slice(0, i) + run + hx.slice(i));
+  // body text must start under the banner too (template top margin is 0 → text slid under the letterhead)
+  // the cover letter is padded with empty lines; drop two so the bigger top margin doesn't push "Attn:" to the next page
+  dx = dx.replace(/<w:p w14:paraId="(?:23731BB7|11FAF793)"[^>]*>(?:(?!<w:p\b)(?!<w:t[ >])[\s\S])*?<\/w:p>/g, '');
+  const cut = dx.lastIndexOf('<w:sectPr');
+  const tail = dx.slice(cut).replace(/<w:pgBorders\b[\s\S]*?<\/w:pgBorders>/g, '').replace(/(<w:pgMar\b[^>]*\bw:top=")(\d+)"/, (a, p1, v) => p1 + Math.max(+v, 2140) + '"');
+  z.file('word/document.xml', dx.slice(0, cut) + tail);
 }
 
 // ---------------- RAFCO AI: read the project files and fill the specs ----------------
