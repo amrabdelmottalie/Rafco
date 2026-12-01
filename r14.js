@@ -499,3 +499,25 @@ if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_d
   setTimeout(poll, 6000);
   setInterval(poll, 5 * 60 * 1000);
 })();
+
+// ======================================================================
+//  2.12.2 — a quotation released while Word could not convert has no PDF: make it now (desktop) when Sales sends or downloads it
+// ======================================================================
+async function ensureQuotePdf(r) {
+  const { data: d } = await S.sb.from('quote_docs').select('id,rev,docx_path,pdf_path').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
+  if (!d || d.pdf_path || !d.docx_path) return d;
+  if (!window.desktop?.docxToPdf) return d;
+  const st = toast(L('جاري تحويل الكوتيشن لـ PDF…', 'Making the quotation PDF…'));
+  try {
+    const { blob, name } = await getBlob(d.docx_path);
+    const pdfName = String(name || `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}`).replace(/^[a-z0-9]+_(?=RAFCO)/, '').replace(/\.docx$/i, '') + '.pdf';
+    const res = await window.desktop.docxToPdf(new Uint8Array(await blob.arrayBuffer()), pdfName);
+    if (res?.error) throw new Error(res.error);
+    const path = await putFile(r.pcode, 'quotation', pdfName, new Blob([res.pdf], { type: 'application/pdf' }));
+    await S.sb.from('quote_docs').update({ pdf_path: path }).eq('id', d.id);
+    return { ...d, pdf_path: path };
+  } catch (e) {
+    toast(L('Word مقدرش يحول الكوتيشن PDF: ', 'Word could not make the PDF: ') + (e.message || e), true); return d;
+  }
+}
+{ const base = sendToClient; sendToClient = async function (r) { await ensureQuotePdf(r); return base(r); }; }
