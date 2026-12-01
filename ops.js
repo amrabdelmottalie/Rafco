@@ -151,7 +151,8 @@ function stageControls(p, stage, o, pm) {
   if (!o) return `<button class="btn green" data-sc="start">▶ ${L('ابدأ المرحلة', 'Start this stage')}</button>`;
   const b = [];
   if (['issued', 'hold'].includes(o.status)) b.push(`<button class="btn green" data-sc="started">▶ ${L('تشتغل', 'Working')}</button>`);
-  if (['issued', 'started'].includes(o.status)) b.push(`<button class="btn ghost" data-sc="hold">⏸ ${L('هولد', 'Hold')}</button>`);
+  // design / detailing: the hold is per task (row), not on the whole stage
+  if (['issued', 'started'].includes(o.status) && !['design', 'detailing'].includes(stage)) b.push(`<button class="btn ghost" data-sc="hold">⏸ ${L('هولد', 'Hold')}</button>`);
   if (['issued', 'started', 'hold'].includes(o.status)) b.push(`<button class="btn red" data-sc="cancelled">✖ ${L('كنسل', 'Cancel')}</button>`);
   if (o.status === 'cancelled' || o.status === 'done') b.push(`<button class="btn ghost" data-sc="start">↻ ${L('أمر جديد', 'New order')}</button>`);
   else if (['design', 'detailing', 'fabrication'].includes(stage)) b.push(`<button class="btn ghost" data-sc="start">+ ${L('أمر فيز جديد', 'New phase order')}</button>`);
@@ -185,7 +186,11 @@ const JOB_ST = { unassigned: L('مستني توزيع من رئيس القسم',
   in_progress: L('جاري الشغل', 'In progress'), review: 'Issued for Review', returned: L('راجع للمهندس بكومنتات', 'Returned with comments'), released: 'Released — ' + L('جاهز يتبعت للعميل', 'ready to send to client'),
   sent: 'Released — Waiting for Client Approval', approved: L('معتمد', 'Approved'), code_c: 'Code C — ' + L('محتاج تعديل', 'revise & resubmit'), cancelled: L('ملغي', 'Cancelled') };
 const JOB_CLS = { unassigned: 'gray', assigned: 'ret', in_progress: 'ret', review: 'ret', returned: 'out', released: 'in', sent: 'in', approved: 'in', code_c: 'out', cancelled: 'out' };
-const jobPill = j => `<span class="pill ${JOB_CLS[j.status]}">${esc(j.status === 'approved' ? 'Code ' + j.client_code + (j.client_code === 'B' ? ' — ' + L('معتمد بملاحظات', 'approved with comments') : ' — ' + L('معتمد', 'approved')) : JOB_ST[j.status])}</span>`;
+const JOB_LIVE = ['unassigned', 'assigned', 'in_progress', 'returned', 'review', 'code_c'];
+const jobPill = j => {
+  if (j.pm_hold && JOB_LIVE.includes(j.status)) return `<span class="pill out" title="${esc((j.pm_held_by_name || '') + ' ' + String(j.pm_held_at || '').slice(0, 10))}">⏸ ${L('هولد من مدير المشروع', 'On hold (PM)')}${j.pm_hold_reason ? ' — ' + esc(j.pm_hold_reason) : ''}</span>`;
+  if (j.work_state === 'paused' && ['in_progress', 'returned'].includes(j.status)) return `<span class="pill out">⏸ ${L('متوقف', 'Paused')}${j.pause_reason ? ' — ' + esc(j.pause_reason) : ''}</span>`;
+  return `<span class="pill ${JOB_CLS[j.status]}">${esc(j.status === 'approved' ? 'Code ' + j.client_code + (j.client_code === 'B' ? ' — ' + L('معتمد بملاحظات', 'approved with comments') : ' — ' + L('معتمد', 'approved')) : JOB_ST[j.status])}</span>`; };
 function pmJobs(el, p, stage, jobs, after) {
   const pm = can.pm();
   jobs = jobs.slice().sort((a, b) => (a.phase || 1) - (b.phase || 1) || b.id - a.id);
@@ -193,6 +198,7 @@ function pmJobs(el, p, stage, jobs, after) {
     <th>${L('أُصدر', 'Released')}</th><th>${L('اتبعت للعميل', 'Sent')}</th><th></th></tr></thead><tbody>${jobs.map((j, i) => `<tr><td class="ltr"><b>P${j.phase || 1}</b></td><td class="ltr"><b>Rev${revS(j.rev)}</b></td><td>${jobPill(j)}</td><td>${esc(j.assignee_name || '—')}</td>
     <td class="num">${fmt(j.est_hours || 0)} / ${fmt(j.actual_hours || 0)}</td><td class="num">${esc(String(j.released_at || '').slice(0, 10))}</td><td class="num">${esc(String(j.sent_at || '').slice(0, 10))}</td>
     <td style="white-space:nowrap"><button class="btn ghost sm" data-jf="${i}">${L('الملفات', 'Files')}</button>
+      ${pm && JOB_LIVE.includes(j.status) ? (j.pm_hold ? `<button class="btn green sm" data-jh="${i}">▶ ${L('فك الهولد', 'Unhold')}</button>` : `<button class="btn ghost sm" data-jh="${i}">⏸ ${L('هولد', 'Hold')}</button>`) : ''}
       ${pm && j.status === 'released' ? `<button class="btn green sm" data-js="${i}">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>` : ''}
       ${pm && j.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'} sm" data-jc="${i}:${c}">Code ${c}</button>`).join(' ') : ''}
       ${pm && j.status === 'approved' && j.client_code === 'B' ? `<button class="btn green sm" data-jc="${i}:A">${L('وصل Code A', 'Code A received')}</button>` : ''}</td></tr>
@@ -205,6 +211,27 @@ function pmJobs(el, p, stage, jobs, after) {
     const { error } = await S.sb.from('eng_jobs').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', j.id); if (error) return fail(error);
     await logEvent({ pcode: p.project_no }, 'order:' + stage + ':sent', 'Rev' + revS(j.rev)); after(); });
   $$('[data-jc]', el).forEach(b => b.onclick = () => { const [i, c] = b.dataset.jc.split(':'); clientCode(p, stage, jobs[Number(i)], c, after); });
+  $$('[data-jh]', el).forEach(b => b.onclick = () => pmHoldJob(p, stage, jobs[Number(b.dataset.jh)], after));
+}
+// the PM puts ONE task (phase / rev row) on hold: the timer stops, the engineer can't restart it, the status shows "On hold"
+async function pmHoldJob(p, stage, j, after) {
+  const { data: f } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).single(); if (f) j = f;
+  const tag = `${p.project_no} ${L(STAGES[stage].ar, STAGES[stage].en)} P${j.phase || 1} Rev${revS(j.rev)}`;
+  const to = [...new Set(['dept:' + stage, j.assignee ? 'user:' + j.assignee : null].filter(Boolean))];
+  if (!j.pm_hold) {
+    const r = await prompt2(L('سبب الهولد (إجباري)', 'Hold reason (required)'), ''); if (r === null) return; if (!r.trim()) return toast(L('سبب الهولد إجباري', 'The hold reason is required'), true);
+    const patch = { pm_hold: true, pm_hold_reason: r.trim(), pm_held_by_name: myName(), pm_held_at: new Date().toISOString() };
+    if (j.work_state === 'running') Object.assign(patch, { work_state: 'paused', work_secs: nz(j.work_secs) + (j.seg_start && typeof workSecs === 'function' ? workSecs(j.seg_start, new Date()) : 0), seg_start: null, pause_reason: 'PM hold — ' + r.trim() });
+    const { error } = await S.sb.from('eng_jobs').update(patch).eq('id', j.id); if (error) return fail(error);
+    await logEvent({ pcode: p.project_no }, 'hold:' + stage, `P${j.phase || 1} Rev${revS(j.rev)} — ${r.trim()}`);
+    await notify(to, `⏸ ${tag}: ${L('مدير المشروع عمل هولد على الشغلانة دي — وقّف الشغل', 'the PM put this task on hold — stop work')} — ${r.trim()}`, { project_no: p.project_no, kind: 'eng' });
+  } else {
+    if (!(await confirmBox(L('فك الهولد عن الشغلانة دي؟ المهندس هيقدر يكمّل.', 'Lift the hold on this task? The engineer can carry on.')))) return;
+    const { error } = await S.sb.from('eng_jobs').update({ pm_hold: false, pm_hold_reason: null }).eq('id', j.id); if (error) return fail(error);
+    await logEvent({ pcode: p.project_no }, 'unhold:' + stage, `P${j.phase || 1} Rev${revS(j.rev)}`);
+    await notify(to, `▶ ${tag}: ${L('الهولد اتشال — كمّلوا', 'the hold was lifted — carry on')}`, { project_no: p.project_no, kind: 'eng' });
+  }
+  refreshInbox(); after();
 }
 function clientCode(p, stage, j, code, after) {
   const m = modal({ title: `Code ${code} — ${p.project_no} ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`,

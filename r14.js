@@ -521,3 +521,15 @@ async function ensureQuotePdf(r) {
   }
 }
 { const base = sendToClient; sendToClient = async function (r) { await ensureQuotePdf(r); return base(r); }; }
+
+// ======================================================================
+//  2.12.3 — a task the PM put on hold: no timer start / resume for the engineer or the department head until the PM lifts it
+// ======================================================================
+{ const base = openJob; openJob = async function (j, stage) {
+    await base(j, stage);
+    const { data: f } = await S.sb.from('eng_jobs').select('pm_hold,pm_hold_reason,pm_held_by_name,pm_held_at').eq('id', j.id).maybeSingle();
+    if (!f?.pm_hold) return;
+    const { body, foot } = lastModal(); if (!body || !foot) return;
+    ['#jt-go', '#jt-res', '#jt-back', '#oj-acc', '#jt-fin'].forEach(s => $(s, foot)?.remove());
+    body.insertAdjacentHTML('afterbegin', `<div class="msg err">⏸ ${L('مدير المشروع عامل هولد على الشغلانة دي — الشغل واقف لحد ما يفك الهولد', 'The PM put this task on hold — work stops until the hold is lifted')}${f.pm_hold_reason ? ': <b>' + esc(f.pm_hold_reason) + '</b>' : ''} <span class="muted">(${esc(f.pm_held_by_name || '')} ${esc(String(f.pm_held_at || '').slice(0, 10))})</span></div>`);
+  }; }
