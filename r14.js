@@ -533,3 +533,33 @@ async function ensureQuotePdf(r) {
     ['#jt-go', '#jt-res', '#jt-back', '#oj-acc', '#jt-fin'].forEach(s => $(s, foot)?.remove());
     body.insertAdjacentHTML('afterbegin', `<div class="msg err">⏸ ${L('مدير المشروع عامل هولد على الشغلانة دي — الشغل واقف لحد ما يفك الهولد', 'The PM put this task on hold — work stops until the hold is lifted')}${f.pm_hold_reason ? ': <b>' + esc(f.pm_hold_reason) + '</b>' : ''} <span class="muted">(${esc(f.pm_held_by_name || '')} ${esc(String(f.pm_held_at || '').slice(0, 10))})</span></div>`);
   }; }
+
+// ======================================================================
+//  2.12.4 — fabrication (assembly): a stage can only be done when the stage right before it is DONE and has QC OK
+//  (the old rule let a piece skip a stage that was not done yet). N/A stages are skipped over.
+// ======================================================================
+{ const ORDER = ['st_fab', 'st_weld', 'st_blast', 'st_paint'];
+  const base = setStage; setStage = async function (o) {
+    if (o?.dept === 'fabrication' && o.val === 'yes' && ORDER.indexOf(o.stage) > 0 && o.items?.length) {
+      const { data: fresh, error } = await S.sb.from('fab_items').select('id,mark,piece_no,qc,st_fab,st_weld,st_blast,st_paint').in('id', o.items.map(i => i.id));
+      if (error) { fail(error); return false; }
+      const why = { notdone: [], wait: [], rej: [] };
+      for (const i of fresh || []) {
+        let p = ORDER.indexOf(o.stage) - 1; while (p >= 0 && i[ORDER[p]] === 'na') p--;
+        if (p < 0) continue; const pk = ORDER[p], q = (i.qc || {})[pk], tag = `${i.mark}-${i.piece_no || 1}`;
+        if (i[pk] !== 'yes') why.notdone.push(`${tag} (${STAGE_LBL(pk)})`);
+        else if (q?.st === 'rej') why.rej.push(`${tag} (${STAGE_LBL(pk)})`);
+        else if (q?.st !== 'ok') why.wait.push(`${tag} (${STAGE_LBL(pk)})`);
+      }
+      const n = why.notdone.length + why.wait.length + why.rej.length;
+      if (n) {
+        const part = (arr, t) => arr.length ? `<p><b>${t} (${arr.length}):</b> <span class="ltr">${esc(arr.slice(0, 15).join('، '))}${arr.length > 15 ? ' …' : ''}</span></p>` : '';
+        modal({ title: '⛔ ' + L('مينفعش تنقل للمرحلة دي', 'Cannot move to this stage'),
+          body: `<p>${L('أي قطعة لازم تكون خلّصت المرحلة اللي قبلها وأخدت QC OK عليها قبل ما تتنقل للمرحلة اللي بعدها.', 'Each piece must have finished the stage before it and got QC OK on it before it moves on.')}</p>
+            ${part(why.notdone, L('المرحلة اللي قبلها لسه ما خلصتش', 'Previous stage not done yet'))}${part(why.wait, L('مستنية QC OK على المرحلة اللي قبلها', 'Waiting for QC OK on the previous stage'))}${part(why.rej, L('مرفوضة من QC — لازم تتصلّح وتتفحص تاني', 'Rejected by QC — fix and re-inspect'))}
+            <p class="muted">${n === o.items.length ? '' : L('شيل القطع دي من التحديد وكمّل بالباقي.', 'Untick these pieces and carry on with the rest.')}</p>` });
+        return false;
+      }
+    }
+    return base(o);
+  }; }
