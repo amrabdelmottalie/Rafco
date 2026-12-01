@@ -30,7 +30,31 @@ async function fnFetch(qs, init = {}) {
   const cfg = await window.desktop.getConfig(); const { data } = await S.sb.auth.getSession();
   return fetch(`${cfg.supabaseUrl.replace(/\/+$/, '')}/functions/v1/drive-files?${qs}`, { ...init, headers: { ...(init.headers || {}), Authorization: 'Bearer ' + (data.session?.access_token || ''), apikey: cfg.supabaseKey } });
 }
+// round 12: big files go to the Drive in 4 MB parts (each part is its own short request, so nothing times out), with retries per part
+const DRIVE_CHUNK = 4 * 1024 * 1024;
+async function putFileChunked(pcode, folder, name, blob, onProg) {
+  const mime = blob.type || 'application/octet-stream', total = blob.size;
+  const st = await fnFetch('a=upstart', { method: 'POST', headers: { 'x-pcode': pcode, 'x-folder': folder, 'x-name': encodeURIComponent(name), 'x-size': String(total), 'x-mime': mime, 'x-job': S._job != null ? String(S._job) : '' } });
+  let sj = {}; try { sj = await st.json(); } catch (e) {} if (!st.ok || sj.error || !sj.session) throw new Error(name + ': ' + (sj.error || ('Drive ' + st.status)));
+  let start = 0;
+  while (start < total) {
+    const end = Math.min(start + DRIVE_CHUNK, total); let j = {}, ok = false, last = '';
+    for (let t = 0; t < 4 && !ok; t++) {
+      try {
+        const r = await fnFetch('a=upchunk', { method: 'POST', body: blob.slice(start, end), headers: { 'content-type': 'application/octet-stream', 'x-session': sj.session, 'x-start': String(start), 'x-total': String(total),
+          'x-pcode': pcode, 'x-folder': folder, 'x-name': encodeURIComponent(name), 'x-mime': mime, 'x-job': S._job != null ? String(S._job) : '' } });
+        j = await r.json().catch(() => ({})); ok = r.ok && !j.error; last = j.error || ('Drive ' + r.status);
+      } catch (e) { last = e.message; }
+      if (!ok) await new Promise(res => setTimeout(res, 1500 * (t + 1)));
+    }
+    if (!ok) throw new Error(name + ': ' + last);
+    if (j.path) return j.path;
+    start = j.next ?? end; if (onProg) onProg(start / total);
+  }
+  throw new Error(name + ': upload did not finish');
+}
 async function putFile(pcode, folder, name, blob) {
+  if (S.driveOn && (blob.size || 0) > DRIVE_CHUNK) return putFileChunked(pcode, folder, name, blob);
   if (S.driveOn) {
     const r = await fnFetch('a=upload', { method: 'POST', body: blob, headers: { 'content-type': blob.type || 'application/octet-stream', 'x-pcode': pcode, 'x-folder': folder, 'x-name': encodeURIComponent(name), 'x-size': String(blob.size || 0), 'x-job': S._job != null ? String(S._job) : '' } });
     let j = {}; try { j = await r.json(); } catch (e) {}
@@ -140,7 +164,7 @@ const newCharter = () => ({ wp: { steel: true, roof: true, wall: true }, scope: 
 const mmToM = v => { const n = Number(String(v || '').replace(/[^\d.]/g, '')); return n ? (n > 300 ? n / 1000 : n) : null; };
 
 async function editCharter(r) {
-  const isNew = !r || !r.id;   // round 11: a variation comes in as a new order with its number already chosen (P0009-V01)
+  let isNew = !r || !r.id;   // round 11: a variation comes in as a new order with its number already chosen (P0009-V01)
   r = r && r.id ? r : { charter: newCharter(), received_date: today(), ...(r || {}) };
   const C = { ...newCharter(), ...(r.charter || {}) }; if (!C.buildings?.length) C.buildings = newCharter().buildings;
   S.page = 'rfqs'; buildNav();
@@ -200,13 +224,17 @@ async function editCharter(r) {
     if (!d.client_id) miss.push('The Client'); if (!d.project_name) miss.push('Project Name'); if (!d.location) miss.push('Project Location');
     C.buildings.forEach(b => { if (!b.name) miss.push('Building name'); });
     if (miss.length) return toast(L('مطلوب: ', 'Required: ') + miss.join('، '), true);
-    $('#ch-save').disabled = true;
+    if (save._busy) return; save._busy = true;
+    $('#ch-save').disabled = true; const wasNew = isNew;
     try {
       let row;
       if (isNew) {
-        const { data, error } = await S.sb.from('rfqs').insert({ ...d, ...(r.var_of ? { var_of: r.var_of, var_no: r.var_no, pcode: r.pcode, job_no: r.pcode } : {}), status: 'new' }).select().single();
+        let { data, error } = await S.sb.from('rfqs').insert({ ...d, ...(r.var_of ? { var_of: r.var_of, var_no: r.var_no, pcode: r.pcode, job_no: r.pcode } : {}), status: 'new' }).select().single();
+        if (error && r.var_of && /duplicate|unique/i.test(error.message || '')) {   // round 12: the variation was already saved (first click) → update it instead
+          ({ data, error } = await S.sb.from('rfqs').update(d).eq('pcode', r.pcode).select().single());
+        }
         if (error) throw error;
-        row = data;
+        row = data; isNew = false; r = { ...(r || {}), ...row };   // a second click now updates, never inserts again
       } else {
         const { data, error } = await S.sb.from('rfqs').update(d).eq('id', r.id).select().single(); if (error) throw error; row = data;
       }
@@ -218,12 +246,16 @@ async function editCharter(r) {
         const o = old.find(x => x.name === b.name);
         const { error } = o ? await S.sb.from('est_buildings').update(rec).eq('id', o.id) : await S.sb.from('est_buildings').insert(rec); if (error) throw error;
       }
-      { const fs = [...($('#q-files')?.files || []), ...($('#q-dir')?.files || [])]; if (fs.length) { toast(L('جاري رفع الملفات…', 'Uploading files…')); await attachFiles(row.pcode, 'rfq', fs, { kind: 'client' }); }
-        const bq = $('#q-boq')?.files[0]; if (bq) { await attachFiles(row.pcode, 'rfq', [bq], { kind: 'boq' }); if (typeof boqRead === 'function') boqRead(row, bq); } }
-      if (typeof miscAfterSave === 'function') await miscAfterSave(row, C);
-      toast(isNew ? `${L('تم إنشاء الأوردر', 'Order created')} ${row.pcode} — ${L('اتبعت للاستيميشن', 'sent to Estimation')}` : L('تم الحفظ', 'Saved'));
-      openRfq(row.id, 'info');
-    } catch (e) { fail(e); $('#ch-save').disabled = false; }
+      // round 12: files upload one by one (big files in parts); a failed file never blocks the order
+      const bad = [];
+      { const fs = [...($('#q-files')?.files || []), ...($('#q-dir')?.files || [])];
+        if (fs.length) { const res = await attachFilesSafe(row.pcode, 'rfq', fs, { kind: 'client' }); bad.push(...res.failed); }
+        const bq = $('#q-boq')?.files[0]; if (bq) { const res = await attachFilesSafe(row.pcode, 'rfq', [bq], { kind: 'boq' }); bad.push(...res.failed); if (!res.failed.length && typeof boqRead === 'function') boqRead(row, bq); } }
+      try { if (typeof miscAfterSave === 'function') await miscAfterSave(row, C); } catch (e) { bad.push({ name: L('رسومات البنود المتنوعة', 'Misc. item drawings'), error: e.message }); }
+      toast(wasNew ? `${L('تم إنشاء الأوردر', 'Order created')} ${row.pcode} — ${L('اتبعت للاستيميشن', 'sent to Estimation')}` : L('تم الحفظ', 'Saved'));
+      await openRfq(row.id, 'info');
+      if (bad.length) uploadFailedBox(row.pcode, 'rfq', bad);
+    } catch (e) { fail(e); const b = $('#ch-save'); if (b) b.disabled = false; } finally { save._busy = false; }
   }
   draw();
 }

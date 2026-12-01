@@ -35,6 +35,26 @@ async function attachFiles(pcode, folder, files, extra = {}) {
   }
   return out;
 }
+// round 12: upload many files, keep going when one fails; returns { ok:[names], failed:[{name,error,file}] }
+async function attachFilesSafe(pcode, folder, files, extra = {}) {
+  const ok = [], failed = [], list = [...files], box = document.createElement('div');
+  box.className = 'up-prog'; document.body.appendChild(box);
+  try {
+    for (const [i, f] of list.entries()) {
+      const nm = f._rel || f.webkitRelativePath || f.name;
+      box.innerHTML = `⏫ ${L('رفع الملفات', 'Uploading')} ${i + 1} / ${list.length}<br><span class="ltr">${esc(nm)}</span> <span class="muted">${(f.size / 1048576).toFixed(1)} MB</span>`;
+      try { await attachFiles(pcode, folder, [f], extra); ok.push(nm); } catch (e) { failed.push({ name: nm, error: e.message, file: f }); }
+    }
+  } finally { box.remove(); }
+  return { ok, failed };
+}
+function uploadFailedBox(pcode, folder, bad, extra = { kind: 'client' }) {
+  const m = modal({ title: L('⚠ ملفات ما اترفعتش', '⚠ Files not uploaded'), body: `<div class="msg warn">${L('الأوردر اتحفظ. الملفات دي بس ما اترفعتش:', 'The order is saved. Only these files failed:')}</div>
+    <ul class="ltr">${bad.map(b => `<li><b>${esc(b.name)}</b> <span class="muted">— ${esc(String(b.error || '').slice(0, 120))}</span></li>`).join('')}</ul>`,
+    foot: `${bad.some(b => b.file) ? `<button class="btn green" id="uf-retry">${L('🔁 رفع تاني', '🔁 Retry')}</button>` : ''}<button class="btn ghost" id="uf-x">${L('بعدين', 'Later')}</button>` });
+  $('#uf-x', m.el).onclick = () => m.close();
+  const rt = $('#uf-retry', m.el); if (rt) rt.onclick = async () => { m.close(); const res = await attachFilesSafe(pcode, folder, bad.filter(b => b.file).map(b => b.file), extra); if (res.failed.length) uploadFailedBox(pcode, folder, res.failed, extra); else toast(L('تم رفع كل الملفات', 'All files uploaded')); };
+}
 const fileRef = row => String(row.drive_id).startsWith('sb:') ? row.drive_id.slice(3) : 'gdrive:' + row.drive_id;
 const KIND_AR = { model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', submission: L('ملفات التسليم', 'Submission'),
   client_comments: L('ملاحظات العميل', 'Client comments'), approval: L('ملف الاعتماد', 'Approval'), invoice: L('فاتورة', 'Invoice'), dn: L('إشعار تسليم', 'Delivery note'), signed_dn: L('إشعار تسليم موقّع', 'Signed DN') };

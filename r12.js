@@ -102,6 +102,13 @@ const SUB_PILL = s => s === 'pending' ? `<span class="pill ret">${L('مستني 
 // ======================================================================
 //  P2. PO payment-terms lines (% + condition, total 100 %) and several supplier invoices per PO while it is open
 // ======================================================================
+// round 12: when each instalment becomes due (event + days, or a fixed date); old terms are read from their text
+const TERM_ON = { po: L('اعتماد أمر الشراء (مقدم)', 'PO approval (advance)'), receipt: L('الاستلام في المخزن / الموقع', 'Receipt in store / site'), invoice: L('فاتورة المورد', 'Supplier invoice'), date: L('تاريخ محدد', 'Fixed date') };
+function termOn(t) {
+  const tx = String(t?.text || ''); const dm = tx.match(/(\d+)\s*(?:days?|يوم)/i);
+  const on = t?.on || (/advance|down\s*pay|مقدم/i.test(tx) ? 'po' : /deliver|receipt|arrival|توريد|استلام|وصول/i.test(tx) ? 'receipt' : 'invoice');
+  return { on, days: t?.days != null ? Number(t.days) || 0 : dm ? Number(dm[1]) : 0, date: t?.date || null };
+}
 const termsSum = t => (t || []).reduce((a, x) => a + nz(x.pct), 0);
 const PI_ST = { pending: [L('عند الحسابات للمراجعة', 'With accounts for review'), 'ret'], approved: [L('معتمدة', 'Approved'), 'in'], rejected: [L('مرفوضة', 'Rejected'), 'out'] };
 async function poInvoicesBox(p) {
@@ -125,17 +132,22 @@ async function poInvoicesBox(p) {
   if ($('#pi-add', card)) $('#pi-add', card).onclick = () => addPoInvoice(p, T, invs);
 }
 function payTermsEditor(el, T) {
-  const draw = () => { el.innerHTML = `<table class="lines"><thead><tr><th style="width:80px">%</th><th>${L('الشرط / الوصف', 'Condition / description')}</th><th></th></tr></thead><tbody>
-      ${T.map((t, i) => `<tr><td><input class="ltr" data-tp="${i}" value="${esc(t.pct ?? '')}"></td><td><input dir="auto" data-tt="${i}" value="${esc(t.text || '')}" placeholder="${L('مثلاً: 10% Advance / 30% on delivery of 50%', 'e.g. 10% Advance / 30% on delivery of 50%')}"></td><td><span class="x" data-tx="${i}">✕</span></td></tr>`).join('')}</tbody></table>
+  const draw = () => { el.innerHTML = `<table class="lines"><thead><tr><th style="width:80px">%</th><th>${L('الشرط / الوصف', 'Condition / description')}</th><th style="width:170px">${L('بيستحق عند', 'Due on')}</th><th style="width:150px">${L('بعد كام يوم / التاريخ', 'Days after / date')}</th><th></th></tr></thead><tbody>
+      ${T.map((t, i) => `<tr><td><input class="ltr" data-tp="${i}" value="${esc(t.pct ?? '')}"></td><td><input dir="auto" data-tt="${i}" value="${esc(t.text || '')}" placeholder="${L('مثلاً: 10% Advance / 30% on delivery of 50%', 'e.g. 10% Advance / 30% on delivery of 50%')}"></td>
+        <td><select data-ton="${i}">${Object.entries(TERM_ON).map(([k, v]) => `<option value="${k}" ${termOn(t).on === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+        <td>${termOn(t).on === 'date' ? `<input type="date" data-tdt="${i}" value="${esc(t.date || '')}">` : `<input type="number" min="0" class="ltr" data-tdy="${i}" value="${termOn(t).days}" title="${L('عدد الأيام بعد الحدث', 'Days after the event')}">`}</td><td><span class="x" data-tx="${i}">✕</span></td></tr>`).join('')}</tbody></table>
     <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn ghost sm" type="button" id="tp-add">+ Add line</button><button class="btn ghost sm" type="button" id="tp-n30">Net 30</button><button class="btn ghost sm" type="button" id="tp-adv">100% Advance</button>
       <div class="grow"></div><b id="tp-sum"></b></div>`;
     const sum = () => { const s = termsSum(T); $('#tp-sum', el).innerHTML = `${L('المجموع', 'Total')}: <span class="${Math.abs(s - 100) < 0.01 ? 'pos' : 'neg'}">${fmt(s, 2)}%</span>`; };
     $$('[data-tp]', el).forEach(i => i.oninput = () => { T[i.dataset.tp].pct = Number(i.value) || 0; sum(); });
     $$('[data-tt]', el).forEach(i => i.oninput = () => { T[i.dataset.tt].text = i.value; });
     $$('[data-tx]', el).forEach(x => x.onclick = () => { T.splice(Number(x.dataset.tx), 1); draw(); });
+    $$('[data-ton]', el).forEach(x => x.onchange = () => { const t = T[x.dataset.ton]; const o = termOn(t); t.on = x.value; t.days = o.days; draw(); });
+    $$('[data-tdy]', el).forEach(x => x.oninput = () => { const t = T[x.dataset.tdy]; t.on = termOn(t).on; t.days = Number(x.value) || 0; });
+    $$('[data-tdt]', el).forEach(x => x.onchange = () => { const t = T[x.dataset.tdt]; t.on = 'date'; t.date = x.value; });
     $('#tp-add', el).onclick = () => { T.push({ pct: Math.max(0, 100 - termsSum(T)), text: '' }); draw(); };
-    $('#tp-n30', el).onclick = () => { T.splice(0, T.length, { pct: 100, text: 'Net 30 days from invoice' }); draw(); };
-    $('#tp-adv', el).onclick = () => { T.splice(0, T.length, { pct: 100, text: '100% Advance' }); draw(); };
+    $('#tp-n30', el).onclick = () => { T.splice(0, T.length, { pct: 100, text: 'Net 30 days from invoice', on: 'invoice', days: 30 }); draw(); };
+    $('#tp-adv', el).onclick = () => { T.splice(0, T.length, { pct: 100, text: '100% Advance', on: 'po', days: 0 }); draw(); };
     sum(); };
   draw();
 }

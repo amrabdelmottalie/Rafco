@@ -218,9 +218,9 @@ async function renderEstimation(B, r, blds) {
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
-    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', 'SUMMARY'], ['pricing', 'PRICING'], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
-    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else drawSheet('PRICING');
+    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else drawPricing();
     $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
     if (view !== 'boq') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
   }
@@ -261,6 +261,46 @@ async function renderEstimation(B, r, blds) {
     }
     $('#ew-body', B).innerHTML = html + '</tbody></table></div>';
     if ($('#ew-pan', B)) $('#ew-pan', B).onclick = () => { view = 'panels'; draw(); };
+    wireInputs(sh);
+  }
+  // round 12: native pricing screens (no Excel grid) — the same PRICING cells, shown as cards with icons
+  function drawPricing() {
+    const sh = 'PRICING', IN = EST_INPUTS.PRICING, dvs = EST_TEMPLATE.dv.PRICING || {};
+    const cell = (a1, k) => { const v = eng.get(sh, a1);
+      if (!IN.has(a1)) return `<b class="pv" data-v="${a1}">${fmtv(v)}</b>`;
+      const dv = dvs[a1]; if (dv) { const o = eng.list(dv.sheet, dv.range); const vs = v == null ? '' : String(v);
+        return `<select data-a="${a1}" ${ed ? '' : 'disabled'}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`; }
+      return `<input data-a="${a1}" class="num" value="${esc(v ?? '')}" ${ed ? '' : 'disabled'}>`; };
+    const fld = (a1, ar, en, unit) => `<div class="ef"><label>${esc(L(ar, en))}${unit ? ` <span class="muted">(${unit})</span>` : ''}</label>${cell(a1)}</div>`;
+    const card = (ico, ar, en, inner, wide) => `<div class="panel pcard ${wide ? 'wide' : ''}"><h4><span class="pico">${ico}</span> ${esc(L(ar, en))}</h4>${inner}</div>`;
+    const ITEMS = [[37, 'قطاعات مدرفلة', 'Rolled sections'], [38, 'قطاعات مجمعة (Built-up)', 'Built-up'], [39, 'مسامير وأنكور', 'Bolts & anchors'], [40, 'درابزين', 'Handrails'], [41, 'سلالم / متنوعات', 'Ladders / misc'],
+      [42, 'بيرلين وجيرت', 'Purlins & girts'], [43, 'جريتنج', 'Grating'], [44, 'شيكر بليت', 'Chequered plates'], [45, 'تغطية السقف', 'Roof cladding'], [46, 'تغطية الحوائط', 'Wall cladding'], [47, 'ميتال ديك', 'Metal deck']];
+    const showAll = !!S._prAll, num = a => Number(eng.get(sh, a)) || 0;
+    const rows = ITEMS.filter(([r]) => showAll || num('C' + r) > 0);
+    const nm = (r, ar, en) => { const a = eng.get(sh, 'A' + r); const sub = typeof a === 'string' && a && [41, 43, 45, 46].includes(r) ? a.replace(/^(ROOF|WALL) Cladding Type - /i, '') : '';
+      return esc(L(ar, en)) + (sub ? `<div class="muted ltr" style="font-size:11px;font-weight:400">${esc(sub.slice(0, 40))}</div>` : ''); };
+    const items = `<div class="tbl-wrap"><table class="erows ptab"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('سعر الخامة / طن', 'Material price / t')}</th><th>${L('ساعات تصنيع / طن', 'Fab. hours / t')}</th>
+        <th>${L('مستهلكات / طن', 'Consumables / t')}</th><th>${L('الدهان', 'Painting')}</th><th>${L('مكان النقل', 'Transport zone')}</th><th>${L('الخامة', 'Material')}</th><th>${L('التصنيع', 'Fabrication')}</th><th>${L('الدهان', 'Painting')}</th>
+        <th>${L('توريد + تصنيع', 'Supply + fab.')}</th><th>${L('التركيب', 'Erection')}</th></tr></thead><tbody>
+      ${rows.map(([r, ar, en]) => `<tr><td style="min-width:130px"><b>${nm(r, ar, en)}</b></td><td class="num">${cell('C' + r)}</td><td>${cell('B' + r)}</td><td>${IN.has('F' + r) ? cell('F' + r) : ''}</td><td>${IN.has('I' + r) ? cell('I' + r) : ''}</td>
+        <td>${IN.has('K' + r) ? cell('K' + r) : ''}</td><td>${cell('T' + r)}</td><td class="num">${cell('E' + r)}</td><td class="num">${cell('J' + r)}</td><td class="num">${cell('S' + r)}</td><td class="num">${cell('Y' + r)}</td><td class="num">${cell('Z' + r)}</td></tr>`).join('')
+        || `<tr><td colspan="12" class="muted">${L('مفيش كميات لسه — املا البيانات والكميات الأول', 'No quantities yet — fill Data & quantities first')}</td></tr>`}</tbody></table></div>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="pr-all" ${showAll ? 'checked' : ''}> ${L('اظهر كل البنود (حتى اللي كميتها صفر)', 'Show all items (incl. zero quantity)')}</label>`;
+    const fire = `<table class="erows mini"><thead><tr><th></th><th>1 hr</th><th>1.5 hr</th><th>2 hr</th></tr></thead><tbody>${[[15, 'تقيل', 'Heavy'], [16, 'متوسط', 'Medium'], [17, 'خفيف', 'Light']].map(([r, ar, en]) =>
+      `<tr><td>${L(ar, en)}</td><td>${cell('P' + r)}</td><td>${cell('Q' + r)}</td><td>${cell('R' + r)}</td></tr>`).join('')}</tbody></table>`;
+    $('#ew-body', B).innerHTML = `<div class="msg">${L('💡 الأسعار هنا للمشروع ده بس. اختار الدهان ومكان النقل لكل بند، والنتيجة بتتحسب فوراً.', '💡 Prices here apply to this project only. Pick painting and transport per item; totals update instantly.')}</div>
+      <div class="panels">
+        ${card('📦', 'البنود والأسعار', 'Items & prices', items, true)}
+        ${card('⚙️', 'إعدادات عامة', 'General', `<div class="efs">${fld('B12', 'نسبة الهالك', 'Scrap %', '0.05 = 5%')}${fld('G37', 'سعر ساعة التصنيع', 'Fabrication hour price', 'SAR')}${fld('Q22', 'المصاريف العمومية', 'Overhead', '0.135 = 13.5%')}${fld('Q23', 'نسبة الربح', 'Profit', '0.15 = 15%')}${fld('D59', 'العمولة', 'Commission', 'SAR')}</div>`)}
+        ${card('🎨', 'أسعار الدهان', 'Painting prices', `<div class="efs">${fld('J11', 'البرايمر / لتر', 'Primer / litre', 'SAR')}${fld('K11', 'تنر البرايمر', 'Primer thinner', 'SAR')}${fld('J12', 'الطبقة الوسطى / لتر', 'Intermediate / litre', 'SAR')}${fld('K12', 'تنر الوسطى', 'Intermediate thinner', 'SAR')}${fld('J13', 'الطبقة النهائية / لتر', 'Top coat / litre', 'SAR')}${fld('K13', 'تنر النهائية', 'Top coat thinner', 'SAR')}${fld('I16', 'مقاومة الحريق المطلوبة', 'Fire rating required')}</div>
+          <div class="muted" style="margin:8px 0 4px">${L('سعر دهان الحريق / طن', 'Fire-rated paint price / t')}</div>${fire}`)}
+        ${card('🚚', 'النقل', 'Transport', `<div class="efs">${fld('J21', 'نقلة حوالين الرياض', 'Trip around Riyadh', 'SAR')}${fld('J22', 'نقلة حوالين البحر الأحمر', 'Trip around Red Sea', 'SAR')}${fld('J23', 'نقلة حوالين الدمام', 'Trip around Dammam', 'SAR')}${fld('L21', 'أقصى حمولة للعربية', 'Max load per truck', 't')}</div>`)}
+        ${card('🏗', 'التركيب', 'Erection', `<div class="efs">${fld('V36', 'المعدات', 'Equipment')}${fld('I8', 'طن — شامل المعدات', 'Per ton incl. equipment', 'SAR')}${fld('J8', 'م² — شامل المعدات', 'Per m² incl. equipment', 'SAR')}${fld('I9', 'طن — بدون معدات', 'Per ton excl. equipment', 'SAR')}${fld('J9', 'م² — بدون معدات', 'Per m² excl. equipment', 'SAR')}</div>`)}
+        ${card('▦', 'أسعار الجريتنج / م²', 'Grating prices / m²', `<div class="efs">${fld('V24', 'Grating 50x3', 'Grating 50x3', 'SAR')}${fld('V25', 'Grating 30x3', 'Grating 30x3', 'SAR')}${fld('V26', 'Grating 30x5', 'Grating 30x5', 'SAR')}</div>`)}
+        ${card('🧾', 'الإجمالي', 'Totals', `<table class="erows mini"><tbody>${[51, 52, 53, 54, 55].filter(r => num('F' + r)).map(r => `<tr><td>${esc(String(eng.get(sh, 'A' + r) || '').replace(/^TOTAL PRICE FOR /i, ''))}</td><td class="num">${fmt(num('D' + r), 0)} / ${esc(r === 52 || r === 53 || r === 55 ? 'm²' : 't')}</td><td class="num"><b data-v="F${r}">${fmtv(eng.get(sh, 'F' + r))}</b></td></tr>`).join('')}
+          <tr class="t"><td>Total</td><td></td><td class="num"><b data-v="D56">${fmtv(eng.get(sh, 'D56'))}</b></td></tr><tr><td>VAT 15%</td><td></td><td class="num" data-v="D57">${fmtv(eng.get(sh, 'D57'))}</td></tr><tr class="g"><td>${L('الإجمالي شامل الضريبة', 'Total incl. VAT')}</td><td></td><td class="num"><b data-v="D58">${fmtv(eng.get(sh, 'D58'))}</b></td></tr></tbody></table>`)}
+      </div>`;
+    $('#pr-all', B).onchange = e => { S._prAll = e.target.checked; drawPricing(); const rs = $('.est-sum', B); if (!rs) $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`); };
     wireInputs(sh);
   }
   function open(e) { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); dirty = false; draw(); }

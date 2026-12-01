@@ -663,3 +663,33 @@ nav .spacer { flex: 1 0 8px; }
 .mp-h { padding: 14px 16px 6px; font-size: 15px; } .mp-ctx { padding: 0 16px 8px; color: #334155; font-size: 13px; } .mp-b { margin: 0 16px; padding: 12px; background: #f1f5f9; border-radius: 10px; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
 .mp-f { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; }
 .warn-card { border-inline-start: 5px solid #d97706; background: #fffaf0; }
+/* round 12: native pricing cards */
+.pcard h4 { display: flex; align-items: center; gap: 6px; }
+.pico { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: #eef2ff; font-size: 15px; }
+table.ptab td input, table.ptab td select { width: 100%; min-width: 70px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fffdf4; }
+table.ptab td select { min-width: 120px; }
+table.ptab .pv, table.erows.mini .pv { font-weight: 600; }
+table.erows.mini td { padding: 4px 6px; }
+table.erows.mini tr.t td, table.erows.mini tr.g td { border-top: 2px solid var(--line); font-weight: 700; }
+table.erows.mini tr.g td { color: var(--navy2); }
+.up-prog { position: fixed; bottom: 18px; left: 18px; z-index: 9999; background: #0f1e4a; color: #fff; padding: 10px 14px; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: 13px; max-width: 380px; }
+.up-prog .muted { color: #cbd5e1; }
+/* round 12: GPS — shipments on the road, live map */
+.roads { display: grid; gap: 8px; margin: 6px 0 12px; }
+.road { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+.road:hover { border-color: #93c5fd; }
+.road-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.road-eta { background: #eff6ff; color: #1e3a8a; border-radius: 999px; padding: 2px 10px; font-size: 12.5px; }
+.road-line { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; }
+.road-line .rp { font-size: 12px; white-space: nowrap; color: var(--muted); }
+.rl { position: relative; flex: 1; height: 8px; background: repeating-linear-gradient(90deg, #e2e8f0 0 14px, #cbd5e1 14px 22px); border-radius: 6px; }
+.rl-fill { position: absolute; inset-block: 0; inset-inline-start: 0; background: linear-gradient(90deg, #22c55e, #16a34a); border-radius: 6px; }
+[dir=rtl] .rl-fill { inset-inline-start: 0; }
+.rl-truck { position: absolute; top: -13px; transform: translateX(50%); font-size: 20px; line-height: 1; }
+[dir=ltr] .rl-truck { transform: translateX(-50%) scaleX(-1); }
+.rl-truck.go { animation: rl-bob .8s ease-in-out infinite alternate; }
+@keyframes rl-bob { from { margin-top: 0; } to { margin-top: -2px; } }
+.road-f { font-size: 12.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.road-alert .roads { margin-top: 8px; }
+.gp-map { height: 430px; border-radius: 12px; border: 1px solid var(--line); margin: 10px 0 14px; background: #eef2f7; }
+.sa-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
