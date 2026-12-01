@@ -1,0 +1,489 @@
+/* RAFCO ERP — Engineering: built-in "Estimate Weight Summary" workbook (same formulas as RAFCO's Excel) */
+'use strict';
+
+// ---------------- number to words (used by the workbook and the quotation) ----------------
+function numWords(n) {
+  n = Math.round(Number(n) || 0);
+  if (n === 0) return 'Zero';
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const t = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const h = x => { let s = ''; if (x >= 100) { s += a[Math.floor(x / 100)] + ' Hundred'; x %= 100; if (x) s += ' '; } if (x >= 20) { s += t[Math.floor(x / 10)]; if (x % 10) s += '-' + a[x % 10]; } else if (x) s += a[x]; return s; };
+  const parts = []; const units = [[1e9, 'Billion'], [1e6, 'Million'], [1e3, 'Thousand']];
+  for (const [v, w] of units) if (n >= v) { parts.push(h(Math.floor(n / v)) + ' ' + w); n %= v; }
+  if (n) parts.push(h(n));
+  return parts.join(', ');
+}
+
+// ---------------- engine ----------------
+const Est = (() => {
+  let reg = false;
+  function plugin() {
+    if (reg) return; reg = true;
+    class Words extends HyperFormula.FunctionPlugin { numbertowords(ast, state) { return this.runFunction(ast.args, state, this.metadata('NUMBERTOWORDS'), n => numWords(n)); } }
+    Words.implementedFunctions = { NUMBERTOWORDS: { method: 'numbertowords', parameters: [{ argumentType: HyperFormula.FunctionArgumentType.NUMBER }] } };
+    HyperFormula.registerFunctionPlugin(Words, { enGB: { NUMBERTOWORDS: 'NUMBERTOWORDS' } });
+  }
+  const colN = s => [...s].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const colL = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const parse = a1 => { const m = /^([A-Z]+)(\d+)$/.exec(a1); return { col: colN(m[1]), row: Number(m[2]) - 1 }; };
+  function create(overrides) {
+    plugin();
+    const T = EST_TEMPLATE;
+    const sheets = {}; for (const n of ['SUMMARY', 'PRICING']) sheets[n] = T.sheets[n].map(r => r.slice());
+    for (const [key, v] of Object.entries(overrides || {})) {
+      const [sh, a1] = key.split('!'); const p = parse(a1); const g = sheets[sh]; if (!g) continue;
+      while (g.length <= p.row) g.push([]); while (g[p.row].length <= p.col) g[p.row].push(null); g[p.row][p.col] = v;
+    }
+    const hf = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+    for (const n of ['SUMMARY', 'PRICING']) hf.addSheet(n);
+    const inline = [];
+    for (const nm of T.names) { try { hf.addNamedExpression(nm.name, '=' + nm.ref); } catch (e) { inline.push(nm); } }
+    for (const n of ['SUMMARY', 'PRICING']) {
+      for (const row of sheets[n]) for (let i = 0; i < row.length; i++) {
+        let v = row[i];
+        if (typeof v === 'string' && v[0] === '=') { for (const nm of inline) v = v.replace(new RegExp('(^|[^A-Za-z0-9_!$.])' + nm.name + '(?![A-Za-z0-9_(])', 'gi'), '$1' + nm.ref); row[i] = v; }
+      }
+      hf.setSheetContent(hf.getSheetId(n), sheets[n]);
+    }
+    const sid = n => hf.getSheetId(n);
+    const api = {
+      hf, colL, parse,
+      get(sh, a1) { const p = parse(a1); const v = hf.getCellValue({ sheet: sid(sh), row: p.row, col: p.col }); return v && typeof v === 'object' && 'type' in v ? null : v; },
+      raw(sh, a1) { const p = parse(a1); return hf.getCellSerialized({ sheet: sid(sh), row: p.row, col: p.col }); },
+      isFormula(sh, a1) { const p = parse(a1); return hf.doesCellHaveFormula({ sheet: sid(sh), row: p.row, col: p.col }); },
+      set(sh, a1, v) { const p = parse(a1); hf.setCellContents({ sheet: sid(sh), row: p.row, col: p.col }, [[v]]); },
+      list(sh, range) { const [a, b] = range.split(':'); const p = parse(a), q = parse(b); const out = [];
+        for (let r = p.row; r <= q.row; r++) for (let c = p.col; c <= q.col; c++) { const v = hf.getCellValue({ sheet: sid(sh), row: r, col: c }); if (v !== null && v !== '' && !(typeof v === 'object')) out.push(String(v)); }
+        return [...new Set(out)]; },
+      size(sh) { return hf.getSheetDimensions(sid(sh)); },
+      results() {
+        const g = (s, a) => api.get(s, a);
+        const line = r => ({ label: g('PRICING', 'B' + r), rate: g('PRICING', 'D' + r), qty: g('PRICING', 'E' + r), total: g('PRICING', 'F' + r) });
+        return {
+          weight_m2: g('SUMMARY', 'H9'), weight_type: g('SUMMARY', 'H10'), area: g('SUMMARY', 'B15'),
+          width: g('SUMMARY', 'B8'), length: g('SUMMARY', 'B9'), height: g('SUMMARY', 'B10'),
+          steel_t: g('SUMMARY', 'F35'), rods_t: g('SUMMARY', 'F42'), purlins_t: g('SUMMARY', 'F59'), bolts_t: g('SUMMARY', 'F65'),
+          roof_m2: g('SUMMARY', 'C70'), wall_m2: g('SUMMARY', 'C76'), flashing_t: g('SUMMARY', 'C81'),
+          supply: line(51), roof: line(52), wall: line(53), erection: line(54), deck: line(55),
+          total: g('PRICING', 'D56'), vat: g('PRICING', 'D57'), grand: g('PRICING', 'D58'),
+          tonnage: g('PRICING', 'E51'), roof_type: g('SUMMARY', 'B16'), wall_type: g('SUMMARY', 'B17')
+        };
+      }
+    };
+    return api;
+  }
+  return { create, colN, colL, parse };
+})();
+
+// keys of all input cells the user may change
+let EST_INPUTS = null;
+async function needEstLibs() {
+  await loadScript('hyperformula.full.min.js');
+  if (!window.EST_TEMPLATE) { // RAFCO rates are private: kept in the database, not in the public update files
+    const { data, error } = await S.sb.from('app_settings').select('value').eq('key', 'est_template').maybeSingle();
+    if (error) throw error; if (!data) throw new Error('شيت الاستيميشن مش متحمل على السيرفر');
+    window.EST_TEMPLATE = data.value;
+  }
+  if (!EST_INPUTS) EST_INPUTS = { SUMMARY: new Set(EST_TEMPLATE.inputs.SUMMARY), PRICING: new Set(EST_TEMPLATE.inputs.PRICING) };
+}
+
+// ---------------- Engineering > Estimation list ----------------
+PAGES.estim = { t: 'الاستيميشن والكوتيشن', ico: '∑', r: () => pageEstimList(), g: 'eng' };
+{ const d = PAGES.design, t = PAGES.detailing; delete PAGES.design; delete PAGES.detailing; Object.assign(PAGES, { design: d, detailing: t }); }
+
+// ---------------- Engineering > Estimation: inbox of orders ----------------
+async function pageEstimList() {
+  const rows = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
+  const box = (st, t, cls) => { const rs = rows.filter(r => st.includes(r.status)); return `<div class="kpi ${cls || ''}" data-st="${st.join(',')}" style="cursor:pointer"><div class="v">${rs.length}</div><div class="l">${t}</div></div>`; };
+  $('#page').innerHTML = `<div class="page-head"><h1>الاستيميشن والكوتيشن</h1><div class="grow"></div><span class="muted">${L('الأوردرات الجديدة بتيجي من المبيعات بس', 'New orders come from Sales only')}</span></div>
+    <div class="kpis">${box(['new'], 'أوردرات جديدة محتاجة تسعير', 'hot')}${box(['estimating'], 'جاري التسعير')}${box(['quote_ready'], 'عروض جاهزة عند السيلز')}
+      ${box(['quoted', 'revised'], 'عروض عند العميل')}${box(['client_approved', 'contract_review', 'won'], 'موافقات / مشاريع')}</div>
+    <div class="filters"><div><label>الحالة</label><select id="es-st"><option value="new,estimating">محتاج تسعير</option><option value="open">المفتوحة</option><option value="">الكل</option></select></div><div><label>بحث</label><input type="search" id="es-q"></div></div>
+    <div id="es-grid"></div>`;
+  const cols = [{ key: 'pcode', label: 'رقم المشروع', f: r => `<b class="ltr">${esc(r.pcode || '')}</b>` }, { key: 'created_by_name', label: 'أنشأه (السيلز)', f: r => esc(r.created_by_name || '') },
+    { key: 'client_name', label: 'العميل' }, { key: 'project_name', label: 'المشروع' }, { key: 'scope', label: 'النطاق' },
+    { key: 'due_date', label: 'موعد التسليم', f: r => `<span class="num ${r.due_date && r.due_date < today() && ['new', 'estimating'].includes(r.status) ? 'neg' : ''}">${esc(r.due_date || '')}</span>` },
+    { key: 'status', label: 'الحالة', f: r => stPill(r.status) + (nz(r.est_proposed) ? ' <span class="pill ret">✨ مقترح RAFCO AI</span>' : '') },
+    { key: 'est_count', label: 'مباني مسعّرة', num: true, sum: true }, { key: 'est_tons', label: 'الوزن t', num: true, sum: true }, { key: 'est_grand', label: 'السعر شامل الضريبة', num: true, sum: true }];
+  const g = grid($('#es-grid'), { cols, rows: [], onRow: r => { S.page = 'estim'; openRfq(r.id, 'est'); } });
+  const f = () => { const st = $('#es-st').value, q = $('#es-q').value.trim().toLowerCase();
+    g.set(rows.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : st.split(',').includes(r.status))) && (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name].some(v => String(v ?? '').toLowerCase().includes(q))))); };
+  $('#es-st').onchange = f; $('#es-q').oninput = f; f();
+  $$('.kpi[data-st]').forEach(k => k.onclick = () => { const o = [...$('#es-st').options].find(x => x.value === k.dataset.st); if (o) $('#es-st').value = k.dataset.st; else { $('#es-st').add(new Option(k.querySelector('.l').textContent, k.dataset.st)); $('#es-st').value = k.dataset.st; } f(); });
+}
+
+// ---------------- the estimate as panels (same cells & formulas as the Excel sheet) ----------------
+// field: [cell, Arabic label, English label (also what RAFCO AI reads), kind] — kind: n number, t text, s select (sheet list), o output
+const EST_PANELS = [
+  { t: 'بيانات المشروع', ico: '🗂', f: [['C6', 'اسم المشروع', 'Project name', 't'], ['C5', 'العميل', 'To (client)', 't'], ['C4', 'الموقع', 'Location', 's'], ['C2', 'رقم المشروع', 'Project number', 't'], ['C3', 'Rev', 'Rev', 'n'], ['C1', 'التاريخ', 'Date', 't']] },
+  { t: 'أبعاد المبنى', ico: '📐', f: [['B7', 'نوع المشروع', 'Project type', 's'], ['B18', 'نوع الخامة', 'Material type', 's'], ['B8', 'العرض m', 'Width (m)', 'n'], ['B9', 'الطول m', 'Length (m)', 'n'], ['B10', 'الارتفاع m', 'Eave height (m)', 'n'],
+    ['B11', 'ارتفاع حائط البلوك m', 'Block wall height (m)', 'n'], ['B12', 'عدد البايات', 'Number of bays', 'n'], ['H12', 'السعر شامل التركيب؟', 'Price includes erection?', 's'], ['H14', 'شامل التوريد؟', 'Includes supplying?', 's'],
+    ['H13', 'Safety wise?', 'Safety wise?', 's'], ['B13', 'عدد الأعمدة', 'Qty of columns', 'o'], ['B14', 'بايات التربيط', 'Braced bays', 'o'], ['B15', 'مساحة المبنى m²', 'Project area m2', 'o']] },
+  { t: 'الحديد الرئيسي', ico: '🏗', rows: { r: [22, 32], c: [['B', 'البند', 'item', 't'], ['C', 'kg/m أو kg', 'kg or kg/m', 'n'], ['D', 'العدد n', 'n', 'n'], ['E', 'الطول L', 'L (m)', 'n'], ['G', 'أعمدة/فريم', 'columns per frame', 'n'], ['F', 'الوزن kg', 'weight kg', 'o']] },
+    f: [['D33', 'عدد الاستراتس في الباي', 'Struts per bay', 'n'], ['E33', 'قطاع الاسترات', 'Strut section', 's'], ['E34', 'نسبة الوصلات', 'Connections %', 'n'], ['F35', 'إجمالي الحديد t', 'Total steel (t)', 'o']] },
+  { t: 'الرودز والتربيط', ico: '✖', rows: { r: [38, 41], c: [['B', 'البند', 'item', 'o'], ['C', 'القطر', 'diameter', 'n'], ['E', 'العدد/الطول', 'N', 'n'], ['F', 'الوزن kg', 'weight kg', 'o']] }, f: [['F42', 'إجمالي الرودز t', 'Total rods (t)', 'o']] },
+  { t: 'البيرلين والجيرت', ico: '═', rows: { r: [45, 58], c: [['B', 'القطاع', 'section', 's'], ['C', 'kg/m', 'kg/m', 'o'], ['D', 'العدد', 'n', 'n'], ['E', 'الطول m', 'L (m)', 'n'], ['F', 'الوزن kg', 'weight kg', 'o']], split: 52, splitT: ['بيرلين السقف (45–51)', 'جيرت الحوائط (52–58)'] },
+    f: [['F59', 'إجمالي البيرلين t', 'Total purlins (t)', 'o']] },
+  { t: 'المسامير والأنكور', ico: '🔩', f: [['E62', 'نسبة المسامير', 'Bolts % of steel', 'n'], ['C64', 'عدد الأعمدة', 'Qty of columns (anchors)', 'n'], ['D64', 'قطر الأنكور', 'Anchor dia', 'n'], ['E64', 'نوع القاعدة', 'Base type', 's'], ['F65', 'المسامير والأنكور t', 'Bolts & anchors (t)', 'o']] },
+  { t: 'التغطية', ico: '▦', f: [['B16', 'نوع تغطية السقف', 'Roof cladding type', 's'], ['C68', 'مساحة السقف m²', 'Roof area m2', 'n'], ['C69', 'خصم السقف m²', 'Roof reduction m2', 'n'], ['F68', 'الميل (1:x)', 'Slope rise', 'n'], ['H68', 'الميل x', 'Slope run', 'n'],
+    ['G69', 'نوع المبنى', 'Type of building', 's'], ['C70', 'صافي السقف m²', 'Net roof area', 'o'], ['B17', 'تغطية الحوائط الجانبية', 'Wall cladding type', 's'], ['C73', 'مساحة الحوائط الجانبية m²', 'Side wall area m2', 'n'],
+    ['B74', 'تغطية الحوائط الطرفية', 'End wall cladding type', 's'], ['C74', 'مساحة الحوائط الطرفية m²', 'End wall area m2', 'n'], ['C75', 'خصم الحوائط m²', 'Wall reduction m2', 'n'], ['C76', 'صافي الحوائط m²', 'Net wall area', 'o'],
+    ['B79', 'الجتر', 'Gutter', 's'], ['F79', 'خطوط الجتر', 'Gutter lines', 'n'], ['F80', 'عدد الأبواب والشبابيك', 'Doors & windows qty', 'n'], ['C81', 'الفلاشينج t', 'Flashing (t)', 'o']] },
+  { t: 'الميزانين', ico: '▤', f: [['C84', 'ميتال ديك m²', 'Metal deck area m2', 'n'], ['F84', 'سمك الديك mm', 'Deck thk', 's'], ['C85', 'شيكر بليت m²', 'Chequered plate m2', 'n'], ['F85', 'سمك الشيكر mm', 'Chequered thk', 's'],
+    ['B86', 'الجريتنج', 'Grating type', 's'], ['C86', 'جريتنج m²', 'Grating area m2', 'n'], ['H84', 'وزن الديك kg', 'Deck weight', 'o'], ['H85', 'وزن الشيكر kg', 'Chequered weight', 'o']] },
+  { t: 'سلالم ودرابزين', ico: '🪜', f: [['B89', 'نوع السلم البحري', 'Ladder type', 's'], ['C89', 'طول السلم m', 'Ladder length m', 'n'], ['B92', 'خامة الدرابزين', 'Handrail material', 's'], ['B93', 'نوع الدرابزين', 'Handrail type', 's'],
+    ['C92', 'طول الدرابزين m', 'Handrail length m', 'n'], ['C96', 'نوع السلم', 'Stair type', 's'], ['C105', 'عدد السلالم', 'Qty of staircases', 'n'], ['C97', 'طول السلم m', 'Stair length', 'n'], ['C98', 'عرض السلم m', 'Stair width', 'n'],
+    ['C99', 'قلبات لكل دور', 'Flights per floor', 's'], ['C100', 'عدد الأدوار', 'Floors', 'n'], ['C101', 'نوع الدرج', 'Type of steps', 's'], ['F103', 'سمك الدرج mm', 'Steps thk', 's'], ['C102', 'حديد السلالم t', 'Stair steel (t)', 'o']] }
+];
+function estSchema(eng) { // what RAFCO AI may fill (with the option lists of the choice cells)
+  const out = [], seen = {};
+  const add = (a1, label, k) => { const o = { cell: 'SUMMARY!' + a1, label, kind: k }; const dv = EST_TEMPLATE.dv.SUMMARY[a1];
+    if (k === 's' && dv) { const key = dv.sheet + dv.range; o.options = seen[key] ? 'same as ' + seen[key] : eng.list(dv.sheet, dv.range); if (!seen[key]) seen[key] = o.cell; } out.push(o); };
+  for (const p of EST_PANELS) {
+    for (const [c, , en, k] of p.f || []) if (k !== 'o') add(c, en, k);
+    if (p.rows) for (let r = p.rows.r[0]; r <= p.rows.r[1]; r++) for (const [col, , en, k] of p.rows.c) if (k !== 'o') add(col + r, `row ${r} ${en}`, k);
+  }
+  return out;
+}
+
+async function renderEstimation(B, r, blds) {
+  B.innerHTML = '<div class="loading">جاري تحميل شيت الاستيميشن…</div>';
+  await needEstLibs();
+  const ed = ['engineering', 'admin'].includes(S.profile.role) || (S.profile.role === 'sales' && ['new', 'estimating'].includes(r.status));
+  let ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building').order('id'));
+  const defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
+  let cur = null, eng = null, dirty = false, view = 'panels';
+  const client = (S.clients || []).find(c => c.id === r.client_id) || {};
+  const chB = (r.charter?.buildings || []);
+  function seed(bname) {
+    const b = (blds || []).find(x => x.name === bname) || {};
+    const T = EST_TEMPLATE, locs = T.sheets.SUMMARY.slice(21, 31).map(x => x[11]).filter(Boolean);
+    const loc = locs.find(l => String(r.location || '').toLowerCase().includes(String(l).toLowerCase()));
+    const s = { 'SUMMARY!C1': today(), 'SUMMARY!C2': r.pcode || r.job_no, 'SUMMARY!C3': 0, 'SUMMARY!C5': client.name || r.client_name || '', 'SUMMARY!C6': `${r.project_name || ''} - ${bname}` };
+    if (loc) s['SUMMARY!C4'] = loc;
+    if (b.width) s['SUMMARY!B8'] = Number(b.width); if (b.length) s['SUMMARY!B9'] = Number(b.length); if (b.eave_height) s['SUMMARY!B10'] = Number(b.eave_height);
+    return s;
+  }
+  const fmtv = v => { if (v === null || v === undefined || v === '') return ''; if (typeof v === 'number') return Math.abs(v) >= 1000 ? fmt(v, 0) : fmt(v, Math.abs(v) < 10 ? 3 : 2); return esc(v); };
+  const opts = a1 => { const dv = EST_TEMPLATE.dv.SUMMARY[a1]; return dv ? eng.list(dv.sheet, dv.range) : null; };
+  function fieldHtml(c, ar, k) {
+    const v = eng.get('SUMMARY', c);
+    if (k === 'o') return `<div class="ef out"><label>${esc(ar)}</label><b data-v="${c}">${fmtv(v)}</b></div>`;
+    const ro = ed && !['C1', 'C2', 'C3', 'C4', 'C5', 'C6'].includes(c) ? '' : 'disabled';   // round 10: fields from Sales are read-only
+    if (k === 's') { const o = opts(c) || []; const vs = v == null ? '' : String(v);
+      return `<div class="ef"><label>${esc(ar)}</label><select data-a="${c}" ${ro}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
+    return `<div class="ef"><label>${esc(ar)}</label><input data-a="${c}" class="${k === 'n' ? 'num' : ''}" value="${esc(v ?? '')}" ${ro}></div>`;
+  }
+  function rowsHtml(p) {
+    const { r: [a, b], c, split, splitT } = p.rows;
+    const head = `<tr>${c.map(x => `<th>${esc(x[1])}</th>`).join('')}</tr>`;
+    let body = '';
+    for (let i = a; i <= b; i++) {
+      if (split && (i === a || i === split)) body += `<tr class="grp"><td colspan="${c.length}">${esc(i === a ? splitT[0] : splitT[1])}</td></tr>`;
+      body += `<tr>${c.map(([col, , , k]) => { const a1 = col + i, v = eng.get('SUMMARY', a1);
+        if (k === 'o') return `<td class="num out" data-v="${a1}">${fmtv(v)}</td>`;
+        if (k === 's') { const o = opts(a1) || []; const vs = v == null ? '' : String(v); return `<td><select data-a="${a1}" ${ed ? '' : 'disabled'}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>`; }
+        return `<td><input data-a="${a1}" class="${k === 'n' ? 'num' : ''}" value="${esc(v ?? '')}" ${ed ? '' : 'disabled'}></td>`; }).join('')}</tr>`;
+    }
+    return `<table class="erows"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  }
+  function resultsHtml() {
+    const x = eng.results();
+    const lines = [x.supply, x.roof, x.wall, x.erection, x.deck].filter(l => nz(l.total));
+    return `<div class="res-card"><div class="res-big"><span>${fmt(x.tonnage, 2)}</span> t</div><div class="muted">${fmt(x.weight_m2, 1)} kg/m² — ${esc(x.weight_type || '')} — ${fmt(x.area, 0)} m²</div>
+      <table class="res">${lines.map(l => `<tr><td>${esc(String(l.label || '').replace('TOTAL PRICE FOR ', '').toLowerCase())}</td><td class="num">${money(l.total)}</td></tr>`).join('')}
+      ${x.total == null ? `<tr><td colspan="2" style="color:#fca5a5">⚠ ${L('السعر مش محسوب — في خانة ناقصة (غالباً نوع التغطية أو الخامة)', 'Price not computed — a choice is missing (usually cladding or material type)')}</td></tr>` : ''}
+      <tr class="t"><td>Total</td><td class="num">${money(x.total)}</td></tr><tr><td>VAT 15%</td><td class="num">${money(x.vat)}</td></tr><tr class="g"><td>Grand Total</td><td class="num">${money(x.grand)}</td></tr></table>
+      <div class="muted" style="font-size:11px;margin-top:6px">${fmt(x.steel_t, 2)} t ${L('حديد', 'steel')} • ${fmt(x.purlins_t, 2)} t ${L('بيرلين', 'purlins')} • ${fmt(x.rods_t, 2)} t ${L('رودز', 'rods')} • ${fmt(x.roof_m2, 0)} m² ${L('سقف', 'roof')} • ${fmt(x.wall_m2, 0)} m² ${L('حوائط', 'walls')}</div></div>`;
+  }
+  function draw() {
+    const prop = cur?.status === 'proposed' ? cur.proposal : null;
+    const allApproved = ests.length && ests.every(e => e.status === 'approved');
+    B.innerHTML = `<div class="est-top">
+        ${ests.map(e => `<button class="btn ${cur && cur.id === e.id ? '' : 'ghost'} sm" data-e="${e.id}">${esc(e.building)} ${e.status === 'approved' ? '✔' : e.status === 'proposed' ? '✨' : ''}</button>`).join('')}
+        ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
+
+        ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ موافق — جهّز الكوتيشن</button>` : ''}
+        ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
+        <span class="muted" id="ew-dirty"></span></div>
+      ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
+      ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ RAFCO AI اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
+          <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
+          ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
+          ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
+      ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
+    $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
+    if (ed) { $('#ew-add', B).onclick = addBuilding; aiPendingBanner(); }
+    if (!cur) return;
+    if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
+    if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
+    // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
+    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else drawPricing();
+    $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
+    if (view !== 'boq') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
+  }
+  function drawPanels(prop) {
+    const marked = new Set(Object.keys(prop?.inputs || {}).map(k => k.split('!')[1]));
+    $('#ew-body', B).innerHTML = `<div class="panels">${EST_PANELS.map(p => `<div class="panel ${p.rows ? 'wide' : ''}"><h4>${p.ico} ${esc(p.t)}</h4>
+        ${p.rows ? rowsHtml(p) : ''}<div class="efs">${(p.f || []).map(([c, ar, , k]) => fieldHtml(c, ar, k)).join('')}</div></div>`).join('')}</div>`;
+    $$('[data-a]', B).forEach(el => { if (marked.has(el.dataset.a)) el.classList.add('ai-mark'); });
+    wireInputs('SUMMARY');
+  }
+  function wireInputs(sh) {
+    $$('[data-a]', B).forEach(inp => inp.addEventListener('change', () => {
+      const a1 = inp.dataset.a; const v = inp.value.trim(); const num = v !== '' && !isNaN(Number(v)) ? Number(v) : v;
+      eng.set(sh, a1, num === '' ? null : num);
+      cur.inputs = { ...(cur.inputs || {}), [sh + '!' + a1]: num === '' ? null : num };
+      dirty = true; $('#ew-dirty', B).textContent = '● تعديلات غير محفوظة';
+      $$('[data-v]', B).forEach(td => { td.innerHTML = fmtv(eng.get(sh, td.dataset.v)); });
+      const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml();
+    }));
+  }
+  function drawSheet(sh) {
+    const T = EST_TEMPLATE, maxRow = T.sheets[sh].length, maxCol = sh === 'SUMMARY' ? 9 : Math.max(...T.sheets[sh].map(x => x.length), ...[...EST_INPUTS[sh]].map(a => Est.parse(a).col + 1));
+    const edit = ed;
+    let html = `<div style="margin-bottom:6px"><span class="link" id="ew-pan">← رجوع للوحات</span> ${sh === 'PRICING' ? '<span class="muted">— أسعار الوحدات (التعديل هنا للمشروع ده بس؛ "حفظ الأسعار كافتراضية" للمدير)</span>' : ''}</div>
+      <div class="tbl-wrap xl" style="max-height:calc(100vh - 330px)"><table class="xlsheet"><thead><tr><th></th>${Array.from({ length: maxCol }, (_, c) => `<th>${Est.colL(c)}</th>`).join('')}</tr></thead><tbody>`;
+    for (let r0 = 0; r0 < maxRow; r0++) {
+      const cells = []; let any = false;
+      for (let c = 0; c < maxCol; c++) {
+        const a1 = Est.colL(c) + (r0 + 1), isIn = EST_INPUTS[sh].has(a1), raw = (T.sheets[sh][r0] || [])[c];
+        if (isIn) { any = true; const dv = T.dv[sh]?.[a1]; const v = eng.get(sh, a1);
+          if (dv) { const o = eng.list(dv.sheet, dv.range); const vs = v == null ? '' : String(v);
+            cells.push(`<td class="in"><select data-a="${a1}" ${edit ? '' : 'disabled'}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>`);
+          } else cells.push(`<td class="in"><input data-a="${a1}" value="${esc(v ?? '')}" ${edit ? '' : 'disabled'}></td>`);
+        } else if (raw !== null && raw !== undefined && raw !== '') { any = true; cells.push(`<td class="${typeof raw === 'string' && raw[0] === '=' ? 'fx' : 'lbl'}" data-v="${a1}">${fmtv(eng.get(sh, a1))}</td>`); }
+        else cells.push('<td></td>');
+      }
+      if (any) html += `<tr><th>${r0 + 1}</th>${cells.join('')}</tr>`;
+    }
+    $('#ew-body', B).innerHTML = html + '</tbody></table></div>';
+    if ($('#ew-pan', B)) $('#ew-pan', B).onclick = () => { view = 'panels'; draw(); };
+    wireInputs(sh);
+  }
+  // round 12: native pricing screens (no Excel grid) — the same PRICING cells, shown as cards with icons
+  function drawPricing() {
+    const sh = 'PRICING', IN = EST_INPUTS.PRICING, dvs = EST_TEMPLATE.dv.PRICING || {};
+    const cell = (a1, k) => { const v = eng.get(sh, a1);
+      if (!IN.has(a1)) return `<b class="pv" data-v="${a1}">${fmtv(v)}</b>`;
+      const dv = dvs[a1]; if (dv) { const o = eng.list(dv.sheet, dv.range); const vs = v == null ? '' : String(v);
+        return `<select data-a="${a1}" ${ed ? '' : 'disabled'}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`; }
+      return `<input data-a="${a1}" class="num" value="${esc(v ?? '')}" ${ed ? '' : 'disabled'}>`; };
+    const fld = (a1, ar, en, unit) => `<div class="ef"><label>${esc(L(ar, en))}${unit ? ` <span class="muted">(${unit})</span>` : ''}</label>${cell(a1)}</div>`;
+    const card = (ico, ar, en, inner, wide) => `<div class="panel pcard ${wide ? 'wide' : ''}"><h4><span class="pico">${ico}</span> ${esc(L(ar, en))}</h4>${inner}</div>`;
+    const ITEMS = [[37, 'قطاعات مدرفلة', 'Rolled sections'], [38, 'قطاعات مجمعة (Built-up)', 'Built-up'], [39, 'مسامير وأنكور', 'Bolts & anchors'], [40, 'درابزين', 'Handrails'], [41, 'سلالم / متنوعات', 'Ladders / misc'],
+      [42, 'بيرلين وجيرت', 'Purlins & girts'], [43, 'جريتنج', 'Grating'], [44, 'شيكر بليت', 'Chequered plates'], [45, 'تغطية السقف', 'Roof cladding'], [46, 'تغطية الحوائط', 'Wall cladding'], [47, 'ميتال ديك', 'Metal deck']];
+    const showAll = !!S._prAll, num = a => Number(eng.get(sh, a)) || 0;
+    const rows = ITEMS.filter(([r]) => showAll || num('C' + r) > 0);
+    const nm = (r, ar, en) => { const a = eng.get(sh, 'A' + r); const sub = typeof a === 'string' && a && [41, 43, 45, 46].includes(r) ? a.replace(/^(ROOF|WALL) Cladding Type - /i, '') : '';
+      return esc(L(ar, en)) + (sub ? `<div class="muted ltr" style="font-size:11px;font-weight:400">${esc(sub.slice(0, 40))}</div>` : ''); };
+    const items = `<div class="tbl-wrap"><table class="erows ptab"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('سعر الخامة / طن', 'Material price / t')}</th><th>${L('ساعات تصنيع / طن', 'Fab. hours / t')}</th>
+        <th>${L('مستهلكات / طن', 'Consumables / t')}</th><th>${L('الدهان', 'Painting')}</th><th>${L('مكان النقل', 'Transport zone')}</th><th>${L('الخامة', 'Material')}</th><th>${L('التصنيع', 'Fabrication')}</th><th>${L('الدهان', 'Painting')}</th>
+        <th>${L('توريد + تصنيع', 'Supply + fab.')}</th><th>${L('التركيب', 'Erection')}</th></tr></thead><tbody>
+      ${rows.map(([r, ar, en]) => `<tr><td style="min-width:130px"><b>${nm(r, ar, en)}</b></td><td class="num">${cell('C' + r)}</td><td>${cell('B' + r)}</td><td>${IN.has('F' + r) ? cell('F' + r) : ''}</td><td>${IN.has('I' + r) ? cell('I' + r) : ''}</td>
+        <td>${IN.has('K' + r) ? cell('K' + r) : ''}</td><td>${cell('T' + r)}</td><td class="num">${cell('E' + r)}</td><td class="num">${cell('J' + r)}</td><td class="num">${cell('S' + r)}</td><td class="num">${cell('Y' + r)}</td><td class="num">${cell('Z' + r)}</td></tr>`).join('')
+        || `<tr><td colspan="12" class="muted">${L('مفيش كميات لسه — املا البيانات والكميات الأول', 'No quantities yet — fill Data & quantities first')}</td></tr>`}</tbody></table></div>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="pr-all" ${showAll ? 'checked' : ''}> ${L('اظهر كل البنود (حتى اللي كميتها صفر)', 'Show all items (incl. zero quantity)')}</label>`;
+    const fire = `<table class="erows mini"><thead><tr><th></th><th>1 hr</th><th>1.5 hr</th><th>2 hr</th></tr></thead><tbody>${[[15, 'تقيل', 'Heavy'], [16, 'متوسط', 'Medium'], [17, 'خفيف', 'Light']].map(([r, ar, en]) =>
+      `<tr><td>${L(ar, en)}</td><td>${cell('P' + r)}</td><td>${cell('Q' + r)}</td><td>${cell('R' + r)}</td></tr>`).join('')}</tbody></table>`;
+    $('#ew-body', B).innerHTML = `<div class="msg">${L('💡 الأسعار هنا للمشروع ده بس. اختار الدهان ومكان النقل لكل بند، والنتيجة بتتحسب فوراً.', '💡 Prices here apply to this project only. Pick painting and transport per item; totals update instantly.')}</div>
+      <div class="panels">
+        ${card('📦', 'البنود والأسعار', 'Items & prices', items, true)}
+        ${card('⚙️', 'إعدادات عامة', 'General', `<div class="efs">${fld('B12', 'نسبة الهالك', 'Scrap %', '0.05 = 5%')}${fld('G37', 'سعر ساعة التصنيع', 'Fabrication hour price', 'SAR')}${fld('Q22', 'المصاريف العمومية', 'Overhead', '0.135 = 13.5%')}${fld('Q23', 'نسبة الربح', 'Profit', '0.15 = 15%')}${fld('D59', 'العمولة', 'Commission', 'SAR')}</div>`)}
+        ${card('🎨', 'أسعار الدهان', 'Painting prices', `<div class="efs">${fld('J11', 'البرايمر / لتر', 'Primer / litre', 'SAR')}${fld('K11', 'تنر البرايمر', 'Primer thinner', 'SAR')}${fld('J12', 'الطبقة الوسطى / لتر', 'Intermediate / litre', 'SAR')}${fld('K12', 'تنر الوسطى', 'Intermediate thinner', 'SAR')}${fld('J13', 'الطبقة النهائية / لتر', 'Top coat / litre', 'SAR')}${fld('K13', 'تنر النهائية', 'Top coat thinner', 'SAR')}${fld('I16', 'مقاومة الحريق المطلوبة', 'Fire rating required')}</div>
+          <div class="muted" style="margin:8px 0 4px">${L('سعر دهان الحريق / طن', 'Fire-rated paint price / t')}</div>${fire}`)}
+        ${card('🚚', 'النقل', 'Transport', `<div class="efs">${fld('J21', 'نقلة حوالين الرياض', 'Trip around Riyadh', 'SAR')}${fld('J22', 'نقلة حوالين البحر الأحمر', 'Trip around Red Sea', 'SAR')}${fld('J23', 'نقلة حوالين الدمام', 'Trip around Dammam', 'SAR')}${fld('L21', 'أقصى حمولة للعربية', 'Max load per truck', 't')}</div>`)}
+        ${card('🏗', 'التركيب', 'Erection', `<div class="efs">${fld('V36', 'المعدات', 'Equipment')}${fld('I8', 'طن — شامل المعدات', 'Per ton incl. equipment', 'SAR')}${fld('J8', 'م² — شامل المعدات', 'Per m² incl. equipment', 'SAR')}${fld('I9', 'طن — بدون معدات', 'Per ton excl. equipment', 'SAR')}${fld('J9', 'م² — بدون معدات', 'Per m² excl. equipment', 'SAR')}</div>`)}
+        ${card('▦', 'أسعار الجريتنج / م²', 'Grating prices / m²', `<div class="efs">${fld('V24', 'Grating 50x3', 'Grating 50x3', 'SAR')}${fld('V25', 'Grating 30x3', 'Grating 30x3', 'SAR')}${fld('V26', 'Grating 30x5', 'Grating 30x5', 'SAR')}</div>`)}
+        ${card('🧾', 'الإجمالي', 'Totals', `<table class="erows mini"><tbody>${[51, 52, 53, 54, 55].filter(r => num('F' + r)).map(r => `<tr><td>${esc(String(eng.get(sh, 'A' + r) || '').replace(/^TOTAL PRICE FOR /i, ''))}</td><td class="num">${fmt(num('D' + r), 0)} / ${esc(r === 52 || r === 53 || r === 55 ? 'm²' : 't')}</td><td class="num"><b data-v="F${r}">${fmtv(eng.get(sh, 'F' + r))}</b></td></tr>`).join('')}
+          <tr class="t"><td>Total</td><td></td><td class="num"><b data-v="D56">${fmtv(eng.get(sh, 'D56'))}</b></td></tr><tr><td>VAT 15%</td><td></td><td class="num" data-v="D57">${fmtv(eng.get(sh, 'D57'))}</td></tr><tr class="g"><td>${L('الإجمالي شامل الضريبة', 'Total incl. VAT')}</td><td></td><td class="num"><b data-v="D58">${fmtv(eng.get(sh, 'D58'))}</b></td></tr></tbody></table>`)}
+      </div>`;
+    $('#pr-all', B).onchange = e => { S._prAll = e.target.checked; drawPricing(); const rs = $('.est-sum', B); if (!rs) $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`); };
+    wireInputs(sh);
+  }
+  function open(e) { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); dirty = false; draw(); }
+  async function ensureEstimating() { if (r.status === 'new') { await S.sb.from('rfqs').update({ status: 'estimating' }).eq('id', r.id); r.status = 'estimating'; refreshInbox(); } }
+  async function addBuilding(name) {
+    const names = ests.map(e => e.building); let n = 1; while (names.includes('B' + String(n).padStart(2, '0'))) n++;
+    const bname = typeof name === 'string' ? name : await prompt2('اسم المبنى', (chB.find(b => !names.includes(b.name)) || {}).name || 'B' + String(n).padStart(2, '0'));
+    if (!bname) return null;
+    const inputs = seed(bname); const tmp = Est.create({ ...defaults, ...inputs });
+    const { data, error } = await S.sb.from('estimations').insert({ rfq_id: r.id, building: bname, inputs, results: tmp.results() }).select().single();
+    if (error) { fail(error); return null; }
+    await ensureEstimating(); ests.push(data); if (typeof name !== 'string') open(data); return data;
+  }
+  async function save(quiet) {
+    const res = eng.results();
+    const { error } = await S.sb.from('estimations').update({ inputs: cur.inputs, results: res, updated_at: new Date().toISOString() }).eq('id', cur.id);
+    if (error) { fail(error); return false; } cur.results = res; dirty = false; if (!quiet) { toast('تم حفظ الاستيميشن'); draw(); } return true;
+  }
+  async function duplicate() {
+    const bname = await prompt2('اسم النسخة', cur.building + '-R'); if (!bname) return;
+    const { data, error } = await S.sb.from('estimations').insert({ rfq_id: r.id, building: bname, rev: cur.rev, inputs: cur.inputs, results: eng.results() }).select().single();
+    if (error) return fail(error); ests.push(data); open(data);
+  }
+  async function del() {
+    if (!(await confirmBox(`حذف استيميشن ${cur.building}؟`))) return;
+    const { error } = await S.sb.from('estimations').delete().eq('id', cur.id); if (error) return fail(error);
+    ests = ests.filter(e => e.id !== cur.id); cur = null; ests.length ? open(ests[0]) : draw();
+  }
+  async function saveDefaults() {
+    const pr = Object.fromEntries(Object.entries(cur.inputs || {}).filter(([k]) => k.startsWith('PRICING!')));
+    if (!Object.keys(pr).length) return toast('مفيش تعديلات في شيت التسعير', true);
+    if (!(await confirmBox(`حفظ ${Object.keys(pr).length} تعديل في شيت التسعير كأسعار افتراضية لكل الاستيميشن الجديد؟`))) return;
+    const { error } = await S.sb.from('app_settings').upsert({ key: 'est_defaults', value: { ...defaults, ...pr } }); if (error) return fail(error);
+    toast('تم حفظ الأسعار الافتراضية');
+  }
+  function exportXl() {
+    const wb = XLSX.utils.book_new();
+    for (const sh of ['SUMMARY', 'PRICING']) {
+      const ws = {}; const g = EST_TEMPLATE.sheets[sh]; let maxR = 0, maxC = 0;
+      g.forEach((row, r0) => row.forEach((v, c) => {
+        const a1 = Est.colL(c) + (r0 + 1), key = sh + '!' + a1, ov = (cur.inputs || {})[key] ?? defaults[key];
+        const val = ov !== undefined ? ov : v; if (val === null || val === undefined || val === '') return;
+        maxR = Math.max(maxR, r0); maxC = Math.max(maxC, c);
+        if (typeof val === 'string' && val[0] === '=') { const cv = eng.get(sh, a1); ws[a1] = { f: val.slice(1), t: typeof cv === 'number' ? 'n' : 's', v: cv ?? '' }; }
+        else ws[a1] = { t: typeof val === 'number' ? 'n' : 's', v: val };
+      }));
+      ws['!ref'] = 'A1:' + Est.colL(maxC) + (maxR + 1); XLSX.utils.book_append_sheet(wb, ws, sh);
+    }
+    wb.Workbook = { Names: EST_TEMPLATE.names.map(n => ({ Name: n.name, Ref: n.ref })) };
+    XLSX.writeFile(wb, `${r.pcode || r.job_no} - ${cur.building} - Estimate Weight Summary - Rev ${String(cur.rev ?? 0).padStart(2, '0')}.xlsx`);
+  }
+  // apply a RAFCO AI proposal (from the ✨ button or from the chat) to every building as 'proposed'
+  async function applyProposal(P, src = 'ai:estimate') {
+    for (const pb of P.buildings || []) {
+      let e = ests.find(x => x.building === pb.name) || await addBuilding(pb.name); if (!e) continue;
+      const inputs = { ...(e.inputs || {}), ...seed(pb.name), ...(pb.inputs || {}) };
+      const res = Est.create({ ...defaults, ...inputs }).results();
+      const proposal = { inputs: pb.inputs || {}, prev: e.inputs || {}, summary: P.summary, notes: pb.notes ? [pb.notes] : [], questions: P.questions || [], specs: P.specs || null, at: new Date().toISOString() };
+      const { data: up, error: e2 } = await S.sb.from('estimations').update({ inputs, results: res, status: 'proposed', proposal, updated_at: new Date().toISOString() }).eq('id', e.id).select().single();
+      if (e2) throw e2; Object.assign(e, up);
+    }
+    await ensureEstimating(); await logEvent(r, src, `${(P.buildings || []).length} buildings`);
+  }
+  // ---------- RAFCO AI: read the order + files, propose the estimate for every building ----------
+  async function askClaudeEstimate() {
+    if (dirty && !(await confirmBox('في تعديلات مش محفوظة — RAFCO AI هيكتب فوقها. تكمل؟'))) return;
+    const files = await listFiles(r.pcode).catch(() => []);
+    const names0 = [...new Set(chB.map(b => b.name).concat(ests.map(e => e.building)))];
+    const m = modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), wide: true, body: `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
+        <div class="ai-modes">
+          <label class="chk"><input type="radio" name="ai-m" value="quick" checked> <b>⚡ تسعير سريع</b> — يقدّر الأوزان والكميات من الرسومات ويملا الشيت</label>
+          <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني ويطلب التصميم، والأوزان بتدخل الشيت لما التصميم يخلص</label>
+          <label class="chk"><input type="radio" name="ai-m" value="data"> <b>📝 املا البيانات بس</b> — المباني ومواصفاتها من غير تسعير (لو انت عامل الدراسة بره) — أسرع وأرخص</label></div>
+        <div class="field"><label>المباني (${names0.length ? 'من الـ Charter' : 'لو فاضي RAFCO AI هيحددها'})</label><input id="ai-b" class="ltr" value="${esc(names0.join(', '))}" placeholder="B01, B02"></div>
+        <div class="field"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً "استخدم 28 kg/m² للفريمات" أو "المبنى B02 بدون تغطية حوائط"</label><input id="ai-h"></div>
+        <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp"></div>
+        <div class="muted" style="font-size:12px">كل مبنى بيتسعّر لوحده في الخلفية — تقدر تقفل الشاشة دي وتكمل شغلك، والنتيجة بتتملي لوحدها أول ما تخلص.</div><div id="ai-st" style="margin-top:10px"></div>`,
+      foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
+    $('#ai-go', m.el).onclick = async () => {
+      const st = $('#ai-st', m.el), mode = ($('[name="ai-m"]:checked', m.el) || {}).value || 'quick'; $('#ai-go', m.el).disabled = true;
+      try {
+        const extra = [...$('#ai-f', m.el).files]; if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
+        let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
+        const hint = $('#ai-h', m.el).value, schema = estSchema(eng || Est.create(defaults));
+        if (mode === 'frame') { const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: 'Design with RAFCO-Frame: ' + names.join(', ') + (hint ? ' — ' + hint : '') }); if (error) throw error; await logEvent(r, 'ai:salesman', 'RAFCO-Frame ' + names.join(', ')); }
+        const jobs = [];
+        st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
+        for (const nm of names) {
+          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], hint, schema, mode: mode === 'frame' ? 'data' : mode, async: true } });
+          if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+          if (data?.error) throw new Error(data.error);
+          jobs.push({ id: data.job_id, name: nm || L('كل المباني', 'All buildings') });
+        }
+        aiWatch(jobs, mode, st, m);
+      } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
+    };
+  }
+  // follow the background jobs, then fill the sheet (also when the dialog was closed)
+  function aiWatch(jobs, mode, st, m) {
+    const ids = jobs.map(j => j.id).filter(Boolean); let tries = 0;
+    const tick = async () => {
+      tries++;
+      const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').in('id', ids)).catch(() => []);
+      const done = rows.filter(x => x.status !== 'running');
+      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>`;
+      if (done.length < ids.length && tries < 200) return setTimeout(tick, 5000);
+      const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
+      if (!ok.length) return;
+      await aiApplyJobs(ok, mode);
+      if (m && document.body.contains(m.el)) m.close();
+    };
+    setTimeout(tick, 4000);
+  }
+  async function aiApplyJobs(rows, mode) {
+    const P = { buildings: [], questions: [], summary: '', specs: null };
+    for (const x of rows) { const p = x.result.proposal || {};
+      P.buildings.push(...(p.buildings || [])); P.questions.push(...(p.questions || [])); P.summary += (P.summary ? '\n' : '') + (p.summary || '');
+      if (p.specs) { if (!P.specs) P.specs = { ...p.specs, buildings: [] }; P.specs.buildings.push(...(p.specs.buildings || [])); for (const k of ['mezz', 'ladders', 'fascia', 'extra_notes']) if ((p.specs[k] || []).length) P.specs[k] = (P.specs[k] || []).concat(p.specs[k]); } }
+    await applyProposal(P, 'ai:' + mode);
+    await S.sb.from('ai_jobs').update({ applied: true }).in('id', rows.map(x => x.id));
+    const fr = P.buildings.filter(b => b.method === 'frame');
+    toast(mode === 'data' ? 'RAFCO AI ملا بيانات المباني والمواصفات ✔' : 'RAFCO AI خلّص — راجع وعدل ثم اضغط موافق');
+    if (fr.length && mode === 'quick') modal({ title: '📐 RAFCO AI بيقترح تصميم كامل', body: `<p>المباني دي محتاجة تصميم حقيقي بـ RAFCO-Frame بدل التقدير السريع:</p><ul>${fr.map(b => `<li><b class="ltr">${esc(b.name)}</b> — ${esc(b.method_reason || '')}</li>`).join('')}</ul>`,
+      foot: `<button class="btn green" id="fr-go">📐 اطلب تصميم RAFCO-Frame</button>` }).el.querySelector('#fr-go').onclick = function () { this.closest('.modal-bg').remove(); salesmanRequest(); };
+    open(ests.find(e => e.status === 'proposed') || ests[0]);
+  }
+  // results that finished while the app was closed
+  async function aiPendingBanner() {
+    const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').eq('rfq_id', r.id).eq('applied', false).neq('status', 'error').order('id')).catch(() => []);
+    if (!rows.length || !document.body.contains(B)) return;
+    const run = rows.filter(x => x.status === 'running'), done = rows.filter(x => x.status === 'done');
+    B.insertAdjacentHTML('afterbegin', `<div class="msg wait" id="ai-pend">✨ RAFCO AI: ${run.length ? `${run.length} ${L('مبنى لسه بيتسعّر', 'building(s) still pricing')}` : ''}${run.length && done.length ? ' — ' : ''}${done.length ? `${done.length} ${L('نتيجة جاهزة', 'result(s) ready')} <button class="btn green sm" id="ai-apply">${L('طبّق النتيجة', 'Apply')}</button>` : ''}</div>`);
+    const b = $('#ai-apply', B); if (b) b.onclick = () => aiApplyJobs(done, done[0].mode || 'quick');
+    if (run.length) aiWatch(run.map(x => ({ id: x.id, name: x.building || '' })), run[0].mode, null, null);
+  }
+  async function rejectProposal() {
+    if (!(await confirmBox('رفض اقتراح RAFCO AI والرجوع للقيم القديمة؟'))) return;
+    const prev = cur.proposal?.prev || {}; const res = Est.create({ ...defaults, ...prev }).results();
+    await S.sb.from('estimations').update({ inputs: prev, results: res, status: 'draft', proposal: null }).eq('id', cur.id);
+    Object.assign(cur, { inputs: prev, results: res, status: 'draft', proposal: null }); open(cur);
+  }
+  async function salesmanRequest() {
+    const n = await prompt2('طلب تصميم كامل من السيلزمان (RAFCO-Frame) — اكتب أي تعليمات', 'Design all buildings with RAFCO-Frame and fill the estimate'); if (n === null) return;
+    const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: n }); if (error) return fail(error);
+    await ensureEstimating(); await logEvent(r, 'ai:salesman', n);
+    modal({ title: 'تم تسجيل الطلب', body: `<p>الطلب اتسجل على <b class="ltr">${esc(r.pcode)}</b>. قول للسيلزمان في RAFCO AI: <b>"شغل السيلزمان على ${esc(r.pcode)}"</b> — هيصمم بـ RAFCO-Frame ويرجّع الأوزان والمواصفات هنا كاقتراح تراجعه وتوافق عليه.</p>` });
+  }
+  // ---------- approve → quotation draft ----------
+  async function approve() {
+    if (dirty && !(await save(true))) return;
+    if (!(await confirmBox(`موافق على الاستيميشن (${ests.length} مبنى) وتجهيز الكوتيشن؟`))) return;
+    const now = new Date().toISOString();
+    for (const e of ests) { const { error } = await S.sb.from('estimations').update({ status: 'approved', approved_by: S.user.id, approved_at: now }).eq('id', e.id); if (error) return fail(error); e.status = 'approved'; }
+    await ensureEstimating();
+    const fresh = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building'));
+    const docs = await fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }));
+    const last = docs[0];
+    let target = last && !last.released_at ? last : null;
+    const specs = fresh.map(e => e.proposal?.specs).find(Boolean);
+    const D = buildQuoteDraft(r, client, blds, fresh, null, last ? (target ? target.rev : last.rev + 1) : 0);
+    if (last && !target) { // new revision keeps the texts of the last one, prices from the new estimate
+      const keep = last.data || {}; for (const k of ['attn', 'scope_title', 'scope_subtitle', 'finish_cold', 'finish_main', 'supply_days', 'supply_period', 'erection_period', 'validity', 'notes', 'payment', 'mezz', 'ladders', 'fascia', 'fascia_remarks']) if (keep[k] !== undefined) D[k] = keep[k];
+    }
+    if (specs) applySpecs(D, specs);
+    const row = { rfq_id: r.id, rev: Number(D.rev), data: D, total: D.items.reduce((a, i) => a + nz(i.amount), 0), updated_at: now };
+    const { error } = target ? await S.sb.from('quote_docs').update(row).eq('id', target.id) : await S.sb.from('quote_docs').insert({ ...row, status: 'draft' });
+    if (error) return fail(error);
+    await logEvent(r, 'note', 'Estimation approved — quotation Rev' + D.rev + ' prepared');
+    toast('تم — الكوتيشن جاهز للمراجعة والإصدار'); S._openQuoteDraft = r.id; openRfq(r.id, 'quotes');
+  }
+  if (S._chatProposal?.rfq === r.id && can.est()) {
+    const P = S._chatProposal.P; S._chatProposal = null;
+    try { await applyProposal(P, 'ai:chat'); toast(L('اقتراح RAFCO AI اتطبق — راجع وعدل ثم اضغط موافق', 'RAFCO AI proposal applied — review, edit, approve')); } catch (e) { fail(e); }
+  }
+  if (ests.length) open(ests.find(e => e.status === 'proposed') || ests[0]); else draw();
+}
+
+
+// small text prompt (modal)
+function prompt2(label, value = '') {
+  return new Promise(res => {
+    const m = modal({ title: label, body: `<div class="field"><input id="p2" value="${esc(value)}"></div>`, foot: `<button class="btn green" id="p2ok">تم</button>`, onClose: () => res(null) });
+    const ok = () => { const v = $('#p2', m.el).value.trim(); m.el.remove(); res(v || null); };
+    $('#p2ok', m.el).onclick = ok; $('#p2', m.el).addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  });
+}

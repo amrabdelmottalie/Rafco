@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://server.arcgisonline.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co http://localhost:* http://127.0.0.1:*">
+<title>DEMO — RAFCO ERP</title>
+<link rel="stylesheet" href="styles.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RAFCO">
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="demo.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="web.css">
+
+</head>
+<body>
+
+<!-- ============ Login / sign-up ============ -->
+<div id="auth" class="hidden">
+  <div class="auth-card">
+    <img src="logo.png" class="auth-logo" alt="RAFCO">
+    <h2>RAFCO ERP — نظام إدارة رافكو</h2>
+
+    <form id="f-login">
+      <label>البريد الإلكتروني</label>
+      <input name="email" type="email" class="ltr" required autocomplete="username">
+      <label>كلمة المرور</label>
+      <input name="password" type="password" class="ltr" required autocomplete="current-password">
+      <button class="btn" type="submit">تسجيل الدخول</button>
+      <div class="auth-links">
+        <span class="link" data-go="signup">إنشاء حساب جديد</span>
+        <span class="link" data-go="reset">نسيت كلمة المرور؟</span>
+      </div>
+    </form>
+
+    <form id="f-signup" class="hidden">
+      <label>الاسم</label>
+      <input name="full_name" required>
+      <label>البريد الإلكتروني</label>
+      <input name="email" type="email" class="ltr" required>
+      <label>كلمة المرور (6 أحرف على الأقل)</label>
+      <input name="password" type="password" class="ltr" minlength="6" required autocomplete="new-password">
+      <button class="btn" type="submit">إنشاء الحساب</button>
+      <div class="auth-links"><span class="link" data-go="login">لدي حساب — تسجيل الدخول</span></div>
+    </form>
+
+    <form id="f-reset" class="hidden">
+      <label>البريد الإلكتروني</label>
+      <input name="email" type="email" class="ltr" required>
+      <button class="btn" type="submit">إرسال رابط تغيير كلمة المرور</button>
+      <div class="auth-links"><span class="link" data-go="login">رجوع</span></div>
+    </form>
+
+    <div id="pending" class="hidden">
+      <div class="msg ok">تم تسجيل حسابك. في انتظار أن يحدد المدير صلاحيتك، ثم سجّل الدخول مرة أخرى.</div>
+      <button class="btn ghost" id="btn-pending-out" type="button">خروج</button>
+    </div>
+
+    <div id="auth-msg"></div>
+    <div class="auth-links" style="justify-content:center;margin-top:20px"><span class="link muted" id="lnk-settings">إعدادات الاتصال بالسيرفر</span></div>
+  </div>
+</div>
+
+<!-- ============ App ============ -->
+<div id="shell" class="hidden">
+  <nav>
+    <div class="nav-logo"><img src="logo.png" alt="RAFCO"></div>
+    <div class="sub">RAFCO ERP</div>
+    <div id="nav-links"></div>
+    <div class="spacer"></div>
+    <div class="me">
+      <b id="me-name"></b>
+      <span class="role" id="me-role"></span>
+      <div><span class="link" style="color:#cfd6e6" id="btn-pass">تغيير كلمة المرور</span></div>
+      <div><span class="link" style="color:#cfd6e6" id="btn-out">تسجيل الخروج</span></div>
+      <div class="muted" style="margin-top:6px;font-size:11px" id="ver"></div>
+    </div>
+  </nav>
+  <main id="main"><div id="mtabs"></div><div id="page"></div></main>
+</div>
+
+<div id="modals"></div>
+<div id="print-area"></div>
+<div id="toast" class="hidden"></div>
+
+<div id="demo-gate" style="position:fixed;inset:0;z-index:100000;background:#14213d;color:#fff;display:flex;align-items:center;justify-content:center;padding:20px">
+<form id="dg-form" style="max-width:340px;width:100%;text-align:center"><img src="logo.png" alt="" style="width:90px;background:#fff;border-radius:12px;padding:6px"><h2>RAFCO ERP — نسخة تجربة</h2>
+<p style="opacity:.8;font-size:14px">بتشتغل من غير نت. مفيش حاجة بتتحفظ أو بتتبعت للبرنامج الحقيقي.</p>
+<input id="dg-pw" type="password" placeholder="باسورد التجربة" autocomplete="off" style="width:100%;padding:12px;font-size:16px;border-radius:8px;border:0;margin:8px 0;direction:ltr">
+<button class="btn green" style="width:100%;padding:12px;font-size:16px">افتح</button><div id="dg-msg" style="margin-top:10px;min-height:20px"></div></form></div>
+<script src="demo-scripts.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>
