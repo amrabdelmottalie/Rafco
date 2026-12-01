@@ -145,7 +145,7 @@ async function pageFleetGps() {
     $('#gp-at').textContent = L('آخر تحديث', 'Updated') + ' ' + gpsHM(new Date());
     // map
     if (window.L && $('#gp-map')) {
-      if (!map) { map = window.L.map('gp-map', { zoomControl: true }); window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO' }).addTo(map); }
+      if (!map) { map = window.L.map('gp-map', { zoomControl: true }); window.L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles © Esri' }).addTo(map); }
       if (layer) layer.remove(); layer = window.L.layerGroup().addTo(map); const pts = [];
       for (const d of j.devices) { if (d.lat == null) continue; const v = vs.find(x => x.id === d.vehicle_id); const col = d.status === 'moving' ? '#16a34a' : d.ignition === 'on' ? '#f59e0b' : '#64748b';
         window.L.circleMarker([d.lat, d.lng], { radius: 9, color: '#fff', weight: 2, fillColor: col, fillOpacity: 1 }).addTo(layer)
@@ -167,7 +167,15 @@ async function pageFleetGps() {
     // devices not linked to a vehicle yet
     const un = j.devices.filter(d => !d.vehicle_id), free = act.filter(v => !v.gps_imei);
     $('#gp-un').innerHTML = un.length ? `<h3 class="sec">🔗 ${L('أجهزة GPS مش مربوطة بعربية', 'GPS devices not linked to a vehicle')} (${un.length})</h3><table class="grid"><thead><tr><th>${L('اسم الجهاز', 'Device')}</th><th>${L('اللوحة عند نبراس', 'Plate at Nibras')}</th><th>IMEI</th><th>${L('اربطه بـ', 'Link to')}</th></tr></thead><tbody>
-      ${un.map(d => `<tr><td>${esc(d.name || '')}</td><td class="ltr">${esc(d.plate || '')}</td><td class="ltr">${esc(d.imei)}</td><td>${ed ? `<select data-link="${esc(d.imei)}"><option value="">—</option>${free.map(v => `<option value="${v.id}">${esc((v.code || '') + ' ' + (v.plate || ''))}</option>`).join('')}</select>` : ''}</td></tr>`).join('')}</tbody></table>` : '';
+      ${un.map(d => `<tr><td>${esc(d.name || '')}</td><td class="ltr">${esc(d.plate || '')}</td><td class="ltr">${esc(d.imei)}</td><td>${ed ? `<select data-link="${esc(d.imei)}"><option value="">—</option>${free.map(v => `<option value="${v.id}">${esc((v.code || '') + ' ' + (v.plate || ''))}</option>`).join('')}</select> <button class="btn ghost sm" data-newv="${esc(d.imei)}">➕ ${L('عربية جديدة', 'New vehicle')}</button>` : ''}</td></tr>`).join('')}</tbody></table>
+      ${ed && un.length > 1 ? `<button class="btn green sm" id="gp-addall" style="margin-top:8px">➕ ${L('ضيف كل الأجهزة دي كعربيات جديدة', 'Add all these devices as new vehicles')} (${un.length})</button>` : ''}` : '';
+    // a Nibras device → a new vehicle (plate and name taken from Nibras; the fleet manager completes the rest later)
+    const newVeh = d => { const nm = String(d.name || ''); const m = nm.match(/^\s*(\d{1,4})\s*-?\s*([A-Za-z]{1,3})/) || String(d.plate || '').match(/^(\d{1,4})([A-Za-z]{1,3})/);
+      const plate = m ? `${m[1]} ${m[2].toUpperCase()}` : (d.plate || nm || d.imei); const desc = (nm.match(/\(([^)]+)\)/) || [])[1] || null;
+      return { plate, code: nm.slice(0, 40) || plate, make_model: desc, gps_imei: String(d.imei), active: true, status: 'available', oil_interval_km: 5000 }; };
+    $$('[data-newv]').forEach(b => b.onclick = async () => { const d = un.find(x => String(x.imei) === b.dataset.newv); const { error } = await S.sb.from('vehicles').insert(newVeh(d)); if (error) return fail(error); toast(L('اتضافت', 'Added')); GPS.at = 0; draw(true); });
+    if ($('#gp-addall')) $('#gp-addall').onclick = async () => { if (!(await confirmBox(`${L('إضافة', 'Add')} ${un.length} ${L('عربية جديدة من أجهزة نبراس؟', 'new vehicles from the Nibras devices?')}`))) return;
+      const { error } = await S.sb.from('vehicles').insert(un.map(newVeh)); if (error) return fail(error); toast(`✔ ${un.length}`); GPS.at = 0; draw(true); };
     $$('[data-link]').forEach(s => s.onchange = async () => { if (!s.value) return; const { error } = await S.sb.from('vehicles').update({ gps_imei: s.dataset.link }).eq('id', Number(s.value)); if (error) return fail(error); toast(L('اتربط', 'Linked')); GPS.at = 0; draw(true); });
     $$('[data-oil]').forEach(b => b.onclick = e => { e.stopPropagation(); oilModal(vs.find(v => v.id === Number(b.dataset.oil)), () => draw()); });
     $$('[data-trk]').forEach(b => b.onclick = async e => { e.stopPropagation(); const v = vs.find(x => x.id === Number(b.dataset.trk)); if (!v || !map) return;
