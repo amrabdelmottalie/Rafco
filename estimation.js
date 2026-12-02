@@ -66,8 +66,22 @@ const Est = (() => {
           roof_m2: g('SUMMARY', 'C70'), wall_m2: g('SUMMARY', 'C76'), flashing_t: g('SUMMARY', 'C81'),
           supply: line(51), roof: line(52), wall: line(53), erection: line(54), deck: line(55),
           total: g('PRICING', 'D56'), vat: g('PRICING', 'D57'), grand: g('PRICING', 'D58'),
-          tonnage: g('PRICING', 'E51'), roof_type: g('SUMMARY', 'B16'), wall_type: g('SUMMARY', 'B17')
+          tonnage: g('PRICING', 'E51'), roof_type: g('SUMMARY', 'B16'), wall_type: g('SUMMARY', 'B17'),
+          costs: api.costs()
         };
+      },
+      // the sheet's cost table (PRICING rows 37–47, totals in row 48) — the project budget is seeded from it (2.15.0)
+      costs() {
+        const n = (c, r) => Number(api.get('PRICING', c + r)) || 0;
+        const rows = [];
+        let oh = 0;
+        for (let r = 37; r <= 47; r++) {
+          const grp = r <= 41;   // rows 37–41 share one money cell (E/J/S at row 37); their own split is in AA/AB/AC
+          const base = n('E', r) + n('J', r) + n('S', r) + n('U', r) + n('V', r); oh += n('W', r) * base;
+          rows.push({ row: r, label: String(api.get('PRICING', 'A' + r) || ''), w: n('C', r), scrap: n('D', r), rate: n('F', r), hours: n('F', r) * n('C', r), cons: n('I', r) * n('C', r),
+            mat: grp ? n('AA', r) : n('E', r), fab: grp ? n('AB', r) : n('J', r), paint: grp ? n('AC', r) : n('S', r), trans: n('U', r), erect: n('V', r), oh: n('W', r), pr: n('X', r), supply: n('Y', r), erTot: n('Z', r) });
+        }
+        return { rows, hour_price: n('G', 37), mat: n('E', 48), fab: n('J', 48), paint: n('S', 48), trans: n('U', 48), erect: n('V', 48), overhead: oh, supply: n('Y', 48), erection: n('Z', 48) };
       }
     };
     return api;
@@ -199,11 +213,11 @@ async function renderEstimation(B, r, blds) {
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
-    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')], ['inst', L('🏗️ خطة التركيب', '🏗️ Erection plan')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
-    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else drawPricing();
+    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); } else drawPricing();
     $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
-    if (view !== 'boq') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
+    if (view !== 'boq' && view !== 'inst') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
   }
   function drawPanels(prop) {
     const marked = new Set(Object.keys(prop?.inputs || {}).map(k => k.split('!')[1]));

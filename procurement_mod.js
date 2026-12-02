@@ -182,12 +182,13 @@ async function editPo(p, lines = []) {
       <table class="lines"><thead><tr><th style="width:130px">${L('النوع', 'Type')}</th><th style="width:80px">${L('الرتبة', 'Grade')}</th><th style="width:66px">${L('السمك', 'Thk')}</th><th style="width:90px">${L('المقاس', 'Size')}</th><th style="width:66px">${L('الطول', 'Length')}</th>
         <th>${L('الكود والوصف', 'Code & description')}</th><th style="width:70px">${L('الوحدة', 'Unit')}</th><th style="width:76px">${L('الكمية', 'Qty')}</th><th style="width:90px">${L('وزن القطعة kg', 'Unit wt kg')}</th><th style="width:96px">${L('سعر الوحدة', 'Unit price')}</th><th style="width:110px">${L('الإجمالي', 'Amount')}</th><th style="width:22px"></th></tr></thead>
         <tbody id="o-lines"></tbody></table>
-      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn ghost sm" id="o-add">+ ${L('سطر', 'Line')}</button><div class="grow"></div><div id="o-total" class="pr-tot"></div></div><div id="o-need" class="muted"></div>`,
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn ghost sm" id="o-add">+ ${L('سطر', 'Line')}</button><div class="grow"></div><div id="o-total" class="pr-tot"></div></div><div id="o-need" class="muted"></div><div id="o-bud"></div>`,
     foot: `<button class="btn green" id="o-save">✔ ${L('حفظ وإصدار (Draft للاعتماد)', 'Save & issue (Draft for approval)')}</button>` });
-  const tb = $('#o-lines', m.el);
+  const tb = $('#o-lines', m.el); $('#o-proj', m.el).addEventListener('change', () => total());
   const gross = () => $$('tr', tb).reduce((a, tr) => a + nz($('[data-f="qty"]', tr).value) * nz($('[data-f="unit_price"]', tr).value), 0);
   function total() { const t = poTotals(gross(), $('#o-disc', m.el).value, $('#o-vat', m.el).value); $('#o-total', m.el).innerHTML = poTotalsHtml(t);
-    $('#o-need', m.el).textContent = t.net > 0 ? `✍ ${L('هيروح للاعتماد عند', 'Goes for approval to')} ${NEED_AR[poNeedOf(t.net, lim)]} (${L('الحد', 'limit')} ${money(lim)} SAR)` : ''; }
+    $('#o-need', m.el).textContent = t.net > 0 ? `✍ ${L('هيروح للاعتماد عند', 'Goes for approval to')} ${NEED_AR[poNeedOf(t.net, lim)]} (${L('الحد', 'limit')} ${money(lim)} SAR)` : '';
+    if (typeof poBudgetPaint === 'function') poBudgetPaint($('#o-bud', m.el), $('#o-proj', m.el).value, h.category, t.net, $$('tr', tb).reduce((a, tr) => a + nz($('[data-f="qty"]', tr).value) * nz($('[data-f="unit_wt"]', tr).value), 0)); }
   function add(l = {}) {
     const tr = document.createElement('tr');
     tr._pr = l.pr_line_id || null; tr._code = l.code || null; tr._wtManual = l.unit_wt != null && Math.abs(nz(l.unit_wt) - nz(Calc.unitWeight(l, S.sections))) > 1e-6;
@@ -234,6 +235,8 @@ async function editPo(p, lines = []) {
     if (rows.some(r => r._bad)) return toast(L('في رقم مش صحيح', 'A number is not valid'), true);
     if (rows.some(r => !(r.unit_price > 0))) return toast(L('اكتب سعر كل بند', 'Enter a price for every line'), true);
     const t = poTotals(rows.reduce((a, r) => a + r.qty * r.unit_price, 0), pct, head.vat_pct); head.discount = t.disc; head.appr_need = poNeedOf(t.net, lim);
+    if (typeof poBudgetCheck === 'function') { const ob = await poBudgetCheck(head.project_no, h.category, t.net, rows.reduce((a, r) => a + r.qty * nz(r.unit_wt), 0));
+      head.over_budget_pct = ob.over; head.budget_note = ob.note || null; if (ob.over > 5) { head.appr_need = 'ceo'; head.appr_note = ob.note; } }
     $('#o-save', m.el).disabled = true;
     try {
       let id = p?.id, po = p;
