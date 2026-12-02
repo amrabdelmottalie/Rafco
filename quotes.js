@@ -27,6 +27,7 @@ const QT_SUB = {
 
 // ── from r7.js ──
 async function quotePdfBackfill() {
+  return; // 2.15.1: off — on the desktop it opened a Save-as window for every old quotation at start-up (the CEO asked to remove it)
   if (!window.desktop?.docxToPdf || S._qpdf || !['admin', 'engineering', 'sales'].includes(ME().role)) return; S._qpdf = true;
   const ds = await fetchAll(() => S.sb.from('quote_docs').select('id,rfq_id,rev,docx_path').not('released_at', 'is', null).is('pdf_path', null).not('docx_path', 'is', null).limit(10)).catch(() => []);
   for (const q of ds) {
