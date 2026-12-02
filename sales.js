@@ -1,7 +1,6 @@
 /* RAFCO ERP — Phase 1: Sales (clients, RFQ register, estimation, quotations) */
 'use strict';
 
-const RFQ_ST = { new: 'جديد', estimating: 'جاري التسعير', quoted: 'تم إرسال العرض', revised: 'عرض معدّل', won: 'تمت الترسية', lost: 'لم نُرسَ', cancelled: 'ملغي', hold: 'معلّق' };
 const RFQ_CLS = { new: 'gray', estimating: 'ret', quoted: 'in', revised: 'in', won: 'in', lost: 'out', cancelled: 'out', hold: 'gray' };
 const OPEN_ST = ['new', 'estimating', 'quoted', 'revised', 'hold'];
 const Q_ST = { draft: 'مسودة', sent: 'مُرسل', accepted: 'مقبول', rejected: 'مرفوض', superseded: 'تم استبداله' };
@@ -11,10 +10,8 @@ const CATS = ['Main Frame', 'Secondary Members', 'Bracing & Misc.', 'Joists', 'M
 const UNITS = ['t', 'kg', 'm2', 'lm', 'nos', 'LS'];
 const stPill = s => `<span class="pill ${RFQ_CLS[s] || 'gray'}">${esc(RFQ_ST[s] || s)}</span>`;
 const money = v => (v === null || v === undefined || v === '') ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const clientOptions = (sel) => '<option value=""></option>' + (S.clients || []).map(c => `<option value="${c.id}" ${String(c.id) === String(sel) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 const lineAmount = l => nz(l.qty) * nz(l.unit_cost) * (1 + nz(l.markup_pct) / 100);
 const lineUnitPrice = l => nz(l.unit_cost) * (1 + nz(l.markup_pct) / 100);
-const reloadClients = async () => { S.clients = await fetchAll(() => S.sb.from('clients').select('*').order('name')); };
 
 Object.assign(PAGES, {
   sdash: { t: 'لوحة المبيعات', ico: '◔', r: () => pageSalesDash(), g: 'sales' },
@@ -25,87 +22,11 @@ Object.assign(PAGES, {
 // ======================================================================
 //  Sales dashboard
 // ======================================================================
-async function pageSalesDash() {
-  const rows = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id'));
-  const yr = String(new Date().getFullYear());
-  const open = rows.filter(r => OPEN_ST.includes(r.status));
-  const quotedVal = open.reduce((a, r) => a + nz(r.last_total), 0);
-  const wonYr = rows.filter(r => r.status === 'won' && String(r.received_date || r.created_at).startsWith(yr));
-  const lostYr = rows.filter(r => r.status === 'lost' && String(r.received_date || r.created_at).startsWith(yr));
-  const rate = wonYr.length + lostYr.length ? Math.round(wonYr.length * 100 / (wonYr.length + lostYr.length)) : 0;
-  const due = open.filter(r => r.due_date && r.due_date <= new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)).sort((a, b) => a.due_date.localeCompare(b.due_date));
-  const byEng = {};
-  rows.forEach(r => { const k = r.engineer || '—'; const e = byEng[k] = byEng[k] || { engineer: k, total: 0, open: 0, quoted: 0, won: 0, won_val: 0 };
-    e.total++; if (OPEN_ST.includes(r.status)) { e.open++; e.quoted += nz(r.last_total); } if (r.status === 'won') { e.won++; e.won_val += nz(r.last_total); } });
-  const bySt = Object.keys(RFQ_ST).map(s => ({ s, n: rows.filter(r => r.status === s).length, v: rows.filter(r => r.status === s).reduce((a, r) => a + nz(r.last_total), 0) }));
-  $('#page').innerHTML = `<div class="page-head"><h1>لوحة المبيعات</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="d-new">+ New order</button>' : ''}</div>
-    <div class="kpis">
-      <div class="kpi"><div class="v">${open.length}</div><div class="l">طلبات مفتوحة</div></div>
-      <div class="kpi"><div class="v">${fmt(quotedVal, 0)}</div><div class="l">قيمة العروض المفتوحة SAR</div></div>
-      <div class="kpi"><div class="v pos">${fmt(wonYr.reduce((a, r) => a + nz(r.last_total), 0), 0)}</div><div class="l">قيمة المُرسى ${yr} SAR (${wonYr.length})</div></div>
-      <div class="kpi"><div class="v">${rate}%</div><div class="l">نسبة الترسية ${yr}</div></div>
-      <div class="kpi"><div class="v neg">${due.length}</div><div class="l">مطلوب تسليمها خلال 7 أيام</div></div>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
-      <div><h3 class="sec">حسب الحالة</h3><div id="d-st"></div></div>
-      <div><h3 class="sec">حسب المهندس</h3><div id="d-eng"></div></div>
-    </div>
-    <h3 class="sec">مواعيد التسليم القريبة</h3><div id="d-due"></div>`;
-  grid($('#d-st'), { cols: [{ key: 's', label: 'الحالة', f: r => stPill(r.s) }, { key: 'n', label: 'العدد', num: true, sum: true }, { key: 'v', label: 'القيمة SAR', num: true, sum: true }], rows: bySt, footer: true, onRow: r => { S._rfqSt = r.s; go('rfqs'); } });
-  grid($('#d-eng'), { cols: [{ key: 'engineer', label: 'المهندس' }, { key: 'total', label: 'الطلبات', num: true, sum: true }, { key: 'open', label: 'مفتوح', num: true, sum: true },
-    { key: 'quoted', label: 'قيمة مفتوحة', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }], rows: Object.values(byEng), sortKey: 'total', sortDesc: true });
-  grid($('#d-due'), { cols: rfqCols().slice(0, 9), rows: due, onRow: r => openRfq(r.id), footer: false });
-  if (can.sales()) $('#d-new').onclick = () => newRfq();
-}
 
 // ======================================================================
 //  RFQ register
 // ======================================================================
-function rfqCols() {
-  const td = today();
-  return [
-    { key: 'pcode', label: 'رقم المشروع', f: r => `<b class="ltr">${esc(r.pcode || '')}</b>` },
-    { key: 'created_by_name', label: 'أنشأه (السيلز)', f: r => esc(r.created_by_name || '') },
-    { key: 'client_name', label: 'العميل' },
-    { key: 'project_name', label: 'المشروع' },
-    { key: 'location', label: 'الموقع' },
-    { key: 'engineer', label: 'المهندس' },
-    { key: 'scope', label: 'النطاق' },
-    { key: 'received_date', label: 'تاريخ الاستلام', f: r => `<span class="num">${esc(r.received_date || '')}</span>` },
-    { key: 'due_date', label: 'موعد التسليم', f: r => `<span class="num ${r.due_date && r.due_date < td && OPEN_ST.includes(r.status) ? 'neg' : ''}">${esc(r.due_date || '')}</span>` },
-    { key: 'status', label: 'الحالة', f: r => stPill(r.status) },
-    { key: 'last_rev', label: 'آخر Rev', f: r => r.last_rev == null ? '' : `<span class="ltr">Rev${String(r.last_rev).padStart(2, '0')}</span>` },
-    { key: 'last_total', label: 'قيمة آخر عرض SAR', num: true, sum: true },
-    { key: 'est_weight_kg', label: 'الوزن t', num: true, sum: true, v: r => nz(r.est_weight_kg) / 1000, f: r => `<span class="num">${fmt(nz(r.est_weight_kg) / 1000, 2)}</span>` }
-  ];
-}
 
-async function pageRfqs() {
-  const all = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
-  const engs = [...new Set(all.map(r => r.engineer).filter(Boolean))].sort(), by = [...new Set(all.map(r => r.created_by_name).filter(Boolean))].sort();
-  $('#page').innerHTML = `<div class="page-head"><h1>الأوردرات</h1><div class="grow"></div>
-      ${can.sales() ? '<button class="btn green" id="r-new">+ New order</button>' : ''}<button class="btn ghost" id="r-xl">تصدير Excel</button></div>
-    <div class="filters">
-      <div><label>الحالة</label><select id="f-st"><option value="open">المفتوحة</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
-      <div><label>المهندس</label><select id="f-eng"><option value="">الكل</option>${engs.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
-      <div><label>أنشأه</label><select id="f-ser"><option value="">الكل</option><option value="__me">أوردراتي أنا</option>${by.map(s => `<option>${esc(s)}</option>`).join('')}</select></div>
-      <div><label>بحث (رقم المشروع، عميل، مشروع، موقع)</label><input type="search" id="f-q"></div>
-    </div><div id="r-grid"></div>`;
-  if (S._rfqSt != null) { $('#f-st').value = S._rfqSt; S._rfqSt = null; }   // round 10: from the dashboard "By status"
-  const cols = rfqCols();
-  const g = grid($('#r-grid'), { cols, rows: [], onRow: r => openRfq(r.id) });
-  let cur = [];
-  const filter = () => {
-    const st = $('#f-st').value, en = $('#f-eng').value, se = $('#f-ser').value, q = $('#f-q').value.trim().toLowerCase();
-    cur = all.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : r.status === st)) && (!en || r.engineer === en) && (!se || (se === '__me' ? r.created_by === S.user.id : r.created_by_name === se)) &&
-      (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name, r.location, r.notes].some(v => String(v ?? '').toLowerCase().includes(q))));
-    g.set(cur);
-  };
-  ['f-st', 'f-eng', 'f-ser'].forEach(id => $('#' + id).onchange = filter); $('#f-q').oninput = filter;
-  $('#r-xl').onclick = () => exportXlsx(cur, cols.map(c => ({ ...c, x: c.key === 'status' ? r => RFQ_ST[r.status] : c.v })), 'RFQs');
-  if (can.sales()) $('#r-new').onclick = () => newRfq();
-  filter();
-}
 
 function rfqFields(r = {}) {
   const engs = datalist('dl-eng', [...new Set((S._engs || []).concat(r.engineer ? [r.engineer] : []))]);
@@ -131,7 +52,6 @@ function wireNewClient(el) {
   $('#q-newc', el).onclick = () => editClient(null, async (c) => { await reloadClients(); $('#q-client', el).innerHTML = clientOptions(c.id); });
 }
 
-async function newRfq() { return editCharter(null); }
 
 // ======================================================================
 //  RFQ workspace
@@ -182,10 +102,6 @@ async function openRfq(id, tab = 'info') {
   show(tab);
 }
 const FLOW_STEPS = [['new', 'أوردر'], ['estimating', 'تسعير'], ['quote_ready', 'العرض جاهز'], ['quoted', 'اتبعت للعميل'], ['client_approved', 'موافقة العميل'], ['contract_review', 'اعتماد العقد'], ['won', 'مشروع']];
-function flowSteps(st) {
-  const idx = { revised: 3 }[st] ?? FLOW_STEPS.findIndex(x => x[0] === st);
-  return `<div class="steps">${FLOW_STEPS.map(([k, l], i) => `<span class="step ${i < idx ? 'done' : i === idx ? 'cur' : ''}">${l}</span>`).join('<span class="arr">›</span>')}</div>`;
-}
 
 function tabInfo(B, r) {
   const ed = can.sales();
@@ -498,38 +414,4 @@ async function quotePdf(r, client, q) {
 // ======================================================================
 //  Clients
 // ======================================================================
-const CLIENT_FIELDS = [['name', 'اسم العميل (English) *'], ['name_ar', 'اسم العميل بالعربي'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'], ['city', 'المدينة'],
-  ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول (Attn)'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['notes', 'ملاحظات']];
-async function pageClients() {
-  await reloadClients();
-  const rfqs = await fetchAll(() => S.sb.from('v_rfqs').select('client_id,status,last_total'));
-  const stats = {}; rfqs.forEach(x => { const s = stats[x.client_id] = stats[x.client_id] || { n: 0, won: 0, won_val: 0 }; s.n++; if (x.status === 'won') { s.won++; s.won_val += nz(x.last_total); } });
-  const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }) }));
-  $('#page').innerHTML = `<div class="page-head"><h1>العملاء</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="c-new">+ عميل</button>' : ''}<button class="btn ghost" id="c-xl">تصدير Excel</button></div>
-    <div class="filters"><div><label>بحث</label><input type="search" id="c-q"></div></div><div id="c-grid"></div>`;
-  const cols = [{ key: 'name', label: 'العميل' }, { key: 'name_ar', label: 'بالعربي' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
-    { key: 'phone', label: 'الجوال', f: c => `<span class="ltr">${esc(c.phone || '')}</span>` }, { key: 'email', label: 'الإيميل', f: c => `<span class="ltr">${esc(c.email || '')}</span>` },
-    { key: 'vat_no', label: 'الرقم الضريبي' }, { key: 'n', label: 'طلبات تسعير', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }];
-  const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients')), sortKey: 'name' });
-  $('#c-q').oninput = e => { const q = e.target.value.trim().toLowerCase(); g.set(rows.filter(c => [c.name, c.name_ar, c.contact_person, c.city, c.phone].some(v => String(v ?? '').toLowerCase().includes(q)))); };
-  $('#c-xl').onclick = () => exportXlsx(rows, cols, 'Clients');
-  if (can.sales()) $('#c-new').onclick = () => editClient(null, () => go('clients'));
-}
-function editClient(c, after) {
-  const m = modal({ title: c ? 'تعديل عميل' : 'عميل جديد', wide: true,
-    body: `<div class="form-grid">${CLIENT_FIELDS.map(([k, l]) => `<div class="field ${['address', 'notes'].includes(k) ? 'span2' : ''}"><label>${l}</label><input data-k="${k}" value="${esc(c?.[k] ?? '')}"></div>`).join('')}</div>`,
-    foot: `<button class="btn green" id="c-save">حفظ</button><div class="grow"></div>${c && can.admin() ? '<button class="btn red" id="c-del">حذف</button>' : ''}` });
-  $('#c-save', m.el).onclick = async () => {
-    const d = {}; CLIENT_FIELDS.forEach(([k]) => { const v = $(`[data-k="${k}"]`, m.el).value.trim(); d[k] = v || null; });
-    if (!d.name) return toast('اكتب اسم العميل', true);
-    const res = c ? await S.sb.from('clients').update(d).eq('id', c.id).select().single() : await S.sb.from('clients').insert(d).select().single();
-    if (res.error) return fail(res.error);
-    m.close(); toast('تم الحفظ'); after && after(res.data);
-  };
-  if (c && can.admin()) $('#c-del', m.el).onclick = async () => {
-    if (!(await confirmBox('حذف العميل؟'))) return;
-    const { error } = await S.sb.from('clients').delete().eq('id', c.id); if (error) return fail(error.code === '23503' ? 'لا يمكن الحذف: العميل له طلبات تسعير' : error);
-    m.close(); go('clients');
-  };
-}
 

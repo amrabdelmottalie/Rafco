@@ -17,13 +17,6 @@ const QA_ST = { required: [L('مطلوب', 'Required'), 'gray'], in_progress: [L
 const qaLabel = k => L(QA_KINDS[k]?.[1] || k, QA_KINDS[k]?.[0] || k);
 const qaLast = docs => { const m = {}; docs.forEach(d => { if (!m[d.kind] || d.rev > m[d.kind].rev || (d.rev === m[d.kind].rev && d.id > m[d.kind].id)) m[d.kind] = d; }); return m; };
 // the reference bar shown on top of a project in detailing / fabrication
-async function qaBar(pno) {
-  const docs = await fetchAll(() => S.sb.from('qa_docs').select('*').eq('project_no', pno).order('id')).catch(() => []); if (!docs.length) return '';
-  const last = Object.values(qaLast(docs)).filter(d => d.status !== 'not_needed');
-  const fin = last.find(d => d.kind === 'finishing')?.finishing;
-  return `<div class="qa-bar"><b>🧪 QA/QC</b>${last.map(d => `<span class="pill ${QA_ST[d.status][1]}" data-qad="${d.id}" style="cursor:pointer">${esc(QA_KINDS[d.kind]?.[0].split(' —')[0] || d.kind)} Rev${d.rev}: ${esc(QA_ST[d.status][0])}</span>`).join('')}
-    ${fin ? `<span class="muted">${esc(fin.system === 'galvanizing' ? 'Galvanizing' : 'Painting')} ${esc(fin.type || '')}${fin.total_dft ? ' — DFT ' + esc(fin.total_dft) + ' µm' : ''}</span>` : ''}</div>`;
-}
 document.addEventListener('click', e => { const b = e.target.closest('[data-qad]'); if (!b) return; S.sb.from('qa_docs').select('*').eq('id', Number(b.dataset.qad)).single().then(({ data }) => data && qaDocModal(data, () => {}, true)); });
 async function qaPanel(el, pno) {
   const [{ data: p }, docs] = await Promise.all([S.sb.from('projects').select('*').eq('project_no', pno).maybeSingle(), fetchAll(() => S.sb.from('qa_docs').select('*').eq('project_no', pno).order('kind').order('rev'))]);
@@ -60,13 +53,7 @@ function finishingRead(el, cur) {
   const c = coats.filter(x => x && (x.coat || x.product)); return { system: $('#fn-s', el).value, type: $('#fn-t', el).value.trim(), coats: c, total_dft: c.reduce((a, x) => a + nz(x.dft), 0) };
 }
 var qaDocModal;   // replaced later — see the newer version
-var pageQaProjects;   // replaced later — see the newer version
-async function pageQaLib() {
-  const docs = await fetchAll(() => S.sb.from('qa_docs').select('*').order('id', { ascending: false })).catch(() => []);
-  $('#page').innerHTML = `<div class="page-head"><h1>📄 ${L('كل مستندات الجودة', 'All QA documents')}</h1></div><div id="ql-g"></div>`;
-  grid($('#ql-g'), { rows: docs, footer: false, onRow: d => qaDocModal(d, pageQaLib), cols: [{ key: 'project_no', label: L('المشروع', 'Project'), f: d => `<b class="ltr">${esc(d.project_no)}</b>` }, { key: 'kind', label: L('المستند', 'Document'), f: d => esc(qaLabel(d.kind)) },
-    { key: 'rev', label: 'Rev', num: true }, { key: 'status', label: L('الحالة', 'Status'), f: d => `<span class="pill ${QA_ST[d.status][1]}">${esc(QA_ST[d.status][0])}</span>` }, { key: 'prepared_by_name', label: L('أعدّه', 'By') }] });
-}
+// replaced later — see the newer version
 Object.assign(PAGES, { qa_projects: { t: 'مشاريع الجودة', ico: '🧪', r: () => pageQaProjects(), g: 'qa' }, qa_docs: { t: 'المستندات', ico: '📄', r: () => pageQaLib(), g: 'qa' } });
 // PM project screen: QA/QC tab
 const PROJ_TABS = [];
@@ -94,63 +81,7 @@ const dueCls = d => !d ? 'gray' : d < today() ? 'out' : daysTo(d) <= 7 ? 'ret' :
 async function nextCode(prefix, table) { let data = null; try { ({ data } = await S.sb.rpc('next_code', { p_prefix: prefix, p_table: table })); } catch (e) { data = null; }
   if (data && /^[A-Z]+-\d+$/.test(data)) return data;
   const rows = await fetchAll(() => S.sb.from(table).select('code')).catch(() => []); const n = rows.map(r => Number(String(r.code || '').replace(/\D/g, '')) || 0).filter((x, i) => String(rows[i].code || '').startsWith(prefix)); return `${prefix}-${String((n.length ? Math.max(...n) : 0) + 1).padStart(3, '0')}`; }
-async function pageMntDash() {
-  const ms = await fetchAll(() => S.sb.from('machines').select('*').eq('active', true).order('code')).catch(() => []);
-  const over = ms.filter(m => m.next_due && m.next_due < today()), due = ms.filter(m => m.next_due && m.next_due >= today() && daysTo(m.next_due) <= 7), down = ms.filter(m => ['down', 'repair'].includes(m.status));
-  const { data: st } = await S.sb.from('app_settings').select('value').eq('key', 'mnt_manager').maybeSingle(); const ppl = await peopleList();
-  $('#page').innerHTML = `<div class="page-head"><h1>🔧 ${L('لوحة الصيانة', 'Maintenance dashboard')}</h1></div>
-    <div class="kpis"><div class="kpi"><div class="v num">${ms.length}</div><div class="l">${L('ماكينة وونش', 'machines & cranes')}</div></div><div class="kpi"><div class="v num neg">${over.length}</div><div class="l">${L('صيانة متأخرة', 'service overdue')}</div></div>
-      <div class="kpi"><div class="v num">${due.length}</div><div class="l">${L('مستحقة خلال 7 أيام', 'due within 7 days')}</div></div><div class="kpi"><div class="v num neg">${down.length}</div><div class="l">${L('عطلانة / في الصيانة', 'down / under repair')}</div></div></div>
-    <div class="card"><div class="form-grid"><div class="field span2"><label>${L('مدير الصيانة (العهدة بتاعة الماكينات بتتسجل عليه)', 'Maintenance manager (machines are his custody)')}</label><select id="md-mgr" ${isCEO() || mntCan() || ME().role === 'storekeeper' ? '' : 'disabled'}>${personOptions(ppl, st?.value?.emp_id)}</select></div></div></div>
-    <h3 class="sec">⚠ ${L('محتاجة اهتمام', 'Needs attention')}</h3><div id="md-g"></div>`;
-  $('#md-mgr').onchange = async e => { const id = Number(e.target.value) || null; await S.sb.from('app_settings').upsert({ key: 'mnt_manager', value: { emp_id: id, name: personName(ppl, id) } }); toast(L('اتحفظ', 'Saved')); };
-  grid($('#md-g'), { rows: [...new Set([...over, ...down, ...due])], footer: false, onRow: m => machinePage(m.id), cols: machineCols() });
-}
-const machineCols = () => [{ key: 'code', label: L('الكود', 'Code'), f: m => `<b class="ltr">${esc(m.code || '')}</b>` }, { key: 'name', label: L('الماكينة', 'Machine') }, { key: 'kind', label: L('النوع', 'Type'), f: m => m.kind === 'crane' ? L('ونش', 'Crane') : L('ماكينة', 'Machine') },
-  { key: 'location', label: L('المكان', 'Location') }, { key: 'status', label: L('الحالة', 'Status'), f: m => `<span class="pill ${MC_ST[m.status]?.[1] || 'gray'}">${esc(MC_ST[m.status]?.[0] || m.status)}</span>` },
-  { key: 'last_service', label: L('آخر صيانة', 'Last service'), f: m => `<span class="num">${esc(m.last_service || '')}</span>` }, { key: 'next_due', label: L('الصيانة الجاية', 'Next due'), f: m => m.next_due ? `<span class="pill ${dueCls(m.next_due)}">${esc(m.next_due)}</span>` : '' }];
-async function pageMachines() {
-  const ms = await fetchAll(() => S.sb.from('machines').select('*').order('code')).catch(() => []);
-  $('#page').innerHTML = `<div class="page-head"><h1>🏭 ${L('الماكينات والأوناش', 'Machines & cranes')}</h1><div class="grow"></div>${mntCan() ? `<button class="btn green" id="mc-new">+ ${L('ماكينة / ونش', 'Machine / crane')}</button>` : ''}</div>
-    <div class="filters"><div><label>${L('النوع', 'Type')}</label><select id="mc-k"><option value="">${L('الكل', 'All')}</option><option value="machine">${L('ماكينات', 'Machines')}</option><option value="crane">${L('أوناش', 'Cranes')}</option></select></div>
-      <div><label>${L('الحالة', 'Status')}</label><select id="mc-s"><option value="">${L('الكل', 'All')}</option>${Object.entries(MC_ST).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select></div><div><label>${L('بحث', 'Search')}</label><input id="mc-q" type="search"></div></div><div id="mc-g"></div>`;
-  const g = grid($('#mc-g'), { rows: [], footer: true, onRow: m => machinePage(m.id), cols: machineCols() });
-  const f = () => { const k = $('#mc-k').value, s = $('#mc-s').value, q = $('#mc-q').value.trim().toLowerCase(); g.set(ms.filter(m => m.active !== false && (!k || m.kind === k) && (!s || m.status === s) && (!q || [m.code, m.name, m.brand, m.model, m.serial_no, m.location].join(' ').toLowerCase().includes(q)))); };
-  ['mc-k', 'mc-s'].forEach(id => $('#' + id).onchange = f); $('#mc-q').oninput = f; f();
-  if ($('#mc-new')) $('#mc-new').onclick = () => editMachine(null);
-}
-function editMachine(mc) {
-  const v = k => esc(mc?.[k] ?? '');
-  const m = modal({ wide: true, title: mc ? `${mc.code} — ${mc.name}` : L('ماكينة / ونش جديد', 'New machine / crane'), body: `<div class="form-grid">
-      <div class="field"><label>${L('النوع', 'Type')}</label><select id="m-k" ${mc ? 'disabled' : ''}><option value="machine">${L('ماكينة', 'Machine')} (MC-)</option><option value="crane" ${mc?.kind === 'crane' ? 'selected' : ''}>${L('ونش', 'Crane')} (CR-)</option></select></div>
-      <div class="field span2"><label>${L('الاسم', 'Name')} *</label><input id="m-n" value="${v('name')}"></div><div class="field"><label>${L('الماركة', 'Brand')}</label><input id="m-b" value="${v('brand')}"></div>
-      <div class="field"><label>${L('الموديل', 'Model')}</label><input id="m-m" value="${v('model')}"></div><div class="field"><label>${L('السيريال', 'Serial no.')}</label><input id="m-sn" value="${v('serial_no')}"></div>
-      <div class="field"><label>${L('القدرة / الحمولة', 'Capacity')}</label><input id="m-c" value="${v('capacity')}"></div><div class="field"><label>${L('المكان', 'Location')}</label><input id="m-l" value="${v('location')}"></div>
-      <div class="field"><label>${L('سنة الصنع', 'Year')}</label><input type="number" id="m-y" value="${v('year')}"></div><div class="field"><label>${L('الحالة', 'Status')}</label><select id="m-s">${Object.entries(MC_ST).map(([k, x]) => `<option value="${k}" ${k === (mc?.status || 'working') ? 'selected' : ''}>${x[0]}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('الصيانة الدورية كل (يوم)', 'Service every (days)')}</label><input type="number" id="m-i" value="${v('interval_days')}"></div><div class="field"><label>${L('آخر صيانة', 'Last service')}</label><input type="date" id="m-ls" value="${v('last_service')}"></div>
-      <div class="field"><label>${L('الصورة', 'Photo')}</label><input type="file" id="m-ph" accept="image/*"></div><div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="m-o" value="${v('notes')}"></div></div>
-      <p class="muted">${L('الصيانة الجاية = آخر صيانة + الفترة (بتتحسب أوتوماتيك).', 'Next due = last service + interval (automatic).')}</p>`,
-    foot: `<button class="btn green" id="m-ok">${L('حفظ', 'Save')}</button>` });
-  $('#m-ok', m.el).onclick = async () => { const g = id => $('#' + id, m.el).value.trim() || null;
-    const row = { name: g('m-n'), brand: g('m-b'), model: g('m-m'), serial_no: g('m-sn'), capacity: g('m-c'), location: g('m-l'), year: Number(g('m-y')) || null, status: g('m-s'), interval_days: Number(g('m-i')) || null, last_service: g('m-ls'), notes: g('m-o') };
-    if (!row.name) return toast(L('الاسم مطلوب', 'Name required'), true); row.next_due = addDays(row.last_service || today(), row.interval_days);
-    try { const ph = $('#m-ph', m.el).files[0]; if (ph) row.photo_path = (await attachFiles('MNT', 'maintenance', [ph], { kind: 'photo' }))[0];
-      let saved;
-      if (mc) { const { data, error } = await S.sb.from('machines').update(row).eq('id', mc.id).select().single(); if (error) throw error; saved = data; }
-      else { const kind = $('#m-k', m.el).value; row.kind = kind; row.code = await nextCode(kind === 'crane' ? 'CR' : 'MC', 'machines'); row.active = true;
-        const { data, error } = await S.sb.from('machines').insert(row).select().single(); if (error) throw error; saved = data; await machineToCustody(saved); }
-      m.close(); toast(L('اتحفظ ✔', 'Saved ✔')); if (S.page === 'mnt_machines') pageMachines(); else go(S.page);
-    } catch (e) { fail(e); } };
-}
 // note 25: every factory machine is custody on the maintenance manager (signed form + monthly check)
-async function machineToCustody(mc) {
-  const { data: st } = await S.sb.from('app_settings').select('value').eq('key', 'mnt_manager').maybeSingle(); const mgr = st?.value;
-  const { data: ci } = await S.sb.from('custody_items').insert({ name: `${mc.code} — ${mc.name}`, category: 'machine', code: mc.serial_no || mc.code, qty: 1, unit: 'pcs', condition: mc.status === 'working' ? 'good' : 'needs_repair', machine_id: mc.id,
-    holder_type: mgr?.emp_id ? 'person' : 'stock', employee_id: mgr?.emp_id || null, holder_name: mgr?.name || null, location: mc.location || 'RAFCO factory', since: today(), active: true, brand: mc.brand || null }).select().single();
-  if (ci) await S.sb.from('custody_moves').insert({ custody_id: ci.id, action: mgr?.emp_id ? 'assign' : 'in', to_name: mgr?.name || L('ستوك رافكو', 'RAFCO stock'), employee_id: mgr?.emp_id || null, qty: 1, notes: L('ماكينة جديدة من الصيانة', 'new machine from maintenance'), by_name: myName() });
-  if (ci && mgr?.emp_id) await custodyFormNew({ key: 'emp:' + mgr.emp_id, name: mgr.name, employee_id: mgr.emp_id }, 'assign');
-  else await notify('storekeeper', `🔧 ${mc.code}: ${L('ماكينة جديدة — سجّلها عهدة على مدير الصيانة', 'new machine — record it as custody on the maintenance manager')}`, { kind: 'custody' });
-}
 async function machinePage(id) {
   const [{ data: mc }, logs] = await Promise.all([S.sb.from('machines').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('machine_logs').select('*').eq('machine_id', id).order('log_date', { ascending: false }))]);
   const cost = logs.reduce((a, l) => a + nz(l.cost), 0);
@@ -185,127 +116,9 @@ Object.assign(PAGES, { mnt_dash: { t: 'لوحة الصيانة', ico: '📊', r:
 // ======================================================================
 //  B3. Store custody: people from HR, signed forms, mandatory monthly check (note 24)
 // ======================================================================
-Object.assign(CUS_CAT, { machine: L('ماكينات المصنع', 'Factory machines'), appliance: L('أجهزة سكن', 'Housing appliances') });
 const holderKey = i => i.housing_id ? 'housing:' + i.housing_id : i.employee_id ? 'emp:' + i.employee_id : null;
 const monthNow = () => today().slice(0, 7);
-async function custodyFormNew(h, kind, changes) {
-  const items = await fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).eq('holder_type', 'person').eq('employee_id', h.employee_id)).catch(() => []);
-  const { data, error } = await S.sb.from('custody_forms').insert({ holder_key: h.key, holder_name: h.name, employee_id: h.employee_id, kind, month: kind === 'monthly' ? monthNow() : null, status: 'pending_sign', changes: changes || null,
-    items: items.map(i => ({ id: i.id, name: i.name, code: i.code, qty: i.qty, unit: i.unit, condition: i.condition, project_no: i.project_no, since: i.since, housing_id: i.housing_id })), by_name: myName() }).select().single();
-  if (error) throw error; return data;
-}
-async function custodyFormPrint(f) {
-  const its = f.items || [];
-  await printPages(`<h2 class="doc-t">${f.kind === 'monthly' ? 'جرد العهدة الشهري — Monthly Custody Check' : 'إقرار استلام عهدة — Custody Acknowledgement'}</h2>
-    <p>${f.kind === 'monthly' ? `جرد شهر <b>${esc(f.month || '')}</b> — ` : ''}أقر أنا / <b>${esc(f.holder_name || '')}</b> بأن العهدة الموضحة أدناه في حوزتي بالحالة المذكورة، وأتعهد بالمحافظة عليها وإعادتها عند الطلب أو عند انتهاء العمل.</p>
-    <table class="qt"><thead><tr><th>#</th><th>الصنف</th><th>الكود / السيريال</th><th>الكمية</th><th>المشروع / السكن</th><th>من</th><th>الحالة</th></tr></thead><tbody>
-    ${its.map((i, k) => `<tr><td>${k + 1}</td><td>${esc(i.name)}</td><td class="ltr">${esc(i.code || '')}</td><td>${fmt(i.qty)} ${esc(i.unit || '')}</td><td>${esc(i.project_no || (i.housing_id ? 'سكن #' + i.housing_id : ''))}</td><td>${esc(i.since || '')}</td><td>${esc(CUS_COND[i.condition] || '')}</td></tr>`).join('')}</tbody></table>
-    ${f.changes ? `<p><b>التغييرات / التلفيات:</b> ${esc(f.changes)}</p>` : ''}
-    <p class="muted">Form #${f.id} — ${esc(String(f.created_at || '').slice(0, 10))} — ${esc(f.by_name || '')}</p>
-    <div class="sign3"><div>المستلم<br>${esc(f.holder_name || '')}</div><div>أمين المخزن</div><div>الاعتماد</div></div>`, `Custody_${f.holder_name}_${f.id}.pdf`, { rtl: true });
-}
-async function custodyFormSign(f, after) {
-  const m = modal({ title: `✍ ${L('رفع النسخة الموقعة', 'Upload the signed copy')} — ${f.holder_name}`, body: `<p>${f.kind === 'monthly' ? L('جرد شهري', 'Monthly check') + ' ' + esc(f.month || '') : L('تسليم عهدة', 'Custody hand-over')} — ${(f.items || []).length} ${L('صنف', 'items')}</p><input type="file" id="cs-f" accept=".pdf,image/*">`,
-    foot: `<button class="btn ghost" id="cs-pr">🖨 ${L('طباعة النموذج', 'Print the form')}</button><button class="btn green" id="cs-ok">✔ ${L('رفع الموقّع', 'Upload signed')}</button>` });
-  $('#cs-pr', m.el).onclick = () => custodyFormPrint(f);
-  $('#cs-ok', m.el).onclick = async () => { const x = $('#cs-f', m.el).files[0]; if (!x) return toast(L('اختار الملف الموقّع', 'Choose the signed file'), true);
-    try { const p = (await attachFiles('STORE', 'store', [x], { kind: 'custody_signed', job_id: f.id }))[0];
-      await S.sb.from('custody_forms').update({ status: 'signed', signed_path: p, signed_at: new Date().toISOString() }).eq('id', f.id); m.close(); toast(L('اتحفظ ✔', 'Saved ✔')); after && after(); } catch (e) { fail(e); } };
-}
 // monthly check for one person: verify every item, log changes / damage, alert the CEO on damage
-async function custodyCheck(h, after) {
-  const items = await fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).eq('holder_type', 'person').eq('employee_id', h.employee_id).order('id'));
-  const m = modal({ wide: true, title: `☑ ${L('جرد العهدة الشهري', 'Monthly custody check')} — ${h.name} — ${monthNow()}`, body: `<table class="lines"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('الكمية الموجودة', 'Qty found')}</th><th>${L('الحالة', 'Condition')}</th><th>${L('ملاحظة', 'Note')}</th></tr></thead><tbody>
-      ${items.map((i, k) => `<tr><td>${esc(i.name)} <span class="ltr muted">${esc(i.code || '')}</span></td><td class="num">${fmt(i.qty)}</td><td><input type="number" data-cq="${k}" value="${nz(i.qty)}" style="width:80px"></td>
-        <td><select data-cc="${k}">${Object.entries(CUS_COND).map(([c, v]) => `<option value="${c}" ${c === i.condition ? 'selected' : ''}>${v}</option>`).join('')}</select></td><td><input data-cn="${k}"></td></tr>`).join('')}</tbody></table>`,
-    foot: `<button class="btn green" id="cc-ok">✔ ${L('حفظ الجرد واطبع النموذج', 'Save the check & print the form')}</button>` });
-  $('#cc-ok', m.el).onclick = async () => { const ch = [], dmg = [];
-    try { for (const [k, i] of items.entries()) { const q = nz($(`[data-cq="${k}"]`, m.el).value), c = $(`[data-cc="${k}"]`, m.el).value, n = $(`[data-cn="${k}"]`, m.el).value.trim();
-        if (q !== nz(i.qty) || c !== i.condition || n) { ch.push(`${i.name}: ${q !== nz(i.qty) ? `${fmt(i.qty)}→${fmt(q)} ` : ''}${c !== i.condition ? CUS_COND[c] : ''} ${n}`.trim());
-          await S.sb.from('custody_items').update({ qty: q, condition: c }).eq('id', i.id);
-          await S.sb.from('custody_moves').insert({ custody_id: i.id, action: c === 'lost' ? 'lost' : c === 'damaged' ? 'damaged' : 'check', from_name: h.name, to_name: h.name, employee_id: h.employee_id, qty: q, notes: `${L('جرد شهري', 'monthly check')} ${monthNow()} ${n}`.trim(), by_name: myName() });
-          if (['damaged', 'lost'].includes(c) || q < nz(i.qty)) dmg.push(i.name); } }
-      const f = await custodyFormNew(h, 'monthly', ch.join(' — ') || null);
-      if (dmg.length) await notify('ceo', `🧰 ${L('جرد عهدة', 'Custody check')} ${h.name}: ${L('تلف / نقص في', 'damage / shortage in')} ${dmg.join('، ')}`, { kind: 'custody' });
-      m.close(); await custodyFormPrint(f); toast(L('اطبع النموذج ووقّعه وارفعه من "مستني توقيع"', 'Print, sign and upload it from "Pending signature"')); after && after(); } catch (e) { fail(e); } };
-}
-pageCustody = async function (view) {
-  view = view || S._cuv || 'items'; S._cuv = view;
-  const [items0, ppl, forms, hs] = await Promise.all([fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).order('id', { ascending: false })), peopleList(),
-    fetchAll(() => S.sb.from('custody_forms').select('*').order('id', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('housings').select('id,name')).catch(() => [])]);
-  // round 8: vehicles belong to fleet, housing to HR — not shown in the store custody; machines are read-only here (held by the maintenance manager)
-  const items = items0.filter(i => i.category !== 'vehicle' && !i.housing_id && i.category !== 'housing');
-  const canE = ['storekeeper', 'admin'].includes(ME().role);
-  const holders = {}; items.filter(i => i.holder_type === 'person' && i.employee_id).forEach(i => { const k = 'emp:' + i.employee_id; (holders[k] = holders[k] || { key: k, employee_id: i.employee_id, name: i.holder_name || personName(ppl, i.employee_id), items: [] }).items.push(i); });
-  const lastCheck = k => forms.filter(f => f.holder_key === k && f.kind === 'monthly' && f.status === 'signed').sort((a, b) => b.id - a.id)[0];
-  const overdue = Object.values(holders).filter(h => { const c = lastCheck(h.key); return !c || daysTo(String(c.signed_at || c.created_at).slice(0, 10)) < -31; });
-  const pend = forms.filter(f => f.status === 'pending_sign');
-  const hn = Object.fromEntries(hs.map(h => [h.id, h.name]));
-  $('#page').innerHTML = `<div class="page-head"><h1>🧰 ${L('العُهد', 'Custody')}</h1><div class="grow"></div>${canE ? `<button class="btn green" id="cu-new">+ ${L('عهدة جديدة', 'New item')}</button>` : ''}</div>
-    <div class="kpis"><div class="kpi"><div class="v num">${items.length}</div><div class="l">${L('صنف عهدة', 'custody items')}</div></div><div class="kpi"><div class="v num">${Object.keys(holders).length}</div><div class="l">${L('شخص عنده عهدة', 'people holding custody')}</div></div>
-      <div class="kpi" data-cv="sign" style="cursor:pointer"><div class="v num ${pend.length ? 'neg' : ''}">${pend.length}</div><div class="l">${L('مستني توقيع', 'pending signature')}</div></div><div class="kpi" data-cv="check" style="cursor:pointer"><div class="v num ${overdue.length ? 'neg' : ''}">${overdue.length}</div><div class="l">${L('جرد شهري متأخر', 'monthly checks overdue')}</div></div></div>
-    <div class="tabs">${[['items', L('كل العهد', 'All items')], ['people', L('حسب الشخص', 'By person')], ['sign', L('مستني توقيع', 'Pending signature')], ['check', L('الجرد الشهري', 'Monthly checks')], ['machines', L('ماكينات المصنع', 'Factory machines')]].map(([k, t]) => `<a data-cv="${k}" class="${k === view ? 'active' : ''}">${t}</a>`).join('')}</div><div id="cu-g"></div>`;
-  $$('[data-cv]').forEach(a => a.onclick = () => pageCustody(a.dataset.cv));
-  const holder = i => i.holder_type === 'person' ? `👤 <b>${esc(i.holder_name || personName(ppl, i.employee_id))}</b>${i.housing_id ? ' — 🏠 ' + esc(hn[i.housing_id] || '') : ''}` : `🏬 ${L('ستوك', 'Stock')}${i.location ? ' — ' + esc(i.location) : ''}`;
-  const G = $('#cu-g'), redraw = () => pageCustody(view);
-  if (view === 'items' || view === 'machines') {
-    const rows = items.filter(i => view === 'machines' ? i.category === 'machine' : true);
-    grid(G, { rows, footer: true, onRow: i => canE && i.category !== 'machine' && custodyItem(i), cols: [{ key: 'name', label: L('الصنف', 'Item') }, { key: 'category', label: L('النوع', 'Type'), f: i => esc(CUS_CAT[i.category] || i.category) },
-      { key: 'code', label: L('الكود / السيريال', 'Code / serial'), f: i => `<span class="ltr">${esc(i.code || '')}</span>` }, { key: 'qty', label: L('الكمية', 'Qty'), num: true }, { key: 'holder_name', label: L('مع', 'Held by'), f: holder, v: i => i.holder_name || 'Stock' },
-      { key: 'project_no', label: L('المشروع / الموقع', 'Project / site'), f: i => `<span class="ltr">${esc(i.project_no || '')}</span>` }, { key: 'since', label: L('من', 'Since'), f: i => `<span class="num">${esc(i.since || '')}</span>` },
-      { key: 'condition', label: L('الحالة', 'Condition'), f: i => `<span class="pill ${i.condition === 'good' ? 'in' : 'out'}">${esc(CUS_COND[i.condition] || i.condition || '')}</span>` }] }); }
-  if (view === 'people' || view === 'check') {
-    const rows = Object.values(holders).map(h => ({ ...h, n: h.items.length, last: lastCheck(h.key) }));
-    grid(G, { rows: view === 'check' ? rows.sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0)) : rows, footer: false, cols: [{ key: 'name', label: L('الشخص', 'Person'), f: h => `<b>${esc(h.name)}</b>` }, { key: 'n', label: L('أصناف', 'Items'), num: true },
-      { key: 'last', label: L('آخر جرد موقّع', 'Last signed check'), f: h => h.last ? `<span class="num">${esc(String(h.last.signed_at || '').slice(0, 10))}</span>` : `<span class="pill out">${L('مفيش', 'none')}</span>` },
-      { key: 'od', label: '', f: h => overdue.includes(holders[h.key]) ? `<span class="pill out">⚠ ${L('متأخر', 'overdue')}</span>` : `<span class="pill in">✔</span>` },
-      { key: 'x', label: '', f: h => `<button class="btn ghost sm" data-hp="${h.key}">🖨 ${L('النموذج', 'Form')}</button> ${canE ? `<button class="btn green sm" data-hc="${h.key}">☑ ${L('جرد شهري', 'Monthly check')}</button>` : ''}` }] });
-    $$('[data-hp]', G).forEach(b => b.onclick = async () => { const h = holders[b.dataset.hp]; const f = await custodyFormNew(h, 'assign'); await custodyFormPrint(f); redraw(); });
-    $$('[data-hc]', G).forEach(b => b.onclick = () => custodyCheck(holders[b.dataset.hc], redraw)); }
-  if (view === 'sign') grid(G, { rows: pend, footer: false, onRow: f => custodyFormSign(f, redraw), cols: [{ key: 'created_at', label: L('التاريخ', 'Date'), f: f => `<span class="num">${esc(String(f.created_at).slice(0, 10))}</span>` }, { key: 'holder_name', label: L('الشخص', 'Person') },
-    { key: 'kind', label: L('النوع', 'Type'), f: f => f.kind === 'monthly' ? L('جرد شهري', 'Monthly check') + ' ' + esc(f.month || '') : L('تسليم', 'Hand-over') }, { key: 'n', label: L('أصناف', 'Items'), num: true, v: f => (f.items || []).length }, { key: 'changes', label: L('تغييرات', 'Changes') }] });
-  if ($('#cu-new')) $('#cu-new').onclick = () => custodyItem(null);
-};
-custodyItem = async function (i, opt = {}) {
-  const ppl = await peopleList(), mv = i ? await fetchAll(() => S.sb.from('custody_moves').select('*').eq('custody_id', i.id).order('id', { ascending: false })) : [];
-  const hs = await fetchAll(() => S.sb.from('housings').select('id,name,supervisor_id')).catch(() => []);
-  const ACT = { in: L('دخول', 'In'), assign: L('تسليم لشخص', 'Handed to'), transfer: L('نقل لشخص', 'Transferred'), return: L('رجوع للستوك', 'Returned'), damaged: L('تالفة', 'Damaged'), lost: L('مفقودة', 'Lost'), repair: L('صيانة', 'Repair'), check: L('جرد', 'Check') };
-  const cur = i || { category: opt.category || 'tool', qty: 1, condition: 'good', housing_id: opt.housing_id || null };
-  const m = modal({ wide: true, title: i ? `🧰 ${i.name}` : L('عهدة جديدة', 'New custody item'), body: `<div class="form-grid">
-      <div class="field span2"><label>${L('الصنف', 'Item')} *</label><input id="ci-n" value="${esc(cur.name || '')}"></div><div class="field"><label>${L('النوع', 'Type')}</label><select id="ci-c">${Object.entries(CUS_CAT).map(([k, v]) => `<option value="${k}" ${k === cur.category ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('الماركة', 'Brand')}</label><input id="ci-b" value="${esc(cur.brand || '')}"></div><div class="field"><label>${L('الكود / السيريال', 'Code / serial')}</label><input id="ci-s" value="${esc(cur.code || '')}"></div><div class="field"><label>${L('الكمية', 'Qty')}</label><input type="number" id="ci-q" value="${esc(cur.qty ?? 1)}"></div>
-      <div class="field"><label>${L('القيمة للوحدة', 'Unit value')}</label><input type="number" id="ci-v" value="${esc(cur.value ?? '')}"></div><div class="field"><label>${L('الحالة', 'Condition')}</label><select id="ci-k">${Object.entries(CUS_COND).map(([k, v]) => `<option value="${k}" ${k === cur.condition ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('المشروع / الموقع', 'Project / site')}</label><input id="ci-p" value="${esc(cur.project_no || '')}"></div><div class="field"><label>${L('السكن (لأجهزة السكن)', 'Housing (for appliances)')}</label><select id="ci-h"><option value=""></option>${hs.map(h => `<option value="${h.id}" ${h.id === cur.housing_id ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('صورة', 'Photo')}</label><input type="file" id="ci-ph" accept="image/*"></div><div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ci-o" value="${esc(cur.notes || '')}"></div></div>
-    <h3 class="sec">${i ? L('مع مين دلوقتي', 'Held by now') + ': ' + (i.holder_type === 'person' ? '👤 <b>' + esc(i.holder_name || '') + '</b>' : '🏬 ' + L('ستوك رافكو', 'RAFCO stock')) : L('تسليم لـ (فاضي = ستوك رافكو)', 'Hand to (empty = RAFCO stock)')}</h3>
-    <div class="form-grid"><div class="field span2"><label>${L('الشخص (من HR)', 'Person (from HR)')}</label><select id="ci-to">${personOptions(ppl, opt.employee_id || '')}</select></div></div>
-    ${i ? `<div class="nest-btns"><button class="btn green sm" id="ci-as">👤 ${L('تسليم / نقل', 'Hand over / transfer')}</button>${i.holder_type === 'person' ? `<button class="btn ghost sm" id="ci-rt">🏬 ${L('رجوع للستوك', 'Return to stock')}</button>` : ''}<button class="btn ghost sm" id="ci-rp">🔧 ${L('صيانة', 'Repair')}</button><button class="btn ghost sm" id="ci-dm">⚠ ${L('تالفة', 'Damaged')}</button><button class="btn ghost sm" id="ci-ls">✖ ${L('مفقودة', 'Lost')}</button></div>
-      <h3 class="sec">${L('الحركات', 'History')}</h3>${mv.length ? `<ul class="flist">${mv.map(x => `<li><span class="num">${esc(x.move_date)}</span> — <b>${esc(ACT[x.action] || x.action)}</b> ${x.from_name ? esc(x.from_name) + ' → ' : ''}${esc(x.to_name || '')} ${x.notes ? '— ' + esc(x.notes) : ''} <span class="muted">${esc(x.by_name || '')}</span></li>`).join('')}</ul>` : ''}` : ''}`,
-    foot: `<button class="btn green" id="ci-ok">${L('حفظ', 'Save')}</button>` });
-  const val = async () => { const v = { name: $('#ci-n', m.el).value.trim(), category: $('#ci-c', m.el).value, brand: $('#ci-b', m.el).value.trim() || null, code: $('#ci-s', m.el).value.trim() || null, qty: nz($('#ci-q', m.el).value) || 1, value: Number($('#ci-v', m.el).value) || null,
-    condition: $('#ci-k', m.el).value, project_no: $('#ci-p', m.el).value.trim() || null, housing_id: Number($('#ci-h', m.el).value) || null, notes: $('#ci-o', m.el).value.trim() || null };
-    const ph = $('#ci-ph', m.el).files[0]; if (ph) v.photo_path = (await attachFiles('STORE', 'store', [ph], { kind: 'photo' }))[0]; return v; };
-  const by = myName(), after = () => { m.close(); opt.after ? opt.after() : pageCustody(); };
-  const sign = async (empId, name) => { const f = await custodyFormNew({ key: 'emp:' + empId, name, employee_id: empId }, 'assign'); toast(L('اطبع إقرار العهدة ووقّعه وارفعه', 'Print the custody form, sign it and upload it')); await custodyFormPrint(f); };
-  $('#ci-ok', m.el).onclick = async () => { try { const v = await val(); if (!v.name) return toast(L('اكتب الصنف', 'Enter the item'), true);
-      if (i) { const { error } = await S.sb.from('custody_items').update(v).eq('id', i.id); if (error) throw error; return after(); }
-      const to = Number($('#ci-to', m.el).value) || null, nm = personName(ppl, to);
-      const { data, error } = await S.sb.from('custody_items').insert({ ...v, active: true, since: today(), holder_type: to ? 'person' : 'stock', holder_name: nm || null, employee_id: to }).select().single(); if (error) throw error;
-      await S.sb.from('custody_moves').insert({ custody_id: data.id, action: to ? 'assign' : 'in', to_name: nm || L('ستوك رافكو', 'RAFCO stock'), employee_id: to, qty: v.qty, by_name: by });
-      if (to) await sign(to, nm); after(); } catch (e) { fail(e); } };
-  if (!i) return;
-  const move = async (action, patch, to) => { const { error } = await S.sb.from('custody_items').update(patch).eq('id', i.id); if (error) return fail(error);
-    await S.sb.from('custody_moves').insert({ custody_id: i.id, action, from_name: i.holder_type === 'person' ? i.holder_name : L('ستوك رافكو', 'RAFCO stock'), to_name: to || null, employee_id: patch.employee_id || null, project_no: i.project_no, qty: i.qty, by_name: by });
-    if (['damaged', 'lost'].includes(action)) await notify('ceo', `🧰 ${i.name}: ${action === 'lost' ? L('مفقودة', 'lost') : L('تالفة', 'damaged')} — ${i.holder_name || ''}`, { kind: 'custody' });
-    if (patch.employee_id) await sign(patch.employee_id, to); after(); };
-  $('#ci-as', m.el).onclick = () => { const to = Number($('#ci-to', m.el).value) || null; if (!to) return toast(L('اختار الشخص', 'Pick the person'), true); const nm = personName(ppl, to);
-    move(i.holder_type === 'person' ? 'transfer' : 'assign', { holder_type: 'person', holder_name: nm, employee_id: to, since: today() }, nm); };
-  if ($('#ci-rt', m.el)) $('#ci-rt', m.el).onclick = () => move('return', { holder_type: 'stock', holder_name: null, employee_id: null, since: today() }, L('ستوك رافكو', 'RAFCO stock'));
-  $('#ci-rp', m.el).onclick = () => move('repair', { condition: 'needs_repair' }, L('صيانة', 'Repair'));
-  $('#ci-dm', m.el).onclick = async () => { if (await confirmBox(L('تسجيلها تالفة؟', 'Mark as damaged?'))) move('damaged', { condition: 'damaged' }); };
-  $('#ci-ls', m.el).onclick = async () => { if (await confirmBox(L('تسجيلها مفقودة؟', 'Mark as lost?'))) move('lost', { condition: 'lost' }); };
-};
-custodyDeclaration = async function (name) { const ppl = await peopleList(); const p = ppl.find(x => x.name === name); if (!p) return toast(L('الشخص مش في HR', 'Not in HR'), true); const f = await custodyFormNew({ key: 'emp:' + p.id, name, employee_id: p.id }, 'assign'); await custodyFormPrint(f); };
 
 // ======================================================================
 //  B4. inbox: QA, maintenance, custody signatures / monthly checks

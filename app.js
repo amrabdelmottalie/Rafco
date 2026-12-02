@@ -16,7 +16,6 @@ function fmt(v, d = 2) {
 const today = () => new Date().toISOString().slice(0, 10);
 const ROLE_AR = { admin: 'مدير', sales: 'مبيعات', procurement: 'مشتريات', storekeeper: 'أمين مخزن', engineering: 'هندسة', viewer: 'مشاهد (الإدارة)', pending: 'بانتظار الموافقة' };
 const VOUCHERS = ['اضافه', 'صرف', 'ارتجاع', 'دليفرى', 'رصيد بدايه', 'LAZER', 'جديد'];
-const IN_V = ['اضافه', 'رصيد بدايه', 'جديد'], RET_V = ['ارتجاع'];
 
 const S = { sb: null, user: null, profile: null, projects: [], projMap: {}, sections: {}, lookups: {}, page: 'home' };
 const can = {
@@ -293,38 +292,10 @@ const projOptions = (sel = '', all = true) => (all ? '<option value="">كل ال
 const typeOptions = (sel = '', all = true) => (all ? '<option value="">كل الأنواع</option>' : '') +
   Calc.TYPES.concat(sel && !Calc.TYPES.includes(sel) ? [sel] : []).map(t => `<option ${t === sel ? 'selected' : ''}>${esc(t)}</option>`).join('');
 const datalist = (id, arr) => `<datalist id="${id}">${arr.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
-function dirPill(r) {
-  if (nz(r.qty_in)) return `<span class="pill in">وارد</span>`;
-  if (nz(r.qty_out)) return `<span class="pill out">منصرف</span>`;
-  if (nz(r.qty_ret)) return `<span class="pill ret">مرتجع</span>`;
-  return '';
-}
 
 // ======================================================================
 //  Movements (حركة المخزن)
 // ======================================================================
-const MOVE_COLS = [
-  { key: 'mv_date', label: 'التاريخ', f: r => `<span class="num">${esc(r.mv_date || '')}</span>` },
-  { key: 'voucher', label: 'نوع السند', f: r => `${dirPill(r)} ${esc(r.voucher || '')}` },
-  { key: 'project_no', label: 'رقم المشروع', f: r => `<span class="ltr">${esc(r.project_no || '')}</span>` },
-  { key: 'project_name', label: 'المشروع' },
-  { key: 'pr_no', label: 'PR' },
-  { key: 'code', label: 'كود المادة', f: r => `<span class="ltr">${esc(r.code || '')}</span>` },
-  { key: 'descr', label: 'الوصف', f: r => `<span class="ltr">${esc(r.descr || '')}</span>` },
-  { key: 'qty_in', label: 'وارد', num: true, sum: true },
-  { key: 'qty_out', label: 'منصرف', num: true, sum: true },
-  { key: 'qty_ret', label: 'مرتجع', num: true, sum: true },
-  { key: 'unit_wt', label: 'وزن القطعة kg', num: true },
-  { key: 'total_wt', label: 'الوزن الكلي kg', num: true, sum: true },
-  { key: 'price', label: 'السعر', num: true },
-  { key: 'supplier', label: 'المورد' },
-  { key: 'building', label: 'المبنى' },
-  { key: 'po_inv', label: 'PO/INV' },
-  { key: 'dn', label: 'DN' },
-  { key: 'store', label: 'المخزن' },
-  { key: 'note', label: 'ملاحظات' },
-  { key: 'created_by_email', label: 'أدخلها' }
-];
 
 async function pageMoves() {
   const P = $('#page');
@@ -386,212 +357,14 @@ async function pageMoves() {
 }
 
 // ---------- voucher (header + lines) ----------
-async function openVoucher({ voucher = 'اضافه', edit = null, prefill = null }) {
-  const stock = Object.fromEntries((await fetchAll(() => S.sb.from('v_stock').select('code,balance,rafco_balance'))).map(r => [r.code, r]));
-  const h = edit || prefill || { mv_date: today(), voucher, store: 'RAFCO ALJUBAIL' };
-  const kind = v => IN_V.includes(v) ? 'in' : RET_V.includes(v) ? 'ret' : 'out';
-  const m = modal({
-    wide: true,
-    title: edit ? `تعديل حركة #${edit.id}` : 'سند جديد',
-    body: `<div class="form-grid">
-        <div class="field"><label>التاريخ</label><input type="date" id="v-date" value="${esc(h.mv_date || '')}"></div>
-        <div class="field"><label>نوع السند</label><input id="v-voucher" list="dl-v" value="${esc(h.voucher || '')}"></div>
-        <div class="field span2"><label>المشروع</label><select id="v-proj">${projOptions(h.project_no || '', false)}</select></div>
-        <div class="field"><label>رقم PR</label><input id="v-pr" value="${esc(h.pr_no || '')}"></div>
-        <div class="field"><label>المورد</label><input id="v-sup" list="dl-sup" value="${esc(h.supplier || '')}"></div>
-        <div class="field"><label>المخزن</label><input id="v-store" list="dl-store" value="${esc(h.store || '')}"></div>
-        <div class="field"><label>المبنى</label><input id="v-bld" list="dl-bld" value="${esc(h.building || '')}"></div>
-        <div class="field"><label>PO / فاتورة</label><input id="v-po" value="${esc(h.po_inv || '')}"></div>
-        <div class="field"><label>DN</label><input id="v-dn" value="${esc(h.dn || '')}"></div>
-      </div>
-      ${datalist('dl-v', S.lookups.voucher)}${datalist('dl-sup', S.lookups.supplier)}${datalist('dl-store', S.lookups.store)}${datalist('dl-bld', S.lookups.building)}${datalist('dl-gr', S.lookups.grade)}
-      <table class="lines"><thead><tr>
-        <th style="width:130px">النوع</th><th style="width:80px">الرتبة Grade</th><th style="width:70px">السمك/القطر mm</th><th style="width:90px">المقاس/العرض</th><th style="width:66px">الطول m</th>
-        <th style="width:70px">وارد</th><th style="width:70px">منصرف</th><th style="width:70px">مرتجع</th><th style="width:80px">السعر</th><th style="width:80px">وزن القطعة</th>
-        <th>الكود والوصف</th><th style="width:110px">ملاحظات</th><th style="width:24px"></th></tr></thead><tbody id="v-lines"></tbody></table>
-      ${edit ? '' : `<div style="margin-top:10px;display:flex;gap:8px"><button class="btn ghost sm" id="v-add">+ سطر</button><button class="btn ghost sm" id="v-frompr">تحميل الأصناف من PR</button></div>`}
-      <div class="muted" style="margin-top:8px;font-size:12px">المقاس: الألواح بالمتر (1.5) — SHS/RHS/الزاوية بالصيغة 100x200 — المواسير القطر الخارجي mm — IPE/HEA/UPN رقم القطاع (270). الوزن يُحسب تلقائياً ويمكن تعديله.</div>`,
-    foot: `<button class="btn green" id="v-save">حفظ</button>${edit ? '' : '<button class="btn ghost" id="v-save-print">حفظ وطباعة</button>'}<div class="grow"></div>
-      ${edit && can.admin() ? '<button class="btn red" id="v-del">حذف الحركة</button>' : ''}`
-  });
-  const tb = $('#v-lines', m.el);
-  function addLine(l = {}) {
-    const k = kind($('#v-voucher', m.el).value);
-    const tr = document.createElement('tr');
-    tr.innerHTML = `<td><select data-f="type">${typeOptions(l.type || 'Plate / Sheet', false)}</select></td>
-      <td><input data-f="grade" list="dl-gr" value="${esc(l.grade || '')}"></td>
-      <td><input data-f="thk" class="ltr" value="${esc(l.thk ?? '')}"></td>
-      <td><input data-f="size" class="ltr" value="${esc(l.size ?? '')}"></td>
-      <td><input data-f="length" class="ltr" value="${esc(l.length ?? '')}"></td>
-      <td class="q-in"><input data-f="qty_in" class="ltr" value="${esc(nz(l.qty_in) || (!edit && k === 'in' && l.qty ? l.qty : '') || '')}"></td>
-      <td class="q-out"><input data-f="qty_out" class="ltr" value="${esc(nz(l.qty_out) || '')}"></td>
-      <td class="q-ret"><input data-f="qty_ret" class="ltr" value="${esc(nz(l.qty_ret) || '')}"></td>
-      <td><input data-f="price" class="ltr" value="${esc(l.price ?? '')}"></td>
-      <td><input data-f="unit_wt" class="ltr" value="${esc(l.unit_wt != null ? +Number(l.unit_wt).toFixed(4) : '')}"></td>
-      <td class="auto"><div class="ltr" data-o="code"></div><div class="ltr" data-o="descr"></div><div class="bal" data-o="bal"></div></td>
-      <td><input data-f="note" value="${esc(l.note || '')}"></td>
-      <td>${edit ? '' : '<span class="del-line" title="حذف السطر">✕</span>'}</td>`;
-    tr._wtManual = edit ? (l.unit_wt != null && Math.abs(nz(l.unit_wt) - nz(Calc.unitWeight(l, S.sections))) > 1e-6) : false;
-    tr._code = edit ? l.code : null; // keep stored code of old records unless the item changes
-    const v = f => $(`[data-f="${f}"]`, tr).value.trim();
-    function upd(changed) {
-      const it = { type: v('type'), grade: v('grade'), thk: v('thk'), size: v('size'), length: v('length') };
-      if (changed && ['type', 'grade', 'thk', 'size', 'length'].includes(changed)) tr._code = null;
-      const code = tr._code || Calc.materialCode(it);
-      if (changed === 'unit_wt') tr._wtManual = v('unit_wt') !== '';
-      if (!tr._wtManual) { const w = Calc.unitWeight(it, S.sections); $('[data-f="unit_wt"]', tr).value = w == null ? '' : +w.toFixed(4); }
-      $('[data-o="code"]', tr).textContent = code;
-      $('[data-o="descr"]', tr).textContent = Calc.description(it);
-      const s = stock[code];
-      const bal = s ? nz(s.balance) : 0;
-      const out = nz(v('qty_out'));
-      $('[data-o="bal"]', tr).innerHTML = code ? `الرصيد الحالي: <b class="${bal > 0 ? 'pos' : bal < 0 ? 'neg' : ''}">${fmt(bal)}</b>${!edit && out > bal ? ' <span class="neg">— الصرف أكبر من الرصيد</span>' : ''}` : '';
-    }
-    $$('input,select', tr).forEach(i => i.addEventListener('input', () => upd(i.dataset.f)));
-    const dl = $('.del-line', tr); if (dl) dl.onclick = () => tr.remove();
-    tb.appendChild(tr); upd();
-    return tr;
-  }
-  function readLines() {
-    return $$('tr', tb).map(tr => {
-      const v = f => $(`[data-f="${f}"]`, tr).value.trim();
-      const it = { type: v('type'), grade: v('grade') || null, thk: v('thk'), size: v('size') || null, length: v('length') };
-      const numOrNull = s => (s === '' ? null : Number(s));
-      return {
-        type: it.type, grade: it.grade, thk: numOrNull(it.thk), size: it.size, length: numOrNull(it.length),
-        qty_in: nz(v('qty_in')), qty_out: nz(v('qty_out')), qty_ret: nz(v('qty_ret')),
-        price: numOrNull(v('price')), unit_wt: numOrNull(v('unit_wt')),
-        code: tr._code || Calc.materialCode(it), descr: Calc.description(it), note: v('note') || null,
-        _bad: [it.thk, it.length, v('price'), v('unit_wt'), v('qty_in'), v('qty_out'), v('qty_ret')].some(x => x !== '' && isNaN(Number(x)))
-      };
-    });
-  }
-  if (edit) addLine(edit); else addLine({});
-  $('#v-voucher', m.el).addEventListener('change', () => {
-    // move the typed quantity to the column that matches the voucher type
-    const k = kind($('#v-voucher', m.el).value);
-    $$('tr', tb).forEach(tr => {
-      const q = ['qty_in', 'qty_out', 'qty_ret'].map(f => $(`[data-f="${f}"]`, tr));
-      const filled = q.filter(i => i.value.trim() !== '');
-      if (filled.length === 1) { const val = filled[0].value; q.forEach(i => i.value = ''); $(`[data-f="qty_${k}"]`, tr).value = val; }
-    });
-  });
-  if (!edit) {
-    $('#v-add', m.el).onclick = () => { const last = $$('tr', tb).pop(); const tr = addLine(last ? { type: $('[data-f="type"]', last).value, grade: $('[data-f="grade"]', last).value } : {}); $('[data-f="thk"]', tr).focus(); };
-    $('#v-frompr', m.el).onclick = async () => {
-      const pj = $('#v-proj', m.el).value, pr = $('#v-pr', m.el).value.trim();
-      if (!pj || !pr) return toast('اختر المشروع واكتب رقم PR أولاً', true);
-      const { data, error } = await S.sb.from('v_pr_status').select('*').eq('project_no', pj).eq('pr_no', pr).order('id');
-      if (error) return fail(error);
-      if (!data.length) return toast('لا توجد أصناف لهذا الـ PR', true);
-      const k = kind($('#v-voucher', m.el).value);
-      // drop the empty starting line
-      $$('tr', tb).forEach(tr => { if (!$$('input', tr).some(i => i.value.trim() && i.dataset.f !== 'unit_wt')) tr.remove(); });
-      data.forEach(p => {
-        const q = k === 'in' ? Math.max(0, nz(p.remain)) : '';
-        const tr = addLine({ ...p, unit_wt: p.unit_wt, price: p.price, note: null });
-        if (q !== '') { $('[data-f="qty_in"]', tr).value = q || ''; $('[data-f="qty_in"]', tr).dispatchEvent(new Event('input')); }
-      });
-      if (!$('#v-bld', m.el).value && data[0].building) $('#v-bld', m.el).value = data[0].building;
-      toast(`تم تحميل ${data.length} صنف من PR ${pr}`);
-    };
-  }
-  async function save(print) {
-    const head = {
-      mv_date: $('#v-date', m.el).value || null, voucher: $('#v-voucher', m.el).value.trim() || null,
-      project_no: $('#v-proj', m.el).value || null, pr_no: $('#v-pr', m.el).value.trim() || null,
-      supplier: $('#v-sup', m.el).value.trim() || null, store: $('#v-store', m.el).value.trim() || null,
-      building: $('#v-bld', m.el).value.trim() || null, po_inv: $('#v-po', m.el).value.trim() || null, dn: $('#v-dn', m.el).value.trim() || null
-    };
-    if (!head.project_no) return toast('اختر المشروع', true);
-    let lines = readLines().filter(l => l.qty_in || l.qty_out || l.qty_ret || edit);
-    if (!lines.length) return toast('اكتب الكمية في سطر واحد على الأقل', true);
-    if (lines.some(l => l._bad)) return toast('يوجد رقم غير صحيح في أحد الأسطر', true);
-    const over = lines.filter(l => !edit && l.qty_out > nz(stock[l.code]?.balance));
-    if (over.length && !(await confirmBox(`يوجد ${over.length} صنف الصرف فيه أكبر من الرصيد. هل تريد الحفظ؟`))) return;
-    lines = lines.map(({ _bad, ...l }) => ({ ...head, ...l }));
-    $('#v-save', m.el).disabled = true;
-    try {
-      if (edit) {
-        const { error } = await S.sb.from('movements').update(lines[0]).eq('id', edit.id); if (error) throw error;
-        toast('تم حفظ التعديل');
-      } else {
-        const { data, error } = await S.sb.from('movements').insert(lines).select('*'); if (error) throw error;
-        toast(`تم حفظ ${data.length} سطر`);
-        if (print) printVoucher(head, data);
-      }
-      m.close(); S.reloadMoves && S.page === 'moves' ? S.reloadMoves() : go(S.page);
-    } catch (e) { fail(e); $('#v-save', m.el).disabled = false; }
-  }
-  $('#v-save', m.el).onclick = () => save(false);
-  if (!edit) $('#v-save-print', m.el).onclick = () => save(true);
-  if (edit && can.admin()) $('#v-del', m.el).onclick = async () => {
-    if (!(await confirmBox('حذف هذه الحركة نهائياً؟'))) return;
-    const { error } = await S.sb.from('movements').delete().eq('id', edit.id); if (error) return fail(error);
-    toast('تم الحذف'); m.close(); S.reloadMoves && S.reloadMoves();
-  };
-}
 
-var printVoucher;   // replaced later — see the newer version
+// replaced later — see the newer version
 
 // item card: all movements of one material code
-async function showItem(code) {
-  if (!code) return;
-  const rows = await fetchAll(() => S.sb.from('v_movements').select('*').eq('code', code).order('mv_date').order('id'));
-  let bal = 0; rows.forEach(r => { bal += nz(r.qty_in) - nz(r.qty_out) + nz(r.qty_ret); r._bal = bal; });
-  const m = modal({ wide: true, title: `كارت الصنف — ${code}`, body: `<div class="muted ltr" style="margin-bottom:8px">${esc(rows[0]?.descr || '')}</div><div id="it-g"></div>`,
-    foot: `<button class="btn ghost" id="it-xl">تصدير Excel</button>` });
-  const cols = [MOVE_COLS[0], MOVE_COLS[1], MOVE_COLS[2], MOVE_COLS[3], MOVE_COLS[4], MOVE_COLS[7], MOVE_COLS[8], MOVE_COLS[9],
-    { key: '_bal', label: 'الرصيد بعد الحركة', num: true }, MOVE_COLS[13], MOVE_COLS[18], MOVE_COLS[19]];
-  grid($('#it-g', m.el), { cols, rows, onRow: can.edit() ? r => { m.close(); openVoucher({ edit: r }); } : null });
-  $('#it-xl', m.el).onclick = () => exportXlsx(rows, cols, 'Item_' + code);
-}
 
 // ======================================================================
 //  Stock (رصيد المخزن)
 // ======================================================================
-async function pageStock() {
-  const P = $('#page');
-  P.innerHTML = `<div class="page-head"><h1>رصيد المخزن</h1><div class="grow"></div><button class="btn ghost" id="s-xl">تصدير Excel</button></div>
-    <div class="filters">
-      <div><label>النوع</label><select id="s-type">${typeOptions()}</select></div>
-      <div><label>الرتبة</label><input id="s-grade" list="dl-sg">${datalist('dl-sg', S.lookups.grade)}</div>
-      <div><label>بحث بالكود أو الوصف</label><input type="search" id="s-q"></div>
-      <label class="chk"><input type="checkbox" id="s-nz" checked> الأصناف التي لها رصيد فقط</label>
-      <label class="chk"><input type="checkbox" id="s-neg"> الأرصدة السالبة فقط</label>
-    </div><div class="kpis" id="s-kpi"></div><div id="s-grid"></div>`;
-  const all = await fetchAll(() => S.sb.from('v_stock').select('*').order('code'));
-  const cols = [
-    { key: 'code', label: 'كود المادة', f: r => `<span class="ltr">${esc(r.code)}</span>` },
-    { key: 'descr', label: 'الوصف', f: r => `<span class="ltr">${esc(r.descr || '')}</span>` },
-    { key: 'type', label: 'النوع' }, { key: 'grade', label: 'الرتبة' },
-    { key: 'thk', label: 'السمك', num: true }, { key: 'size', label: 'المقاس', f: r => `<span class="ltr">${esc(r.size || '')}</span>` }, { key: 'length', label: 'الطول', num: true },
-    { key: 'qty_in', label: 'إجمالي الوارد', num: true, sum: true }, { key: 'qty_out', label: 'إجمالي المنصرف', num: true, sum: true }, { key: 'qty_ret', label: 'إجمالي المرتجع', num: true, sum: true },
-    { key: 'balance', label: 'الرصيد', num: true, sum: true, f: r => `<b class="num ${nz(r.balance) < 0 ? 'neg' : ''}">${fmt(r.balance)}</b>` },
-    { key: 'project_balance', label: 'رصيد المشاريع', num: true, sum: true }, { key: 'rafco_balance', label: 'رصيد رافكو (1001)', num: true, sum: true },
-    { key: 'unit_wt', label: 'وزن القطعة kg', num: true }, { key: 'balance_wt', label: 'وزن الرصيد kg', num: true, sum: true },
-    { key: 'price', label: 'السعر', num: true }, { key: 'rafco_value', label: 'قيمة رصيد رافكو', num: true, sum: true }
-  ];
-  const g = grid($('#s-grid'), { cols, rows: [], onRow: r => showItem(r.code), sortKey: 'code' });
-  let cur = [];
-  function filter() {
-    const t = $('#s-type').value, gr = $('#s-grade').value.trim().toLowerCase(), q = $('#s-q').value.trim().toLowerCase();
-    cur = all.filter(r => (!t || r.type === t) && (!gr || String(r.grade || '').toLowerCase() === gr) &&
-      (!q || String(r.code).toLowerCase().includes(q) || String(r.descr || '').toLowerCase().includes(q)) &&
-      (!$('#s-nz').checked || nz(r.balance) !== 0) && (!$('#s-neg').checked || nz(r.balance) < 0));
-    g.set(cur);
-    const sum = k => cur.reduce((a, r) => a + nz(r[k]), 0);
-    $('#s-kpi').innerHTML = `<div class="kpi"><div class="v">${cur.length}</div><div class="l">عدد الأصناف</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('balance'))}</div><div class="l">إجمالي الرصيد (قطعة)</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('balance_wt') / 1000, 2)} t</div><div class="l">وزن الرصيد</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('rafco_value'), 0)}</div><div class="l">قيمة رصيد رافكو SAR</div></div>
-      <div class="kpi"><div class="v neg">${cur.filter(r => nz(r.balance) < 0).length}</div><div class="l">أصناف رصيدها سالب</div></div>`;
-  }
-  ['s-type', 's-nz', 's-neg'].forEach(id => $('#' + id).onchange = filter);
-  $('#s-q').oninput = filter; $('#s-grade').oninput = filter;
-  $('#s-xl').onclick = () => exportXlsx(cur, cols, 'Stock');
-  filter();
-}
 
 // ======================================================================
 //  Purchase requests (PR)
@@ -713,76 +486,6 @@ function editPRLine(r) {
 // ======================================================================
 //  Reports
 // ======================================================================
-async function pageReports() {
-  const P = $('#page');
-  P.innerHTML = `<div class="page-head"><h1>التقارير</h1><div class="grow"></div><button class="btn ghost" id="r-xl">تصدير Excel</button></div>
-    <div class="tabs"><a data-t="pivot" class="active">ملخص حسب المقاس (زي شيت Reports)</a><a data-t="proj">ملخص المشاريع</a><a data-t="month">ملخص شهري</a><a data-t="sup">ملخص الموردين</a></div>
-    <div class="filters">
-      <div><label>النوع</label><select id="r-type">${typeOptions()}</select></div>
-      <div><label>المشروع</label><select id="r-proj">${projOptions()}</select></div>
-      <div><label>من تاريخ</label><input type="date" id="r-from"></div>
-      <div><label>إلى تاريخ</label><input type="date" id="r-to"></div>
-      <button class="btn" id="r-go">عرض</button>
-    </div><div id="r-out"></div>`;
-  let tab = 'pivot', data = [], cur = { rows: [], cols: [] };
-  $$('.tabs a').forEach(a => a.onclick = () => { tab = a.dataset.t; $$('.tabs a').forEach(x => x.classList.toggle('active', x === a)); draw(); });
-  async function load() {
-    $('#r-out').innerHTML = '<div class="loading">جاري التحميل…</div>';
-    const t = $('#r-type').value, pj = $('#r-proj').value, f = $('#r-from').value, to = $('#r-to').value;
-    data = await fetchAll(() => {
-      let q = S.sb.from('v_movements').select('mv_date,project_no,project_name,type,grade,thk,size,length,qty_in,qty_out,qty_ret,unit_wt,price,supplier,code,descr');
-      if (t) q = q.eq('type', t); if (pj) q = q.eq('project_no', pj); if (f) q = q.gte('mv_date', f); if (to) q = q.lte('mv_date', to);
-      return q.order('id');
-    });
-    draw();
-  }
-  function groupBy(keyFn, init) {
-    const m = new Map();
-    for (const r of data) {
-      const k = keyFn(r); let g = m.get(k);
-      if (!g) { g = { ...init(r), qty_in: 0, qty_out: 0, qty_ret: 0, len_in: 0, len_out: 0, len_ret: 0, wt_in: 0, wt_out: 0, wt_ret: 0, val_in: 0 }; m.set(k, g); }
-      const L = nz(r.length), W = nz(r.unit_wt);
-      g.qty_in += nz(r.qty_in); g.qty_out += nz(r.qty_out); g.qty_ret += nz(r.qty_ret);
-      g.len_in += nz(r.qty_in) * L; g.len_out += nz(r.qty_out) * L; g.len_ret += nz(r.qty_ret) * L;
-      g.wt_in += nz(r.qty_in) * W / 1000; g.wt_out += nz(r.qty_out) * W / 1000; g.wt_ret += nz(r.qty_ret) * W / 1000;
-      g.val_in += nz(r.qty_in) * nz(r.price);
-    }
-    return [...m.values()];
-  }
-  const n = (key, label, sum = true) => ({ key, label, num: true, sum });
-  function draw() {
-    let rows, cols, sk;
-    if (tab === 'pivot') {
-      rows = groupBy(r => [r.type, r.thk, r.size, r.length].join('|'), r => ({ type: r.type, thk: r.thk, size: r.size, length: r.length }));
-      rows.forEach(r => r.balance = r.qty_in - r.qty_out + r.qty_ret);
-      cols = [{ key: 'type', label: 'النوع' }, n('thk', 'السمك mm', false), { key: 'size', label: 'المقاس', f: r => `<span class="ltr">${esc(r.size ?? '')}</span>` }, n('length', 'الطول m', false),
-        n('qty_in', 'الوارد'), n('qty_out', 'المنصرف'), n('qty_ret', 'المرتجع'), n('balance', 'الصافي'),
-        n('len_in', 'إجمالي أطوال المستلمة m'), n('len_ret', 'إجمالي الأطوال المرتجعة m'), n('len_out', 'إجمالي الأطوال المنصرفة m'),
-        n('wt_in', 'وزن الوارد t'), n('wt_out', 'وزن المنصرف t')];
-      sk = 'thk';
-    } else if (tab === 'proj') {
-      rows = groupBy(r => r.project_no || '', r => ({ project_no: r.project_no, project_name: r.project_name }));
-      rows.forEach(r => r.net_wt = r.wt_out - r.wt_ret);
-      cols = [{ key: 'project_no', label: 'رقم المشروع', f: r => `<span class="ltr">${esc(r.project_no || '')}</span>` }, { key: 'project_name', label: 'المشروع' },
-        n('wt_in', 'وزن الوارد t'), n('wt_out', 'وزن المنصرف t'), n('wt_ret', 'وزن المرتجع t'), n('net_wt', 'صافي المستهلك t'), n('val_in', 'قيمة الوارد SAR')];
-      sk = 'project_no';
-    } else if (tab === 'month') {
-      rows = groupBy(r => (r.mv_date || 'بدون تاريخ').slice(0, 7), r => ({ month: (r.mv_date || 'بدون تاريخ').slice(0, 7) }));
-      cols = [{ key: 'month', label: 'الشهر' }, n('qty_in', 'قطع واردة'), n('qty_out', 'قطع منصرفة'), n('qty_ret', 'قطع مرتجعة'), n('wt_in', 'وزن الوارد t'), n('wt_out', 'وزن المنصرف t'), n('wt_ret', 'وزن المرتجع t'), n('val_in', 'قيمة الوارد SAR')];
-      sk = 'month';
-    } else {
-      rows = groupBy(r => r.supplier || '(بدون مورد)', r => ({ supplier: r.supplier || '(بدون مورد)' })).filter(r => r.qty_in);
-      cols = [{ key: 'supplier', label: 'المورد' }, n('qty_in', 'قطع واردة'), n('wt_in', 'وزن الوارد t'), n('val_in', 'قيمة الوارد SAR')];
-      sk = 'val_in';
-    }
-    cur = { rows, cols };
-    grid($('#r-out'), { cols, rows, sortKey: sk, sortDesc: sk === 'val_in' });
-  }
-  $('#r-go').onclick = () => load().catch(fail);
-  ['r-type', 'r-proj'].forEach(id => $('#' + id).onchange = () => load().catch(fail));
-  $('#r-xl').onclick = () => exportXlsx(cur.rows, cur.cols, 'Report_' + tab);
-  await load();
-}
 
 // ======================================================================
 //  Projects
@@ -822,70 +525,6 @@ function editProject(p) {
 // ======================================================================
 //  Admin: users, audit log, sections
 // ======================================================================
-async function pageUsers() {
-  const P = $('#page');
-  const users = await fetchAll(() => S.sb.from('profiles').select('*').order('created_at'));
-  P.innerHTML = `<div class="page-head"><h1>المستخدمين والصلاحيات</h1></div>
-    <p class="muted">أي شخص يفتح البرنامج ويضغط "إنشاء حساب جديد" يظهر هنا بحالة "بانتظار الموافقة". اختر صلاحيته ثم يسجّل الدخول.<br>
-    مدير: كل شيء واعتماد أوامر الشراء — مبيعات: العملاء والاستيميشن وعروض الأسعار — مشتريات: الموردين وطلبات وأوامر الشراء — أمين مخزن: حركات المخزن واستلام أوامر الشراء — مشاهد (الإدارة): يشوف كل حاجة بدون تعديل.</p>
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th>الاسم</th><th>البريد</th><th>الصلاحية</th><th>القسم</th><th>نشط</th><th>تاريخ التسجيل</th></tr></thead><tbody>
-    ${users.map(u => `<tr data-id="${u.id}"><td><input class="u-name" value="${esc(u.full_name || '')}" style="padding:4px 6px;border:1px solid var(--line);border-radius:6px"></td>
-      <td class="ltr">${esc(u.email)}</td>
-      <td><select class="u-role" ${u.id === S.user.id ? 'disabled' : ''}>${Object.entries(ROLE_AR).map(([k, v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
-      <td><select class="u-dept"><option value=""></option>${Object.entries(typeof DEPTS === 'object' ? DEPTS : {}).map(([k, v]) => `<option value="${k}" ${u.dept === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
-      <td><input type="checkbox" class="u-act" ${u.active ? 'checked' : ''} ${u.id === S.user.id ? 'disabled' : ''}></td>
-      <td class="num">${esc((u.created_at || '').slice(0, 10))}</td></tr>`).join('')}</tbody></table></div>`;
-  $$('tr[data-id]', P).forEach(tr => {
-    const id = tr.dataset.id;
-    const upd = async (patch) => { const { error } = await S.sb.from('profiles').update(patch).eq('id', id); if (error) return fail(error); toast('تم الحفظ'); };
-    $('.u-role', tr).onchange = e => upd({ role: e.target.value });
-    $('.u-act', tr).onchange = e => upd({ active: e.target.checked });
-    $('.u-dept', tr).onchange = e => upd({ dept: e.target.value || null });
-    $('.u-name', tr).onchange = e => upd({ full_name: e.target.value.trim() });
-  });
-}
 
-async function pageAudit() {
-  const P = $('#page');
-  const { data, error } = await S.sb.from('audit_log').select('*').order('id', { ascending: false }).limit(1000);
-  if (error) throw error;
-  const ACT = { INSERT: 'إضافة', UPDATE: 'تعديل', DELETE: 'حذف' };
-  const TBL = { movements: 'حركة', pr_lines: 'PR', projects: 'مشروع' };
-  const diff = r => {
-    if (r.action !== 'UPDATE') { const d = r.new_data || r.old_data || {}; return esc([d.code || d.name, d.descr, d.qty_in ? 'وارد ' + d.qty_in : '', d.qty_out ? 'منصرف ' + d.qty_out : '', d.qty_ret ? 'مرتجع ' + d.qty_ret : '', d.ordered ? 'مطلوب ' + d.ordered : ''].filter(Boolean).join(' | ')); }
-    const o = r.old_data || {}, n = r.new_data || {};
-    return Object.keys(n).filter(k => !['updated_at', 'updated_by'].includes(k) && JSON.stringify(o[k]) !== JSON.stringify(n[k]))
-      .map(k => { const sh = v => v == null ? '—' : typeof v === 'object' ? (JSON.stringify(v).length > 60 ? L('(بيانات معدّلة)', '(changed data)') : JSON.stringify(v)) : v; return `<b>${esc(k)}</b>: ${esc(sh(o[k]))} ← ${esc(sh(n[k]))}`; }).join(' &nbsp; ');
-  };
-  P.innerHTML = `<div class="page-head"><h1>سجل التعديلات</h1><span class="muted">آخر 1000 عملية</span></div><div id="a-grid"></div>`;
-  grid($('#a-grid'), { cols: [
-    { key: 'at', label: 'الوقت', f: r => `<span class="num">${esc(new Date(r.at).toLocaleString('en-GB'))}</span>` },
-    { key: 'user_email', label: 'المستخدم', f: r => `<span class="ltr">${esc(r.user_email || '')}</span>` },
-    { key: 'action', label: 'العملية', f: r => `<span class="pill ${r.action === 'DELETE' ? 'out' : r.action === 'INSERT' ? 'in' : 'ret'}">${ACT[r.action] || r.action}</span>` },
-    { key: 'tbl', label: 'الجدول', f: r => TBL[r.tbl] || esc(r.tbl) }, { key: 'row_id', label: 'رقم السجل' },
-    { key: 'd', label: 'التفاصيل', f: r => `<span style="white-space:normal">${diff(r)}</span>` }], rows: data, footer: false });
-}
 
-async function pageSections() {
-  const P = $('#page');
-  const rows = await fetchAll(() => S.sb.from('sections').select('*').order('type').order('size'));
-  P.innerHTML = `<div class="page-head"><h1>أوزان القطاعات (kg/m)</h1><div class="grow"></div><button class="btn green" id="sc-new">+ قطاع</button></div>
-    <p class="muted">تُستخدم لحساب وزن IPE / HEA / HEB / UC / UPN تلقائياً.</p><div id="sc-grid"></div>`;
-  const edit = (r) => {
-    const m = modal({ title: r ? 'تعديل قطاع' : 'قطاع جديد', body: `<div class="form-grid">
-      <div class="field"><label>النوع</label><select id="sc-t">${['IPE', 'HEA', 'HEB', 'UC', 'UPN'].map(t => `<option ${r?.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="field"><label>المقاس (كما يُكتب في الحركة)</label><input id="sc-s" class="ltr" value="${esc(r?.size || '')}"></div>
-      <div class="field"><label>الوزن kg/m</label><input id="sc-w" class="ltr" value="${esc(r?.kg_m ?? '')}"></div></div>`,
-      foot: `<button class="btn green" id="sc-save">حفظ</button><div class="grow"></div>${r ? '<button class="btn red" id="sc-del">حذف</button>' : ''}` });
-    $('#sc-save', m.el).onclick = async () => {
-      const row = { type: $('#sc-t', m.el).value, size: $('#sc-s', m.el).value.trim(), kg_m: Number($('#sc-w', m.el).value) };
-      if (!row.size || !(row.kg_m > 0)) return toast('بيانات غير صحيحة', true);
-      const q = r ? S.sb.from('sections').update(row).eq('type', r.type).eq('size', r.size) : S.sb.from('sections').insert(row);
-      const { error } = await q; if (error) return fail(error); m.close(); await loadMaster(); go('sections');
-    };
-    if (r) $('#sc-del', m.el).onclick = async () => { const { error } = await S.sb.from('sections').delete().eq('type', r.type).eq('size', r.size); if (error) return fail(error); m.close(); await loadMaster(); go('sections'); };
-  };
-  grid($('#sc-grid'), { cols: [{ key: 'type', label: 'النوع' }, { key: 'size', label: 'المقاس' }, { key: 'kg_m', label: 'kg/m', num: true }], rows, onRow: edit, footer: false, pageSize: 500 });
-  $('#sc-new').onclick = () => edit(null);
-}
 

@@ -62,56 +62,8 @@ async function printTaxInvoice(mv) {
 }
 
 // ---------------- partner card with the national address ----------------
-editPartner = function (p) {
-  const f = (k, lb, sp) => `<div class="field ${sp ? 'span2' : ''}"><label>${lb}</label><input id="pp-${k}" value="${esc(p?.[k] ?? '')}"></div>`;
-  const m = modal({ wide: true, title: p ? p.name : L('شريك جديد', 'New partner'), body: `<div class="form-grid">${f('name', L('الاسم (English)', 'Name (English)'), 1)}${f('name_ar', L('الاسم بالعربي', 'Name (Arabic)'), 1)}
-      <div class="field"><label>${L('النوع', 'Type')}</label><select id="pp-kind"><option value="customer">${L('عميل', 'Customer')}</option><option value="vendor" ${p?.kind === 'vendor' ? 'selected' : ''}>${L('مورد', 'Vendor')}</option><option value="both" ${p?.kind === 'both' ? 'selected' : ''}>${L('الاتنين', 'Both')}</option></select></div>
-      ${f('vat_no', L('الرقم الضريبي', 'VAT No.'))}${f('cr_no', L('السجل التجاري', 'C.R'))}${f('phone', L('التليفون', 'Phone'))}${f('email', 'Email')}${f('payment_days', L('مدة السداد (يوم)', 'Payment days'))}</div>
-    <h3 class="sec">${L('العنوان الوطني (مطلوب في الفاتورة الضريبية)', 'National address (needed on the tax invoice)')}</h3><div class="form-grid">
-      ${f('street', L('الشارع', 'Street'))}${f('district', L('الحي', 'District'))}${f('city', L('المدينة', 'City'))}${f('building_no', L('رقم المبنى', 'Building no.'))}${f('postal_code', L('الرمز البريدي', 'Postal code'))}${f('additional_no', L('الرقم الإضافي', 'Additional no.'))}${f('unit_no', L('الوحدة', 'Unit'))}${f('address', L('عنوان إضافي', 'Other address'), 1)}</div>`,
-    foot: `<button class="btn green" id="pp-ok">${L('حفظ', 'Save')}</button>` });
-  $('#pp-ok', m.el).onclick = async () => {
-    const row = {}; ['name', 'name_ar', 'vat_no', 'cr_no', 'phone', 'email', 'street', 'district', 'city', 'building_no', 'postal_code', 'additional_no', 'unit_no', 'address'].forEach(k => { row[k] = $('#pp-' + k, m.el).value.trim() || null; });
-    row.kind = $('#pp-kind', m.el).value; row.payment_days = $('#pp-payment_days', m.el).value ? Number($('#pp-payment_days', m.el).value) : null;
-    if (!row.name) return toast(L('الاسم مطلوب', 'Name is required'), true);
-    if (row.vat_no && !/^3\d{13}3$/.test(row.vat_no)) toast(L('تنبيه: الرقم الضريبي السعودي 15 رقم يبدأ وينتهي بـ 3', 'Note: a Saudi VAT number is 15 digits starting and ending with 3'), true);
-    const { error } = p ? await S.sb.from('acc_partners').update(row).eq('id', p.id) : await S.sb.from('acc_partners').insert(row); if (error) return fail(error); m.close(); await accLoad(); go(S.page);
-  };
-};
 
 // ---------------- customer & vendor accounts + statements ----------------
-async function partnerData() {
-  await accLoad();
-  const [ls, mvs] = await Promise.all([fetchAll(() => S.sb.from('acc_lines').select('*')), fetchAll(() => S.sb.from('acc_moves').select('*').eq('state', 'posted'))]);
-  return { ls, mvs };
-}
-async function pageAccounts(kind) {
-  const sale = kind === 'customer', { ls, mvs } = await partnerData();
-  const arAcc = accBy(sale ? '102100' : '201100')?.id, retAcc = accBy('102200')?.id;
-  let pos = []; if (!sale) pos = await fetchAll(() => S.sb.from('v_pos').select('*').in('status', ['approved', 'sent', 'closed'])).catch(() => []);
-  const parts = ACC.partners.filter(p => p.kind === kind || p.kind === 'both');
-  const rows = parts.map(p => { const L1 = ls.filter(l => l.partner_id === p.id), bal = L1.filter(l => l.account_id === arAcc).reduce((a, l) => a + (sale ? 1 : -1) * (nz(l.debit) - nz(l.credit)), 0);
-    const open = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice') && resid(m) > 0.01);
-    const over = open.filter(m => m.due_date && m.due_date < today()).reduce((a, m) => a + resid(m), 0), soon = open.filter(m => m.due_date && m.due_date >= today() && daysTo(m.due_date) <= 30).reduce((a, m) => a + resid(m), 0);
-    const inv = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice')).reduce((a, m) => a + nz(m.amount_total), 0);
-    const ret = sale ? L1.filter(l => l.account_id === retAcc).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0) : 0;
-    const pp = pos.filter(x => x.supplier_id && x.supplier_id === p.supplier_id), poTot = pp.reduce((a, x) => a + nz(x.total), 0);
-    const billed = mvs.filter(m => m.partner_id === p.id && m.move_type === 'in_invoice' && m.po_id).reduce((a, m) => a + nz(m.amount_total), 0);
-    return { p, name: p.name, bal, over, soon, inv, ret, poTot, notBilled: Math.max(0, poTot - billed), terms: [...new Set(pp.map(x => x.payment_terms).filter(Boolean))].join(' / ') }; })
-    .filter(r => r.bal || r.inv || r.poTot || r.ret);
-  $('#page').innerHTML = `<div class="page-head"><h1>${sale ? L('حسابات العملاء', 'Customer accounts') : L('حسابات الموردين', 'Vendor accounts')}</h1><div class="grow"></div>
-      <button class="btn ghost" id="pa-all">${L('كل العملاء والموردين', 'All partners')}</button></div>
-    <div class="kpis"><div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.bal, 0))}</div><div class="l">${sale ? L('إجمالي المستحق من العملاء', 'Total receivable') : L('إجمالي المستحق للموردين', 'Total payable')}</div></div>
-      <div class="kpi"><div class="v num neg">${money(rows.reduce((a, r) => a + r.over, 0))}</div><div class="l">${L('متأخر عن الاستحقاق', 'Overdue')}</div></div>
-      <div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.soon, 0))}</div><div class="l">${L('مستحق خلال 30 يوم', 'Due within 30 days')}</div></div>
-      ${sale ? `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.ret, 0))}</div><div class="l">${L('ضمان أعمال محتجز', 'Retention held')}</div></div>` : `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.notBilled, 0))}</div><div class="l">${L('أوامر شراء لسه ما اتفوترتش', 'PO value not yet billed')}</div></div>`}</div>
-    <div id="pa-g"></div>`;
-  grid($('#pa-g'), { rows, footer: true, onRow: r => partnerStatement(r.p, kind), cols: [{ key: 'name', label: sale ? L('العميل', 'Customer') : L('المورد', 'Vendor'), f: r => `<b>${esc(r.name)}</b>` },
-    { key: 'inv', label: L('إجمالي الفواتير', 'Invoiced'), num: true, sum: true }, ...(sale ? [{ key: 'ret', label: L('ضمان أعمال', 'Retention'), num: true, sum: true }] : [{ key: 'poTot', label: L('أوامر الشراء', 'POs'), num: true, sum: true }, { key: 'terms', label: L('شروط الدفع', 'Terms') }]),
-    { key: 'bal', label: L('الرصيد المستحق', 'Balance due'), num: true, sum: true, f: r => `<b class="num">${money(r.bal)}</b>` }, { key: 'over', label: L('متأخر', 'Overdue'), num: true, sum: true, f: r => r.over ? `<b class="num neg">${money(r.over)}</b>` : '' },
-    { key: 'soon', label: L('خلال 30 يوم', 'Next 30 days'), num: true, sum: true }] });
-  $('#pa-all').onclick = () => go('acc_partners');
-}
 async function partnerStatement(p, kind) {
   const sale = kind === 'customer', { ls, mvs } = await partnerData(), acc = accBy(sale ? '102100' : '201100')?.id;
   const mvName = Object.fromEntries(mvs.map(m => [m.id, m])); let run = 0;
@@ -135,20 +87,6 @@ async function partnerStatement(p, kind) {
 }
 
 // ---------------- payment sheets: accountant → CEO approves / rejects each line → payments ----------------
-const PS_ST = { draft: L('مسودة', 'Draft'), submitted: L('عند المدير للاعتماد', 'With the CEO for approval'), approved: L('معتمد', 'Approved'), partial: L('معتمد جزئياً', 'Partly approved'), rejected: L('مرفوض', 'Rejected'), paid: L('اتصرف', 'Paid') };
-const PS_CLS = { draft: 'gray', submitted: 'ret', approved: 'in', partial: 'ret', rejected: 'out', paid: 'gray' };
-async function pagePaySheets() {
-  await accLoad();
-  const shs = await fetchAll(() => S.sb.from('payment_sheets').select('*').order('id', { ascending: false }));
-  const ls = await fetchAll(() => S.sb.from('payment_sheet_lines').select('sheet_id,amount,approved_amount,decision'));
-  const tot = id => ls.filter(l => l.sheet_id === id).reduce((a, l) => a + nz(l.amount), 0), ap = id => ls.filter(l => l.sheet_id === id && l.decision === 'approved').reduce((a, l) => a + nz(l.approved_amount ?? l.amount), 0);
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('البيمنت شيت (طلبات الصرف)', 'Payment sheets')}</h1><div class="grow"></div>${can.acc() ? `<button class="btn green" id="ps-new">+ ${L('بيمنت شيت', 'Payment sheet')}</button>` : ''}</div><div id="ps-g"></div>`;
-  grid($('#ps-g'), { rows: shs, footer: true, onRow: s => openPaySheet(s.id), cols: [{ key: 'ps_no', label: L('الرقم', 'No.'), f: s => `<b class="ltr">${esc(s.ps_no || '#' + s.id)}</b>` }, { key: 'sheet_date', label: L('التاريخ', 'Date') },
-    { key: 'created_by_name', label: L('أعدّه', 'Prepared by') }, { key: 't', label: L('المطلوب', 'Requested'), num: true, sum: true, v: s => tot(s.id) }, { key: 'a', label: L('المعتمد', 'Approved'), num: true, sum: true, v: s => ap(s.id) },
-    { key: 'status', label: L('الحالة', 'Status'), f: s => `<span class="pill ${PS_CLS[s.status]}">${esc(PS_ST[s.status])}</span>` }, { key: 'decided_by_name', label: L('قرار', 'Decided by') }] });
-  if ($('#ps-new')) $('#ps-new').onclick = async () => { const { count } = await S.sb.from('payment_sheets').select('id', { count: 'exact', head: true });
-    const { data, error } = await S.sb.from('payment_sheets').insert({ ps_no: `PS-${today().slice(0, 4)}-${String((count || 0) + 1).padStart(3, '0')}`, status: 'draft', sheet_date: today(), created_by_name: ME().full_name || ME().email }).select().single(); if (error) return fail(error); openPaySheet(data.id); };
-}
 async function vendorPicture(pid) {
   const { ls, mvs } = await partnerData(), p = ACC.partners.find(x => x.id === pid) || {}, ap = accBy('201100')?.id;
   const bal = -ls.filter(l => l.partner_id === pid && l.account_id === ap).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);

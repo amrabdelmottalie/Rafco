@@ -9,25 +9,9 @@ PO_LIM = null;
 poLimit = async function () { if (PO_LIM == null) { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'po_limits').maybeSingle(); PO_LIM = Number(data?.value?.ceo) || 5000; } return PO_LIM; };
 const procMgrOnly = () => ME().role === 'dept_head' && ME().dept === 'procurement';
 // categories that never wait for the PM to open procurement (store, maintenance, tools, RAFCO 1001, rentals)
-const GATE_FREE = ['consumables', 'spare_parts', 'tools', 'apartment', 'vehicle_rent'];
-const gateNeeded = p => !!p.project_no && p.project_no !== '1001' && !GATE_FREE.includes(p.category || '');
 // the gate is the PM's "Procurement" stage order of the project (Start this stage = open procurement)
-async function projGate(pno) { if (!pno) return null; const os = await fetchAll(() => S.sb.from('project_orders').select('id,status,created_at').eq('project_no', pno).eq('stage', 'procurement')).catch(() => []);
-  const o = os.find(x => x.status !== 'cancelled'); return o ? { proc_open_at: o.created_at } : null; }
 // the step a draft is waiting for: gate → substitution → procurement manager → CEO
-async function poStep(p) {
-  const lim = await poLimit(), net = nz(p.subtotal);
-  if (gateNeeded(p) && !p.ceo_allow) { const g = await projGate(p.project_no); if (!g?.proc_open_at) return { k: 'gate', lim, net }; }
-  const { count } = await S.sb.from('po_lines').select('id', { count: 'exact', head: true }).eq('po_id', p.id).eq('sub_status', 'pending');
-  if (count) return { k: 'sub', lim, net, n: count };
-  if (!p.appr1_at) return { k: 'proc', lim, net, two: net >= lim };
-  return { k: 'ceo', lim, net };
-}
-const STEP_TXT = { gate: L('مستني مدير المشاريع يفتح المشتريات للمشروع', 'Waiting for the PM to open procurement for the project'), sub: L('مستني موافقة مدير المشروع على تبديل صنف', 'Waiting for the PM to approve a substituted item'),
-  proc: L('مستني اعتماد مدير المشتريات', 'Waiting for the procurement manager'), ceo: L('مستني اعتماد السي إي أو (بعد مدير المشتريات)', 'Waiting for the CEO (after the procurement manager)') };
 // is there an active procurement manager account? (until there is, the CEO also does step 1)
-async function hasProcMgr() { if (S._hasPM == null) { const { count } = await S.sb.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'dept_head').eq('dept', 'procurement').eq('active', true); S._hasPM = !!count; } return S._hasPM; }
-const canStep = st => st.k === 'proc' ? (procMgrOnly() || isAdm()) : st.k === 'ceo' ? isAdm() : false;
 
 { const base = openPo;
   openPo = async function (id) {
@@ -84,7 +68,6 @@ const canStep = st => st.k === 'proc' ? (procMgrOnly() || isAdm()) : st.k === 'c
     // multiple supplier invoices + payment terms (procurement side)
     if (!PO_RECV_CTX.includes(from)) await poInvoicesBox(p);
   }; }
-const SUB_PILL = s => s === 'pending' ? `<span class="pill ret">${L('مستني مدير المشروع', 'waiting for the PM')}</span>` : s === 'approved' ? `<span class="pill in">${L('موافق', 'approved')}</span>` : s === 'rejected' ? `<span class="pill out">${L('مرفوض', 'rejected')}</span>` : '';
 
 // inbox: the right approver at the right step (procurement manager first, the CEO only after him)
 { const base = inboxCounts;
@@ -97,39 +80,15 @@ const SUB_PILL = s => s === 'pending' ? `<span class="pill ret">${L('مستني 
     return out; }; }
 
 // settings: the limit (default 5,000)
-{ const base = pageSettings; pageSettings = async function () { await base(); const c = $('#po-lim')?.closest('.card'); if (c) { const p = $('p.muted', c); if (p) p.textContent = L('أقل من الحد: مدير المشتريات بس → Released. من الحد وطالع: مدير المشتريات الأول وبعده السي إي أو. على المبلغ بعد الخصم وقبل الضريبة.', 'Under the limit: the procurement manager only → Released. At or above: the procurement manager first, then the CEO. After discount, before VAT.'); } }; }
 
 // ======================================================================
 //  P2. PO payment-terms lines (% + condition, total 100 %) and several supplier invoices per PO while it is open
 // ======================================================================
 // round 12: when each instalment becomes due (event + days, or a fixed date); old terms are read from their text
-const TERM_ON = { po: L('اعتماد أمر الشراء (مقدم)', 'PO approval (advance)'), receipt: L('الاستلام في المخزن / الموقع', 'Receipt in store / site'), invoice: L('فاتورة المورد', 'Supplier invoice'), date: L('تاريخ محدد', 'Fixed date') };
 function termOn(t) {
   const tx = String(t?.text || ''); const dm = tx.match(/(\d+)\s*(?:days?|يوم)/i);
   const on = t?.on || (/advance|down\s*pay|مقدم/i.test(tx) ? 'po' : /deliver|receipt|arrival|توريد|استلام|وصول/i.test(tx) ? 'receipt' : 'invoice');
   return { on, days: t?.days != null ? Number(t.days) || 0 : dm ? Number(dm[1]) : 0, date: t?.date || null };
-}
-const termsSum = t => (t || []).reduce((a, x) => a + nz(x.pct), 0);
-const PI_ST = { pending: [L('عند الحسابات للمراجعة', 'With accounts for review'), 'ret'], approved: [L('معتمدة', 'Approved'), 'in'], rejected: [L('مرفوضة', 'Rejected'), 'out'] };
-async function poInvoicesBox(p) {
-  const box = $('#page .kpis'); if (!box) return;
-  const invs = await fetchAll(() => S.sb.from('po_invoices').select('*').eq('po_id', p.id).order('id')).catch(() => []);
-  const T = p.pay_terms || [], proc = can.proc(), open = !['closed', 'cancelled'].includes(p.status);
-  const card = document.createElement('div'); card.className = 'card'; card.style.margin = '6px 0';
-  card.innerHTML = `<b>💳 ${L('شروط الدفع (دفعات)', 'Payment terms (instalments)')}</b>
-    ${T.length ? `<table class="lines" style="margin-top:6px"><thead><tr><th>#</th><th>%</th><th>${L('المبلغ', 'Amount')}</th><th>${L('الشرط', 'Condition')}</th><th>${L('الفواتير', 'Invoices')}</th></tr></thead><tbody>
-      ${T.map((t, i) => { const iv = invs.filter(v => Number(v.term_idx) === i); return `<tr><td>${i + 1}</td><td class="num">${fmt(t.pct, 2)}%</td><td class="num">${money(nz(p.total) * nz(t.pct) / 100)}</td><td dir="auto">${esc(t.text || '')}</td><td>${iv.map(v => `<span class="pill ${PI_ST[v.status]?.[1] || 'gray'}">${esc(v.inv_no)}</span>`).join(' ') || '—'}</td></tr>`; }).join('')}
-      <tr><td></td><td class="num"><b>${fmt(termsSum(T), 2)}%</b></td><td colspan="3"></td></tr></tbody></table>` : `<span class="muted"> — ${esc(p.payment_terms || '')}</span>`}
-    ${proc && p.status === 'draft' ? ` <button class="btn ghost sm" id="pt-ed">✎ ${L('تعديل الدفعات', 'Edit instalments')}</button>` : ''}
-    <div style="margin-top:10px"><b>🧾 ${L('فواتير المورد', 'Supplier invoices')}</b> (${invs.length}) ${proc && open && p.status !== 'draft' ? `<button class="btn green sm" id="pi-add">+ ${L('إضافة فاتورة', 'Add invoice')}</button>` : ''}</div>
-    ${invs.length ? `<table class="lines" style="margin-top:6px"><thead><tr><th>${L('رقم', 'No.')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('المبلغ', 'Amount')}</th><th>${L('الدفعة', 'Instalment')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
-      ${invs.map(v => `<tr><td class="ltr"><b>${esc(v.inv_no)}</b></td><td class="ltr">${esc(v.inv_date || '')}</td><td class="num">${money(v.amount)}</td><td>${v.term_idx != null && T[v.term_idx] ? `${Number(v.term_idx) + 1}. ${esc(T[v.term_idx].text || '')}` : '—'}</td>
-        <td><span class="pill ${PI_ST[v.status]?.[1] || 'gray'}">${esc(PI_ST[v.status]?.[0] || v.status)}</span>${v.note ? ' — ' + esc(v.note) : ''}</td><td>${v.path ? `<span class="link" data-piv="${esc(v.path)}">📎</span>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
-  box.after(card);
-  $$('[data-piv]', card).forEach(a => a.onclick = () => downloadPath(a.dataset.piv));
-  $('#pw-inv')?.remove();   // the old single-invoice button
-  if ($('#pt-ed', card)) $('#pt-ed', card).onclick = () => editPayTerms(p);
-  if ($('#pi-add', card)) $('#pi-add', card).onclick = () => addPoInvoice(p, T, invs);
 }
 function payTermsEditor(el, T) {
   const draw = () => { el.innerHTML = `<table class="lines"><thead><tr><th style="width:80px">%</th><th>${L('الشرط / الوصف', 'Condition / description')}</th><th style="width:170px">${L('بيستحق عند', 'Due on')}</th><th style="width:150px">${L('بعد كام يوم / التاريخ', 'Days after / date')}</th><th></th></tr></thead><tbody>
@@ -150,38 +109,6 @@ function payTermsEditor(el, T) {
     $('#tp-adv', el).onclick = () => { T.splice(0, T.length, { pct: 100, text: '100% Advance', on: 'po', days: 0 }); draw(); };
     sum(); };
   draw();
-}
-function editPayTerms(p) {
-  const T = JSON.parse(JSON.stringify(p.pay_terms || []));
-  const m = modal({ title: `💳 ${L('شروط الدفع', 'Payment terms')} — ${p.po_no}`, body: `<div id="pt-x"></div>`, foot: `<button class="btn green" id="pt-ok">${L('حفظ', 'Save')}</button>` });
-  payTermsEditor($('#pt-x', m.el), T);
-  $('#pt-ok', m.el).onclick = async () => { const L2 = T.filter(t => nz(t.pct) > 0 || (t.text || '').trim());
-    if (L2.length && Math.abs(termsSum(L2) - 100) > 0.01) return toast(L('مجموع النسب لازم يبقى 100%', 'The percentages must total 100%'), true);
-    const { error } = await S.sb.from('purchase_orders').update({ pay_terms: L2, payment_terms: L2.map(t => `${fmt(t.pct, 0)}% ${t.text || ''}`.trim()).join(' / ') || p.payment_terms }).eq('id', p.id); if (error) return fail(error);
-    m.close(); toast(L('اتحفظ ✔', 'Saved ✔')); openPo(p.id); };
-}
-function addPoInvoice(p, T, invs) {
-  const used = invs.filter(v => v.status !== 'rejected').reduce((a, v) => a + nz(v.amount), 0);
-  const m = modal({ title: `🧾 ${L('فاتورة مورد', 'Supplier invoice')} — ${p.po_no} — ${p.supplier_name || ''}`, body: `<div class="form-grid">
-      <div class="field"><label>${L('رقم الفاتورة', 'Invoice no.')} *</label><input id="iv-n"></div><div class="field"><label>${L('تاريخ الفاتورة', 'Invoice date')} *</label><input type="date" id="iv-d" value="${today()}"></div>
-      ${T.length ? `<div class="field span2"><label>${L('الدفعة من جدول الدفعات', 'Instalment')} *</label><select id="iv-t">${T.map((t, i) => `<option value="${i}">${i + 1}. ${fmt(t.pct, 2)}% — ${esc(t.text || '')} — ${money(nz(p.total) * nz(t.pct) / 100)}</option>`).join('')}</select></div>` : ''}
-      <div class="field"><label>${L('المبلغ شامل الضريبة', 'Amount incl. VAT')} *</label><input type="number" step="0.01" id="iv-a"><div class="muted" style="font-size:12px">${L('أمر الشراء', 'PO')}: ${money(p.total)} — ${L('اتفوتر قبل كده', 'invoiced before')}: ${money(used)}</div></div>
-      <div class="field"><label>${L('ملف الفاتورة', 'Invoice file')} *</label><input type="file" id="iv-f"></div></div>
-      <p class="muted">${L('كل فاتورة بتروح للحسابات تتراجع لوحدها. تقدر تضيف فواتير تانية طول ما أمر الشراء مفتوح.', 'Each invoice goes to accounts for its own review. You can add more while the PO is open.')}</p>`,
-    foot: `<button class="btn green" id="iv-ok">${L('إرسال للحسابات', 'Send to accounts')}</button>` });
-  const setAmt = () => { const i = $('#iv-t', m.el)?.value; if (i != null && T[i]) $('#iv-a', m.el).value = Math.round(nz(p.total) * nz(T[i].pct)) / 100; };
-  $('#iv-t', m.el)?.addEventListener('change', setAmt); setAmt();
-  $('#iv-ok', m.el).onclick = async () => {
-    const no = $('#iv-n', m.el).value.trim(), d = $('#iv-d', m.el).value, a = Number($('#iv-a', m.el).value), f = $('#iv-f', m.el).files[0], ti = $('#iv-t', m.el)?.value;
-    if (!no || !d || !(a > 0)) return toast(L('كمّل بيانات الفاتورة', 'Complete the invoice details'), true); if (!f) return toast(L('ارفع ملف الفاتورة', 'Attach the invoice file'), true);
-    if (used + a > nz(p.total) + 1 && !(await confirmBox(L('مجموع الفواتير هيعدّي قيمة أمر الشراء. تكمل؟', 'The invoices will exceed the PO value. Continue?')))) return;
-    $('#iv-ok', m.el).disabled = true;
-    try { const path = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'invoice' }))[0];
-      const { error } = await S.sb.from('po_invoices').insert({ po_id: p.id, inv_no: no, inv_date: d, amount: a, path, term_idx: ti == null ? null : Number(ti), status: 'pending', by_name: myName() }); if (error) throw error;
-      await S.sb.from('purchase_orders').update({ invoice_status: 'pending', invoice_no: no, invoice_date: d, invoice_amount: a, invoice_path: path, invoice_by_name: myName() }).eq('id', p.id);
-      await notify(['accountant', 'dept:accounts'], `🧾 ${p.po_no} ${p.supplier_name || ''}: ${L('فاتورة مورد للمراجعة', 'supplier invoice to review')} ${no} — ${money(a)}`, { project_no: p.project_no, kind: 'acc' });
-      await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد', 'supplier invoice')} ${no} → ${L('الحسابات', 'accounts')}`);
-      m.close(); toast(L('اتبعتت للحسابات ✔', 'Sent to accounts ✔')); refreshInbox(); openPo(p.id); } catch (e) { fail(e); $('#iv-ok', m.el).disabled = false; } };
 }
 // PO status of the invoices = the worst open one (pending > rejected > approved)
 async function poInvSync(poId) { const iv = await fetchAll(() => S.sb.from('po_invoices').select('status').eq('po_id', poId)).catch(() => []);
@@ -233,31 +160,8 @@ reviewVendorInvoice = async function (poId, invId) {
       m.close(); toast(`✔ ${nm} — ${L('المورد ليه رصيد مستحق', 'the supplier now has a payable balance')}`); refreshInbox(); go(S.page);
     } catch (e) { fail(e); $('#vr-ok', m.el).disabled = false; } };
 };
-{ const _pa = pageAccounts; pageAccounts = async function (kind) { await _pa(kind); if (kind !== 'vendor') return;
-    $('#vi-g')?.closest('.card')?.remove();
-    const pend = await fetchAll(() => S.sb.from('po_invoices').select('*').eq('status', 'pending').order('id')).catch(() => []); if (!pend.length) return;
-    const pos = await fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,supplier_name,total').in('id', [...new Set(pend.map(v => v.po_id))])).catch(() => []);
-    const rows = pend.map(v => ({ ...v, ...(pos.find(p => p.id === v.po_id) || {}), id: v.id }));
-    $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="card"><h3 class="sec" style="margin-top:0">🧾 ${L('فواتير موردين وصلت — راجعها واعتمدها', 'Supplier invoices received — check and approve')} (${rows.length})</h3><div id="vi-g2"></div></div>`);
-    grid($('#vi-g2'), { rows, footer: true, onRow: r => reviewVendorInvoice(r.po_id, r.id), cols: [{ key: 'supplier_name', label: L('المورد', 'Supplier') }, { key: 'inv_no', label: L('رقم الفاتورة', 'Invoice no.'), f: r => `<b class="ltr">${esc(r.inv_no || '')}</b>` },
-      { key: 'inv_date', label: L('التاريخ', 'Date'), f: r => `<span class="num">${esc(r.inv_date || '')}</span>` }, { key: 'po_no', label: 'PO', f: r => `<span class="ltr">${esc(r.po_no || '')}</span>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: r => `<span class="ltr">${esc(r.project_no || '')}</span>` },
-      { key: 'amount', label: L('الفاتورة', 'Invoice'), num: true, sum: true }, { key: 'total', label: L('أمر الشراء', 'PO'), num: true }] }); }; }
 
 // procurement PO list: supplier-invoice column + "invoice not uploaded" filter (received POs without an invoice)
-{ const base = pagePOs; pagePOs = async function () { await base();
-    const invs = await fetchAll(() => S.sb.from('po_invoices').select('po_id,status')).catch(() => []);
-    const st = id => { const v = invs.filter(x => x.po_id === id); return !v.length ? 'none' : v.some(x => x.status === 'pending') ? 'pending' : v.some(x => x.status === 'rejected') ? 'rejected' : 'approved'; };
-    const head = $('#page .page-head'); if (!head || $('#po-invf')) return;
-    head.insertAdjacentHTML('beforeend', `<select id="po-invf"><option value="">${L('فاتورة المورد: الكل', 'Supplier invoice: all')}</option><option value="none">${L('الفاتورة: مترفعتش', 'Invoice: not uploaded')}</option><option value="pending">${L('عند الحسابات', 'With accounts')}</option><option value="approved">${L('معتمدة', 'Approved')}</option><option value="rejected">${L('مرفوضة', 'Rejected')}</option></select>`);
-    const pg = S.page; let ob; const decorate = () => { if (S.page !== pg || !$('#po-invf')) { ob?.disconnect(); return; } const tb = $('#page table.grid'); if (!tb) return;
-      const th = $('thead tr', tb); if (th && !$('.th-inv', th)) th.insertAdjacentHTML('beforeend', `<th class="th-inv">${L('فاتورة المورد', 'Supplier invoice')}</th>`);
-      $$('tbody tr', tb).forEach(tr => { if ($('.td-inv', tr)) return; const no = (tr.textContent.match(/PO-[\w-]+/) || [])[0];
-        const p = (S._poRows || []).find(x => x.po_no === no); const s = p ? (p.received_at || nz(p.received_qty) > 0 ? st(p.id) : (st(p.id) === 'none' ? '' : st(p.id))) : '';
-        tr.dataset.inv = s; tr.insertAdjacentHTML('beforeend', `<td class="td-inv">${s ? `<span class="pill ${s === 'none' ? 'out' : INV_ST[s]?.[1] || 'gray'}">${s === 'none' ? L('مترفعتش', 'Not uploaded') : esc(INV_ST[s]?.[0] || s)}</span>` : ''}</td>`); });
-      const f = $('#po-invf').value; $$('tbody tr', tb).forEach(tr => { if (f) tr.style.display = tr.dataset.inv === f ? '' : 'none'; }); };
-    S._poRows = await fetchAll(() => S.sb.from('v_pos').select('id,po_no,received_at,received_qty')).catch(() => []);
-    $('#po-invf').onchange = () => { $$('#page tbody tr').forEach(tr => tr.style.display = ''); decorate(); };
-    ob = new MutationObserver(() => decorate()); ob.observe($('#page'), { childList: true, subtree: true }); decorate(); }; }
 
 // ======================================================================
 //  P3. substitution in PR → PO: procurement proposes, the PM approves / rejects; the PO stays Draft until then
@@ -270,24 +174,6 @@ function subLine(d, redraw) {
       <p class="muted">${L('البند هيتعلّم "مستني موافقة مدير المشروع" وأمر الشراء يفضل Draft لحد ما يوافق.', 'The line is marked "waiting for the PM" and the PO stays Draft until he approves.')}</p>`, foot: `<button class="btn green" id="sb-ok">${L('تمام', 'OK')}</button>` });
   $('#sb-ok', m.el).onclick = () => { const ds = $('#sb-d', m.el).value.trim(), r = $('#sb-r', m.el).value.trim(); if (!ds || !r || ds === (d.l.descr || '')) return toast(L('اكتب الصنف البديل والسبب', 'Enter the substitute and the reason'), true);
     d.sub = { descr: ds, code: $('#sb-c', m.el).value.trim() || null, reason: r }; const w = Number($('#sb-w', m.el).value); if (w > 0) d.l = { ...d.l, unit_wt: w }; m.close(); redraw(); };
-}
-async function subReview(poId) {
-  const { data: p } = await S.sb.from('v_pos').select('*').eq('id', poId).maybeSingle(); if (!p) return;
-  const ls = await fetchAll(() => S.sb.from('po_lines').select('*').eq('po_id', poId).eq('sub_status', 'pending'));
-  if (!ls.length) return toast(L('مفيش تبديل مستني', 'No substitution waiting'));
-  const m = modal({ wide: true, title: `⇄ ${p.po_no} — ${p.pr_no || ''} — ${L('تبديل أصناف', 'Substituted items')}`, body: `<p>${esc(p.supplier_name || '')} — <span class="ltr">${esc(p.project_no || '')}</span> ${esc(pname(p.project_no))}</p>
-    <table class="lines"><thead><tr><th>${L('الأصلي', 'Original')}</th><th>${L('البديل', 'Substitute')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('السبب', 'Reason')}</th><th>${L('طلبه', 'By')}</th><th></th></tr></thead><tbody>
-    ${ls.map(l => `<tr><td class="ltr">${esc(l.sub_from || '')}</td><td class="ltr"><b>${esc(l.descr || '')}</b></td><td class="num">${fmt(l.qty)} ${esc(l.unit || '')}</td><td>${esc(l.sub_reason || '')}</td><td>${esc(l.sub_by_name || '')}</td>
-      <td style="white-space:nowrap"><button class="btn green sm" data-ok="${l.id}">✔ Approve</button> <button class="btn red sm" data-no="${l.id}">✖ Reject</button></td></tr>`).join('')}</tbody></table>`, foot: '' });
-  const act = async (id, ok) => { const l = ls.find(x => x.id === id); const note = ok ? '' : await prompt2(L('سبب الرفض / تعليق', 'Reason / comment'), ''); if (!ok && !note) return;
-    const patch = ok ? { sub_status: 'approved', sub_note: null, sub_dec_by: myName() } : { sub_status: 'rejected', sub_note: note, sub_dec_by: myName(), descr: l.sub_from };
-    const { error } = await S.sb.from('po_lines').update(patch).eq('id', id); if (error) return fail(error);
-    await logEvent({ pcode: p.project_no }, 'note', `⇄ ${p.po_no}: ${l.sub_from} → ${l.descr} — ${ok ? L('موافقة مدير المشروع', 'approved by the PM') : L('رفض مدير المشروع', 'rejected by the PM') + ': ' + note} (${myName()})`);
-    await notify(['procurement', 'dept:procurement'], `⇄ ${p.po_no}: ${l.sub_from} → ${l.descr} — ${ok ? '✔ ' + L('مدير المشروع وافق', 'PM approved') : '✖ ' + L('مدير المشروع رفض — رجع للصنف الأصلي أو دوّر على بديل تاني', 'PM rejected — back to the original or find another substitute') + ': ' + note}`, { project_no: p.project_no, kind: 'po', ref: p.id });
-    const left = (await fetchAll(() => S.sb.from('po_lines').select('id').eq('po_id', poId).eq('sub_status', 'pending'))).length;
-    if (!left) { const st = await poStep(p); if (st.k === 'proc') await poNotifyApprover(p, 'proc', st.net); }
-    m.close(); toast('✔'); refreshInbox(); if (left) subReview(poId); };
-  $$('[data-ok]', m.el).forEach(b => b.onclick = () => act(Number(b.dataset.ok), true)); $$('[data-no]', m.el).forEach(b => b.onclick = () => act(Number(b.dataset.no), false));
 }
 // the approver is told only when the draft is really at his step
 poNotifyApprover = async function (po, need, net) {
@@ -304,89 +190,25 @@ poNotifyApprover = async function (po, need, net) {
   const ob = openByCode; openByCode = async function (it) { if (it[3] === 'po_sub') return subReview(it[4]);
     if (it[3] === 'notice') { const { data: n } = await S.sb.from('notices').select('kind,ref').eq('id', it[4]).maybeSingle(); if (n?.kind === 'po_sub' && n.ref) { await S.sb.from('notices').update({ done: true, done_by_name: myName(), done_at: new Date().toISOString() }).eq('id', it[4]); return subReview(Number(n.ref)); } }
     return ob(it); }; }
-NOTICE_GO.po_sub = 'pmprojects'; NOTICE_MOD.po_sub = 'pm';
-
+NOTICE_GO.po_sub = 'pmprojects'; 
 // ======================================================================
 //  P4. price list: last price kept automatically from every PO (server trigger) + Excel upload
 // ======================================================================
-async function pagePriceList() {
-  const rows = await fetchAll(() => S.sb.from('price_list').select('*').order('code')).catch(() => []); await reloadSuppliers();
-  const sn = id => (S.suppliers || []).find(s => s.id === id)?.name || '';
-  $('#page').innerHTML = `<div class="page-head"><h1>💲 ${L('قايمة أسعار الوحدات', 'Unit price list')}</h1><div class="grow"></div>
-      <button class="btn ghost" id="pl-tpl">⬇ ${L('نموذج Excel', 'Excel template')}</button><label class="btn green">⬆ ${L('رفع Excel بالأسعار', 'Upload prices (Excel)')}<input type="file" id="pl-up" accept=".xlsx,.xls,.csv" hidden></label></div>
-    <p class="muted">${L('آخر سعر لكل صنف بيتحفظ أوتوماتيك من كل أمر شراء. رفع الإكسل بيحدّث الأسعار (الكود + الوحدة + السعر، واختياري: المورد والسعر بالطن). في تحويل طلب الشراء لأمر شراء السعر بينزل لوحده (سعر المورد المختار الأول، وإلا السعر العام) وتقدر تعدّله.', 'The last price of every item is kept automatically from each PO. Uploading Excel updates the prices (code + unit + price; optional supplier and price per ton). In PR → PO the price fills in by itself (the chosen supplier first, else the general price) and can be changed.')}</p>
-    <input type="search" id="pl-q" placeholder="${L('بحث', 'Search')}" style="max-width:280px"><div id="pl-g"></div>`;
-  const draw = () => { const v = $('#pl-q').value.trim().toLowerCase(); grid($('#pl-g'), { rows: rows.filter(r => !v || `${r.code} ${r.descr} ${sn(r.supplier_id)}`.toLowerCase().includes(v)), footer: false, cols: [
-    { key: 'code', label: L('الكود', 'Code'), f: r => `<b class="ltr">${esc(r.code)}</b>` }, { key: 'descr', label: L('الوصف', 'Description'), f: r => `<span class="ltr">${esc(r.descr || '')}</span>` }, { key: 'unit', label: L('الوحدة', 'Unit') },
-    { key: 'price', label: L('السعر', 'Price'), num: true, f: r => `<span class="num">${m2(r.price)}</span>` }, { key: 'price_t', label: L('السعر / طن', 'Price / t'), num: true },
-    { key: 'supplier_id', label: L('المورد', 'Supplier'), f: r => esc(sn(r.supplier_id) || L('عام', 'General')) }, { key: 'source', label: L('المصدر', 'Source'), f: r => r.source === 'excel' ? 'Excel' : esc(r.po_no || 'PO') },
-    { key: 'updated_at', label: L('آخر تحديث', 'Updated'), f: r => `<span class="num">${esc(String(r.updated_at || '').slice(0, 10))}</span>` }] }); };
-  $('#pl-q').oninput = draw; draw();
-  $('#pl-tpl').onclick = () => { const ws = XLSX.utils.aoa_to_sheet([['Code', 'Description', 'Unit', 'Price', 'Price per ton', 'Supplier']].concat(rows.map(r => [r.code, r.descr, r.unit, r.price, r.price_t, sn(r.supplier_id)]))); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Prices'); XLSX.writeFile(wb, 'RAFCO_Price_List.xlsx'); };
-  $('#pl-up').onchange = async e => { const f = e.target.files[0]; if (!f) return;
-    try { const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }), aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
-      const hi = aoa.findIndex(r => r.some(c => /^code|كود/i.test(String(c).trim()))); if (hi < 0) throw new Error(L('مش لاقي عمود Code', 'No Code column'));
-      const H = aoa[hi].map(c => String(c).trim().toLowerCase()), col = re => H.findIndex(h => re.test(h));
-      const cC = col(/^code|كود/), cD = col(/desc|وصف/), cU = col(/^unit|وحدة/), cP = col(/^price$|^unit price|سعر الوحدة|^السعر$/), cT = col(/ton|طن/), cS = col(/supplier|مورد/);
-      const out = aoa.slice(hi + 1).filter(r => String(r[cC] || '').trim()).map(r => { const s = cS >= 0 ? String(r[cS] || '').trim() : ''; const sup = s ? (S.suppliers || []).find(x => x.name.toLowerCase() === s.toLowerCase()) : null;
-        return { code: String(r[cC]).trim(), descr: cD >= 0 ? String(r[cD] || '').trim() || null : null, unit: cU >= 0 ? String(r[cU] || '').trim() || null : null, price: cP >= 0 ? Number(r[cP]) || 0 : 0, price_t: cT >= 0 ? Number(r[cT]) || null : null, supplier_id: sup?.id || null, source: 'excel', updated_at: new Date().toISOString() }; })
-        .filter(r => r.price > 0 || r.price_t > 0);
-      if (!out.length) throw new Error(L('مفيش أسعار في الملف', 'No prices in the file'));
-      for (let i = 0; i < out.length; i += 500) { const { error } = await S.sb.rpc('price_list_upsert', { p_rows: out.slice(i, i + 500) }); if (error) throw error; }
-      toast(`✔ ${out.length} ${L('سعر اتحدث', 'prices updated')}`); pagePriceList(); } catch (er) { fail(er); } };
-}
 PAGES.price_list = { t: 'قايمة الأسعار', ico: '💲', r: () => pagePriceList(), g: 'proc' };
 
 // PM: "Start" on the Procurement stage = open procurement for the project (the gate for releasing its POs)
-{ const base = stageControls; stageControls = function (p, stage, o, pm) { let h = base(p, stage, o, pm);
-    if (stage === 'procurement') { h = h.replace(`▶ ${L('ابدأ المرحلة', 'Start this stage')}`, `🔓 ${L('افتح المشتريات للمشروع', 'Open procurement for the project')}`);
-      if (!o || o.status === 'cancelled') h += ` <span class="muted" style="font-size:12px">${L('قبل الفتح: أوامر الشراء بتتعمل Draft بس ومش بتتعتمد (ما عدا المستهلكات والصيانة والعِدد).', 'Before opening: POs can only be drafts and cannot be approved (except consumables, maintenance and tools).')}</span>`; }
-    return h; }; }
 
 // ======================================================================
 //  P5. PR: "something close in stock" → qty + Use it / Don't use (the requester decides; marked "substitute from stock")
 // ======================================================================
-const PRL = {}; let PRL_N = 0;
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-nr]'); if (!b) return; const l = PRL[b.dataset.nr]; if (!l) return;
   if (b.dataset.act === 'use') { l._useNear = l._nearRow; l._noNear = false; }
   else if (b.dataset.act === 'no') { l._noNear = true; l._useNear = null; const q = b.closest('tr')?.querySelector('[data-k="qty"]'); setTimeout(() => q?.dispatchEvent(new Event('input')), 0); }
   else if (b.dataset.act === 'undo') { l._noNear = false; l._useNear = null; } }, true);
-{ const base = prStockHint; prStockHint = function (cat, l, c) {
-    if (!nz(l.qty)) return '';
-    l._hid = l._hid || ++PRL_N; PRL[l._hid] = l;
-    const { exact, near } = prStockMatch(cat, l, c), nr = near.find(r => nz(r.rafco_balance) > 0);
-    if (nz(l.store_qty) && l._useNear) { l._stk = l._useNear; const tag = `${L('بديل من الستوك', 'Substitute from stock')}: ${l._useNear.descr || l._useNear.code}`;
-      if (!String(l.note || '').includes(tag)) l.note = [String(l.note || '').replace(/(بديل من الستوك|Substitute from stock): [^—]*/g, '').trim(), tag].filter(Boolean).join(' — ');
-      return `<span class="pill in" title="${esc(l._useNear.descr || '')}">⇄ ${fmt(nz(l.store_qty))} ${L('بديل من الستوك', 'substitute from stock')}: ${esc(l._useNear.descr || l._useNear.code)}</span><br><b class="num">${fmt(nz(l.qty) - nz(l.store_qty))}</b> ${L('شراء', 'to buy')} <span class="link" data-take="0" data-nr="${l._hid}" data-act="undo">${L('تراجع', 'undo')}</span>`; }
-    if (!nz(l.store_qty) && l.note && /(بديل من الستوك|Substitute from stock)/.test(l.note)) l.note = String(l.note).replace(/\s*—?\s*(بديل من الستوك|Substitute from stock): [^—]*/g, '').trim();
-    const h = base(cat, l, c);
-    if (exact || nz(l.store_qty) || !nr) return h;
-    if (l._noNear) return `<span class="pill gray">✖ ${L('مش هستخدم البديل — هيتطلب شراء', 'Not using the close item — to buy')}</span> <span class="link" data-nr="${l._hid}" data-act="undo" data-take="0">${L('تراجع', 'undo')}</span>`;
-    l._nearRow = nr; const n = Math.min(nz(nr.rafco_balance), nz(l.qty));
-    return `<span class="pill ret" title="${esc(near.map(r => `${r.descr} — ${fmt(r.rafco_balance)}`).join('\n'))}">≈ ${L('في الستوك حاجة قريبة (مش نفس المواصفة)', 'Something close in stock (not the same spec)')}: <b class="ltr">${esc(nr.descr || nr.code)}</b> — ${L('في الستوك', 'in stock')} <b>${fmt(nr.rafco_balance)}</b></span><br>
-      <button type="button" class="btn green sm" data-take="${n}" data-nr="${l._hid}" data-act="use">✔ Use it (${fmt(n)})</button> <button type="button" class="btn ghost sm" data-nr="${l._hid}" data-act="no">✖ Don't use</button>`;
-  }; }
 
 // ======================================================================
 //  P6. PR form: project + requesting dept come from where it was opened (read-only); fasteners → "use the bolt list"
 // ======================================================================
-{ const base = prForm;
-  prForm = function (h, lines) {
-    const m = base(h, lines); if (!m?.el) return m;
-    if (h.project_no) { const s = $('#pf-p', m.el); if (s) { s.disabled = true; s.title = L('من المكان اللي فاتح منه', 'from where you opened it'); } }
-    if (h.dept) { const s = $('#pf-dept', m.el); if (s) { s.value = h.dept; s.disabled = true; } }
-    if (h.category === 'fasteners' && !(lines || []).length) {
-      $('.pr-lines', m.el)?.closest('.tbl-wrap')?.insertAdjacentHTML('beforebegin', `<div style="margin:6px 0"><button class="btn green sm" type="button" id="pf-bl">🔩 ${L('استخدم البولت ليست للمشروع', 'Use the project bolt list')}</button> <span class="muted" id="pf-bls"></span></div>`);
-      $('#pf-bl', m.el).onclick = async () => { const pno = $('#pf-p', m.el).value; if (!pno) return toast(L('اختار المشروع الأول', 'Choose the project first'), true);
-        const jobs = await fetchAll(() => S.sb.from('eng_jobs').select('id,phase,rev,status').eq('project_no', pno).eq('stage', 'detailing').in('status', DET_OK)).catch(() => []);
-        if (!jobs.length) return toast(L('البولت ليست بتتاح بعد موافقة مدير الديتيلنج (Release)', 'The bolt list is available after the detailing manager releases the job'), true);
-        const bolts = await fetchAll(() => S.sb.from('fab_items').select('mark,description,qty,job_id').in('job_id', jobs.map(j => j.id)).eq('kind', 'bolt')).catch(() => []);
-        if (!bolts.length) return toast(L('مفيش بولت ليست مرفوعة على المشروع', 'No bolt list uploaded for this project'), true);
-        const rows = bolts.map(b => boltToFast(`${b.mark} ${b.description || ''}`.trim(), nz(b.qty)));
-        m.close(); prStockLoad(); prForm({ ...h, project_no: pno, note: [h.note, `Bolt list — ${pno} (${jobs.map(j => 'Ph' + (j.phase || 1) + ' Rev' + revS(j.rev)).join(', ')})`].filter(Boolean).join(' — ') }, rows); };
-    }
-    return m;
-  }; }
 
 // ======================================================================
 //  P7. paint library: attach the data sheet (PDF) → RAFCO AI fills the specs; paint systems (primer + mid + top) → paint PR
@@ -399,92 +221,17 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-nr
     const { data, error } = await S.sb.functions.invoke('ai-read', { body: { kind, files, hint } });
     if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
     if (data?.error) throw new Error(data.error); return data?.result || { found: false }; }; }
-const PAINT_X = [['manufacturer', L('المورد / المصنع', 'Manufacturer')], ['generic_type', L('النوع', 'Generic type')], ['solids_pct', L('Solids by volume %', 'Solids by volume %')], ['wft_um', 'WFT µm'],
-  ['thinner', 'Thinner'], ['thinner_pct', L('نسبة الثنر %', 'Thinner %')], ['dry_touch', L('جفاف لمس', 'Touch dry')], ['dry_hard', L('جفاف تام', 'Hard dry')], ['recoat_min', L('إعادة الدهان (أقل)', 'Recoat min')], ['recoat_max', L('إعادة الدهان (أقصى)', 'Recoat max')],
-  ['pot_life', 'Pot life'], ['colours', L('الألوان', 'Colours')], ['pack_size', L('التعبئة', 'Pack size')]];
-paintLibrary = async function (el) {
-  const [rows, sys] = await Promise.all([fetchAll(() => S.sb.from('paint_library').select('*').order('coat').order('name')).catch(() => []), fetchAll(() => S.sb.from('paint_systems').select('*').order('name')).catch(() => [])]);
-  const host = el || $('#page');
-  host.innerHTML = `<div class="page-head"><h3 class="sec">🎨 ${L('مكتبة الدهانات', 'Paint library')}</h3><div class="grow"></div><button class="btn ghost" id="ps-new">+ ${L('Paint system', 'Paint system')}</button><button class="btn green" id="pl-new">+ Paint</button></div>
-    <p class="muted">${L('ارفع الداتا شيت (PDF) و RAFCO AI يملا المواصفات. اللتر = المساحة ÷ معدل الفرد × (1 + الهالك)، أو من الـ DFT والـ Solids.', 'Attach the data sheet (PDF) and RAFCO AI fills the specs. Litres = area ÷ spreading rate × (1 + waste), or from DFT and solids.')}</p><div id="pl-g"></div>
-    <h3 class="sec">🧪 Paint systems</h3><div id="ps-g"></div>`;
-  const edit = r => { const X = { ...(r?.props || {}) };
-    const m = modal({ wide: true, title: r ? r.name : L('دهان جديد', 'New paint'), body: `<div class="msg wait" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">📄 ${L('الداتا شيت (PDF)', 'Data sheet (PDF)')} <input type="file" id="p-ds" accept=".pdf,image/*">
-        ${r?.datasheet_path ? `<span class="link" id="p-dso">📎 ${L('الداتا شيت المحفوظ', 'saved data sheet')}</span>` : ''}<button class="btn green sm" type="button" id="p-ai">✨ ${L('اقرأ بـ RAFCO AI واملا', 'Read with RAFCO AI and fill')}</button><span class="muted" id="p-st"></span></div>
-      <div class="form-grid"><div class="field span2"><label>${L('الاسم', 'Name')} *</label><input id="p-n" value="${esc(r?.name || '')}"></div>
-      <div class="field"><label>${L('الطبقة', 'Coat')}</label><select id="p-c">${Object.entries(COATS).map(([k, v]) => `<option value="${k}" ${k === r?.coat ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div class="field"><label>DFT µm</label><input type="number" id="p-d" value="${esc(r?.dft_um || '')}"></div>
-      <div class="field"><label>${L('معدل الفرد النظري م²/لتر', 'Theoretical rate m²/l')} *</label><input type="number" step="0.01" id="p-r" value="${esc(r?.rate_m2_l || '')}"></div>
-      <div class="field"><label>${L('الهالك %', 'Waste %')}</label><input type="number" id="p-w" value="${esc(r ? nz(r.waste_pct) * 100 : 30)}"></div>
-      <div class="field"><label>${L('المعدل العملي م²/لتر', 'Practical rate m²/l')}</label><input id="p-pr" disabled></div>
-      ${PAINT_X.map(([k, lb]) => `<div class="field"><label>${lb}</label><input data-x="${k}" value="${esc(X[k] ?? '')}"></div>`).join('')}
-      <div class="field span2"><label>${L('المواصفة', 'Specification')}</label><input id="p-s" value="${esc(r?.spec || '')}"></div></div>`, foot: `${r ? `<button class="btn red" id="p-x">${L('حذف', 'Delete')}</button>` : ''}<button class="btn green" id="p-ok">${L('حفظ', 'Save')}</button>` });
-    const prc = () => { const rt = nz($('#p-r', m.el).value), w = nz($('#p-w', m.el).value) / 100; $('#p-pr', m.el).value = rt ? fmt(rt / (1 + w), 2) : ''; };
-    ['#p-r', '#p-w'].forEach(s => $(s, m.el).oninput = prc); prc();
-    $('#p-dso', m.el)?.addEventListener('click', () => downloadPath(r.datasheet_path));
-    $('#p-ai', m.el).onclick = async () => { const f = $('#p-ds', m.el).files[0]; let it = f ? { blob: f, name: f.name } : r?.datasheet_path ? await getBlob(r.datasheet_path) : null;
-      if (!it) return toast(L('ارفع الداتا شيت الأول', 'Attach the data sheet first'), true);
-      $('#p-st', m.el).textContent = '… RAFCO AI'; $('#p-ai', m.el).disabled = true;
-      try { const j = await aiRead('paint_datasheet', [it]); if (!j?.found) throw new Error(j?.notes || L('مش قادر يقرا الداتا شيت', 'Could not read the data sheet'));
-        const set = (s, v) => { if (v != null && v !== '') $(s, m.el).value = v; };
-        set('#p-n', j.name); if (j.coat && COATS[j.coat]) $('#p-c', m.el).value = j.coat; set('#p-d', j.dft_um);
-        set('#p-r', j.rate_theo_m2_l || (j.solids_pct && j.dft_um ? Math.round(10 * j.solids_pct / j.dft_um * 100) / 100 : null)); if (j.waste_pct != null) set('#p-w', j.waste_pct); set('#p-s', j.spec);
-        PAINT_X.forEach(([k]) => { if (j[k] != null && j[k] !== '') $(`[data-x="${k}"]`, m.el).value = j[k]; }); prc();
-        $('#p-st', m.el).textContent = '✔ ' + L('راجع وبعدين Save', 'review, then Save') + (j.notes ? ' — ' + j.notes : ''); } catch (e) { $('#p-st', m.el).textContent = '✖ ' + (e.message || e); }
-      $('#p-ai', m.el).disabled = false; };
-    $('#p-ok', m.el).onclick = async () => { const props = {}; $$('[data-x]', m.el).forEach(i => { if (i.value.trim()) props[i.dataset.x] = i.value.trim(); });
-      const row = { name: $('#p-n', m.el).value.trim(), coat: $('#p-c', m.el).value, rate_m2_l: Number($('#p-r', m.el).value), waste_pct: nz($('#p-w', m.el).value) / 100, dft_um: Number($('#p-d', m.el).value) || null, spec: $('#p-s', m.el).value.trim() || null, props, solids_pct: Number(props.solids_pct) || null };
-      if (!row.name || !(row.rate_m2_l > 0)) return toast(L('الاسم ومعدل الفرد مطلوبين', 'Name and rate required'), true);
-      try { const f = $('#p-ds', m.el).files[0]; if (f) row.datasheet_path = (await attachFiles('PAINT', 'detailing', [f], { kind: 'paint_ds' }))[0];
-        const { error } = r ? await S.sb.from('paint_library').update(row).eq('id', r.id) : await S.sb.from('paint_library').insert(row); if (error) throw error; m.close(); paintLibrary(el); } catch (e) { fail(e); } };
-    if (r) $('#p-x', m.el).onclick = async () => { if (!(await confirmBox(L('حذف الدهان؟', 'Delete this paint?')))) return; await S.sb.from('paint_library').delete().eq('id', r.id); m.close(); paintLibrary(el); }; };
-  grid($('#pl-g', host), { rows, footer: false, onRow: edit, cols: [{ key: 'coat', label: L('الطبقة', 'Coat'), f: r => esc(COATS[r.coat] || r.coat) }, { key: 'name', label: L('الاسم', 'Name') }, { key: 'spec', label: L('المواصفة', 'Spec') },
-    { key: 'solids_pct', label: 'Solids %', num: true }, { key: 'rate_m2_l', label: 'm²/l', num: true }, { key: 'waste_pct', label: L('الهالك', 'Waste'), f: r => fmt(nz(r.waste_pct) * 100, 0) + '%' }, { key: 'dft_um', label: 'DFT µm', num: true },
-    { key: 'ds', label: '📄', f: r => r.datasheet_path ? '📎' : '' }] });
-  const editSys = s => { const C = JSON.parse(JSON.stringify(s?.coats || [{ coat: 'primer' }, { coat: 'mid' }, { coat: 'top' }]));
-    const m = modal({ title: s ? s.name : 'Paint system', body: `<div class="form-grid"><div class="field span2"><label>${L('الاسم', 'Name')} *</label><input id="sy-n" value="${esc(s?.name || '')}" placeholder="e.g. C3 — Epoxy 75 + Epoxy MIO 100 + PU 50"></div></div>
-      <table class="lines"><thead><tr><th>${L('الطبقة', 'Coat')}</th><th>${L('الدهان', 'Paint')}</th><th>DFT µm</th></tr></thead><tbody>${['primer', 'mid', 'top'].map(k => { const c = C.find(x => x.coat === k) || {}; return `<tr><td>${COATS[k]}</td>
-        <td><select data-sp="${k}"><option value="">—</option>${rows.filter(x => x.coat === k).map(x => `<option value="${x.id}" ${x.id === c.paint_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td><td><input type="number" data-sd="${k}" value="${esc(c.dft_um || '')}" style="width:80px"></td></tr>`; }).join('')}</tbody></table>`,
-      foot: `${s ? `<button class="btn red" id="sy-x">${L('حذف', 'Delete')}</button>` : ''}<button class="btn green" id="sy-ok">${L('حفظ', 'Save')}</button>` });
-    $$('[data-sp]', m.el).forEach(x => x.onchange = () => { const p = rows.find(r => r.id === Number(x.value)); if (p && !$(`[data-sd="${x.dataset.sp}"]`, m.el).value) $(`[data-sd="${x.dataset.sp}"]`, m.el).value = p.dft_um || ''; });
-    $('#sy-ok', m.el).onclick = async () => { const name = $('#sy-n', m.el).value.trim(); const coats = ['primer', 'mid', 'top'].map(k => ({ coat: k, paint_id: Number($(`[data-sp="${k}"]`, m.el).value) || null, dft_um: Number($(`[data-sd="${k}"]`, m.el).value) || null })).filter(c => c.paint_id);
-      if (!name || !coats.length) return toast(L('الاسم وطبقة واحدة على الأقل', 'Name and at least one coat'), true);
-      const { error } = s ? await S.sb.from('paint_systems').update({ name, coats }).eq('id', s.id) : await S.sb.from('paint_systems').insert({ name, coats }); if (error) return fail(error); m.close(); paintLibrary(el); };
-    if (s) $('#sy-x', m.el).onclick = async () => { await S.sb.from('paint_systems').delete().eq('id', s.id); m.close(); paintLibrary(el); }; };
-  grid($('#ps-g', host), { rows: sys, footer: false, onRow: editSys, cols: [{ key: 'name', label: L('الاسم', 'Name') }, { key: 'coats', label: L('الطبقات', 'Coats'), f: s => (s.coats || []).map(c => `${COATS[c.coat]}: ${esc(rows.find(r => r.id === c.paint_id)?.name || '?')} ${c.dft_um ? c.dft_um + ' µm' : ''}`).join(' + ') }] });
-  $('#pl-new', host).onclick = () => edit(null); $('#ps-new', host).onclick = () => editSys(null);
-};
 // paint PR: pick a paint system → the coats fill in; litres from rate (or DFT + solids when there is no rate)
-{ const base = paintPR; paintPR = async function (dept, pno) { await base(dept, pno); const { body } = lastModal(); if (!body || !$('#pp-a', body)) return;
-    const [sys, lib] = await Promise.all([fetchAll(() => S.sb.from('paint_systems').select('*').order('name')).catch(() => []), fetchAll(() => S.sb.from('paint_library').select('*')).catch(() => [])]);
-    const a = $('#pp-a', body); a.closest('.field').insertAdjacentHTML('afterend', `<div class="field"><label>Paint system</label><select id="pp-sys"><option value="">—</option>${sys.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>`);
-    a.closest('.field').querySelector('label').insertAdjacentHTML('beforeend', ` <span class="muted" style="font-size:11px">(${L('تقدر تعدّلها', 'editable')})</span>`);
-    if (!nz(a.value)) a.insertAdjacentHTML('afterend', `<div class="muted" style="font-size:12px;color:#b45309">⚠ ${L('المساحة صفر — الأسمبلي ليست المرفوعة مفيهاش عمود Area مقروء. اكتبها بإيدك أو ارفع الأسمبلي ليست تاني.', 'Area is zero — the uploaded assembly list has no readable Area column. Type it or re-upload the list.')}</div>`);
-    $('#pp-sys', body).onchange = () => { const s = sys.find(x => x.id === Number($('#pp-sys', body).value)); if (!s) return;
-      Object.keys(COATS).forEach(k => { const c = (s.coats || []).find(x => x.coat === k), on = $(`[data-on="${k}"]`, body); if (on) on.checked = !!c;
-        if (c) { const sel = $(`[data-pk="${k}"]`, body); sel.value = c.paint_id; const p = lib.find(x => x.id === c.paint_id);
-          const rate = p ? (c.dft_um && p.solids_pct ? Math.round(10 * p.solids_pct / c.dft_um * 100) / 100 : p.rate_m2_l) : ''; $(`[data-rt="${k}"]`, body).value = rate; $(`[data-ws="${k}"]`, body).value = p ? nz(p.waste_pct) * 100 : 30; } });
-      a.dispatchEvent(new Event('input')); }; }; }
 
 // ======================================================================
 //  F1. folder viewer: browse a set of files as folders (paths from folder uploads), double-click to open, download (zip), Drive link
 // ======================================================================
 const OPENABLE = /\.(pdf|png|jpe?g|gif|webp|svg|txt|csv|html?)$/i;
-async function fileBlob(row) { const ref = row.path || fileRef(row);
-  if (String(ref).startsWith('gdrive:')) { const r = await fnFetch('a=download&id=' + encodeURIComponent(ref.slice(7))); if (!r.ok) throw new Error('Drive ' + r.status); return r.blob(); }
-  const { data, error } = await PF().download(ref); if (error) throw error; return data; }
 async function openFileRow(row) {   // view in the app when the browser can show it, otherwise download (opens with the PC program)
   try { const b = await fileBlob(row), nm = row.name.split('/').pop();
     if (OPENABLE.test(nm)) { const t = /\.pdf$/i.test(nm) ? 'application/pdf' : b.type; const u = URL.createObjectURL(new Blob([b], { type: t })); const w = window.open(u, '_blank'); if (!w) { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.click(); } setTimeout(() => URL.revokeObjectURL(u), 300000); }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = nm; document.body.appendChild(a); a.click(); a.remove(); }
   } catch (e) { fail(e); } }
-async function zipRows(rows, zipName) {
-  if (!rows.length) return toast(L('مفيش ملفات', 'No files'), true);
-  toast(`${L('بيجهز', 'Preparing')} ${rows.length} ${L('ملف…', 'files…')}`);
-  try { const z = new PizZip(); for (const r of rows) z.file(r.name, new Uint8Array(await (await fileBlob(r)).arrayBuffer()));
-    const b = z.generate({ type: 'blob', compression: 'STORE' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = zipName; document.body.appendChild(a); a.click(); a.remove(); }
-  catch (e) { fail(e); } }
-async function needZip() { if (window.PizZip) return; await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'pizzip.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 // rows: [{name:'A/B/x.pdf', path|drive_id, created_at, uploaded_by_name, isNew}] ; opt: {title, zip, drive, newSince}
 function folderViewer(el, rows, opt = {}) {
   let cwd = opt.start || '';
@@ -518,19 +265,6 @@ const folderInput = (attrs = '') => `<input type="file" webkitdirectory director
 //      Finished stops it and opens the uploads; actual hours are automatic; one running job per engineer;
 //      the manager can pause / resume and add estimated hours (logged); uploads by folder; review shows the folders
 // ======================================================================
-function workSecs(from, to) {   // working seconds between two instants, Riyadh time (UTC+3)
-  const a = new Date(from).getTime(), b = new Date(to).getTime(); if (!(b > a)) return 0;
-  const H = 3600e3, off = 3 * H; let sum = 0;
-  const d0 = Math.floor((a + off) / (24 * H)), d1 = Math.floor((b + off) / (24 * H));
-  for (let d = d0; d <= d1; d++) { const dow = (new Date(d * 24 * H).getUTCDay()); if (dow === 5) continue;   // Friday off
-    for (const [s, e] of [[8, 12], [13, 17]]) { const S0 = d * 24 * H - off + s * H, E0 = d * 24 * H - off + e * H; sum += Math.max(0, Math.min(b, E0) - Math.max(a, S0)); } }
-  return sum / 1000;
-}
-const jobSecs = j => nz(j.work_secs) + (j.work_state === 'running' && j.seg_start ? workSecs(j.seg_start, new Date()) : 0);
-const hhmm = s => { const m = Math.floor(s / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
-const WSTATE = { running: ['in', '⏱ ' + L('شغال', 'Running')], paused: ['out', '⏸ ' + L('متوقف', 'Paused')], finished: ['ret', '🏁 ' + L('خلص — بيرفع الملفات', 'Finished — uploading')] };
-async function myRunningJob(uid, except) { const { data } = await S.sb.from('eng_jobs').select('id,project_no,stage').eq('assignee', uid).eq('work_state', 'running').neq('id', except || 0).limit(1); return data?.[0] || null; }
-const DET_FOLDER = ['model', 'drawings', 'reports'];
 { const base = openJob; openJob = async function (j, stage) {
     const { data: fresh } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).maybeSingle(); if (fresh) j = fresh;
     await base(j, stage);
@@ -610,57 +344,12 @@ const DET_FOLDER = ['model', 'drawings', 'reports'];
     const fs = await jobFiles(j.id); if (fs.length && (head || can.pm() || !open)) { const fl = $('#oj-files', bg); if (fl) { fl.innerHTML = ''; await jobReview(fl, j, fs); } }
   }; }
 // the detailing review: every upload, lists as tables (Assembly / Part / Bolt), folders browsable + download all
-async function jobReview(el, j, fs) {
-  const grp = { model: 'Tekla Model', drawings: 'Drawings', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', reports: 'Other Files', submission: L('ملفات التسليم', 'Submission') };
-  const kinds = Object.keys(grp).filter(k => fs.some(f => f.kind === k)).concat([...new Set(fs.map(f => f.kind))].filter(k => !grp[k]));
-  el.innerHTML = `<div class="tabs jr-tabs">${kinds.map((k, i) => `<a data-jr="${k}" class="${i ? '' : 'active'}">${esc(grp[k] || KIND_AR[k] || k || L('ملفات', 'Files'))} <span class="muted">${fs.filter(f => f.kind === k).length}</span></a>`).join('')}
-    <a data-jr="__all">⬇ ${L('الفولدر كله', 'Whole folder')}</a></div><div id="jr-b"></div>`;
-  const show = async k => { $$('[data-jr]', el).forEach(a => a.classList.toggle('active', a.dataset.jr === k)); const B = $('#jr-b', el);
-    if (k === '__all') { await needZip(); return zipRows(fs.map(f => ({ ...f, name: (grp[f.kind] || f.kind || 'files') + '/' + f.name })), `${j.project_no}_${j.stage}_Rev${revS(j.rev)}.zip`); }
-    const rows = fs.filter(f => f.kind === k);
-    if (['assembly_list', 'part_list', 'bolt_list'].includes(k)) { const kind = { assembly_list: 'assembly', part_list: 'part', bolt_list: 'bolt' }[k];
-      const its = await fetchAll(() => S.sb.from('fab_items').select('mark,profile,description,qty,length_mm,weight_kg,area_m2').eq('job_id', j.id).eq('kind', kind)).catch(() => []);
-      const ag = {}; its.forEach(i => { const x = ag[i.mark] = ag[i.mark] || { ...i, n: 0 }; x.n += kind === 'part' || kind === 'bolt' ? nz(i.qty) || 1 : 1; });
-      const L2 = Object.values(ag), tw = L2.reduce((a, x) => a + nz(x.weight_kg) * x.n, 0);
-      B.innerHTML = `<div class="muted">${rows.map(r => `<span class="link" data-o="${rows.indexOf(r)}">📗 ${esc(r.name)}</span>`).join(' · ')}</div>
-        <div class="tbl-wrap" style="max-height:340px"><table class="grid"><thead><tr><th>Mark</th><th>${kind === 'bolt' ? 'Description' : 'Profile'}</th><th>Qty</th>${kind === 'bolt' ? '' : '<th>Length</th><th>Wt/pc kg</th><th>Wt kg</th>'}</tr></thead><tbody>
-        ${L2.map(x => `<tr><td class="ltr"><b>${esc(x.mark)}</b></td><td class="ltr">${esc(kind === 'bolt' ? x.description || '' : x.profile || '')}</td><td class="num">${fmt(x.n)}</td>${kind === 'bolt' ? '' : `<td class="num">${fmt(x.length_mm)}</td><td class="num">${fmt(x.weight_kg, 1)}</td><td class="num">${fmt(nz(x.weight_kg) * x.n, 1)}</td>`}</tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="2">${L('الإجمالي', 'Total')} (${L2.length})</td><td class="num">${fmt(L2.reduce((a, x) => a + x.n, 0))}</td>${kind === 'bolt' ? '' : `<td></td><td></td><td class="num"><b>${fmt(tw / 1000, 3)} t</b></td>`}</tr></tfoot></table></div>`;
-      $$('[data-o]', B).forEach(a => a.onclick = () => downloadPath(fileRef(rows[Number(a.dataset.o)]), rows[Number(a.dataset.o)].name));
-    } else folderViewer(B, rows.map(r => ({ ...r })), { title: grp[k] || k, zip: `${j.project_no}_${k}` }); };
-  $$('[data-jr]', el).forEach(a => a.onclick = () => show(a.dataset.jr)); if (kinds.length) show(kinds[0]);
-}
 // assembly vs part list weight
-async function weightCheck(j, bg) {
-  let wa = 0, wp = 0; const pick = async (k, kind) => { const inp = $(`[data-up="${k}"]`, bg);
-    if (inp?.files.length) { await needXlsx(); const rows = await parseTekla(inp.files[0], k); return rows.filter(r => r.kind === kind).reduce((a, r) => a + nz(r.weight_kg) * (nz(r.qty) || 1), 0); }
-    const its = await fetchAll(() => S.sb.from('fab_items').select('weight_kg,qty,kind').eq('job_id', j.id).eq('kind', kind)).catch(() => []);
-    return its.reduce((a, i) => a + nz(i.weight_kg) * (kind === 'part' ? nz(i.qty) || 1 : 1), 0); };
-  try { wa = await pick('assembly_list', 'assembly'); wp = await pick('part_list', 'part'); } catch (e) { return true; }
-  if (!wa || !wp || Math.abs(wa - wp) / Math.max(wa, wp) < 0.0005) return true;
-  return await new Promise(res => { const m = modal({ title: '⚠ ' + L('الأوزان مش واحدة', 'The weights differ'), body: `<p style="font-size:15px">خد بالك: الأوزان مش واحدة (الأسمبلي <b class="num">${fmt(wa / 1000, 3)}</b> طن — البارت <b class="num">${fmt(wp / 1000, 3)}</b> طن). ممكن ترجع تشيك مرة تانية.</p>`,
-      foot: `<button class="btn ghost" id="wc-back">↩ ارجع أشيك</button><button class="btn green" id="wc-go">كمّل عادي ›</button>` });
-    $('#wc-back', m.el).onclick = () => { m.close(); res(false); }; $('#wc-go', m.el).onclick = () => { m.close(); res(true); }; });
-}
 
 // ======================================================================
 //  S1. sales: folder attach + BOQ read by RAFCO AI (stored on the order for the estimation BOQ tab)
 // ======================================================================
 document.addEventListener('change', e => { if (e.target?.id === 'q-dir') { const n = e.target.files.length, d = n ? (e.target.files[0].webkitRelativePath || '').split('/')[0] : ''; const s = $('#q-dirn'); if (s) s.textContent = n ? `📁 ${d} — ${n} ${L('ملف', 'files')}` : ''; } });
-async function boqText(file) {   // Excel / CSV → text the AI can read (all sheets)
-  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) return null; await needXlsx();
-  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  return wb.SheetNames.map(n => `### ${n}\n` + XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })).join('\n\n');
-}
-async function boqRead(row, file) {
-  toast(L('RAFCO AI بيقرا الـ BOQ…', 'RAFCO AI is reading the BOQ…'));
-  try { const t = await boqText(file); const it = t ? { blob: new Blob([t], { type: 'text/plain' }), name: file.name.replace(/\.\w+$/, '.txt') } : { blob: file, name: file.name };
-    const j = await aiRead('boq', [it], `${row.pcode} ${row.project_name || ''}`);
-    const items = (j?.items || []).map((x, i) => ({ ...x, i: i + 1, rate: null }));
-    const { error } = await S.sb.from('rfqs').update({ boq: { file: file.name, read_at: new Date().toISOString(), currency: j?.currency || 'SAR', notes: j?.notes || null, items } }).eq('id', row.id); if (error) throw error;
-    toast(`✔ BOQ: ${items.length} ${L('بند اتقرا', 'items read')}`); await logEvent(row, 'note', `BOQ ${file.name}: ${items.length} ${L('بند', 'items')} (RAFCO AI)`);
-  } catch (e) { toast(L('ماقدرش يقرا الـ BOQ', 'Could not read the BOQ') + ': ' + (e.message || e), true); }
-}
 
 // ======================================================================
 //  S2. order "Folders": Client Files (with RevNN folders + New), Quotation, Contract — browse, open, download, Drive link
@@ -689,23 +378,7 @@ async function rfqFolders(B, r, canUp) {
   $('#fv-up', B)?.addEventListener('change', e => up([...e.target.files])); $('#fv-upd', B)?.addEventListener('change', e => up([...e.target.files]));
 }
 // "Client asked for revision": the revised files go to Client Files/RevNN (marked New for the estimator)
-async function revisionFiles(r) {
-  const reg = await fetchAll(() => S.sb.from('project_files').select('name').eq('pcode', r.pcode).eq('folder', 'rfq')).catch(() => []);
-  const n = Math.max(0, ...reg.map(f => Number((f.name.match(/^Rev(\d+)\//) || [])[1]) || 0)) + 1, rev = 'Rev' + String(n).padStart(2, '0');
-  return { rev, put: async files => { for (const f of files) f._rel = `${rev}/${f.webkitRelativePath || f.name}`; await attachFiles(r.pcode, 'rfq', files, { kind: 'client_rev' }); } };
-}
 
-{ const base = wireFlow; wireFlow = function (r) { base(r);
-    const b = $('[data-fa="revise"]'); if (!b) return;
-    b.onclick = () => { const m = modal({ title: L('العميل طلب تعديل', 'Client asked for revision') + ' — ' + r.pcode, body: `<div class="field"><label>${L('الكومنتات / التعديل المطلوب', 'Comments / requested changes')} *</label><textarea id="rv-n" rows="4"></textarea></div>
-        <div class="field"><label>📁 Revised files (${L('من العميل', 'from the client')})</label><div class="up-row"><input type="file" id="rv-f" multiple><label class="btn ghost sm">📁 Attach folder<input type="file" id="rv-d" webkitdirectory directory multiple hidden></label></div>
-        <div class="muted" style="font-size:12px">${L('بتتحفظ في Folders › Client Files › RevNN وبتظهر للاستيميشن كـ New', 'Saved in Folders › Client Files › RevNN, shown to Estimation as New')}</div></div>`, foot: `<button class="btn green" id="rv-ok">${L('إرسال للاستيميشن', 'Send to Estimation')}</button>` });
-      $('#rv-ok', m.el).onclick = async () => { const n = $('#rv-n', m.el).value.trim(); if (!n) return toast(L('الكومنت إجباري', 'A comment is required'), true);
-        const fs = [...$('#rv-f', m.el).files, ...$('#rv-d', m.el).files]; $('#rv-ok', m.el).disabled = true;
-        try { let tag = ''; if (fs.length) { const rv = await revisionFiles(r); await rv.put(fs); tag = ` — 📁 Folders › Client Files › ${rv.rev} (${fs.length})`; }
-          await logEvent(r, 'client:revise', n + tag); const { error } = await S.sb.from('rfqs').update({ status: 'estimating' }).eq('id', r.id); if (error) throw error;
-          await notify(['engineering', 'dept:estimation'], `↩ ${r.pcode}: ${L('العميل طلب تعديل', 'client asked for revision')} — ${n}${tag}`, { project_no: r.pcode, kind: 'rfq_e', ref: r.id });
-          m.close(); refreshInbox(); openRfq(r.id); } catch (e) { fail(e); $('#rv-ok', m.el).disabled = false; } }; }; }; }
 
 // ======================================================================
 //  S3. estimation BOQ tab: the client's BOQ items (read by RAFCO AI) like a sheet, unit rates typed per item; pricing mode
@@ -777,25 +450,6 @@ function chkMarks(D, B, bi, ed, redraw) {
       if (a) { const bb = D.buildings.find(q => q.name === a); if (bb) bb[k] = String(n.apply); } else D[k] = String(n.apply); }
     n.st = x.dataset.a === '1' ? 'applied' : 'ignored'; redraw(); });
 }
-function quotePreviewHtml(D) {
-  const e = v => esc(v ?? ''), t = (D.items || []).reduce((a, i) => a + nz(i.amount), 0), br = v => e(v).replace(/\n/g, '<br>');
-  const kv = rows => `<table class="qt"><tbody>${rows.map(([k, v]) => `<tr><td class="lbl" style="width:200px">${e(k)}</td><td>${br(v)}</td></tr>`).join('')}</tbody></table>`;
-  return `<div class="qprev" dir="ltr"><h2 class="doc-t">QUOTATION</h2>
-    ${kv([['Ref', `RAFCO_Quotation_${D.ref} — Rev${D.rev}`], ['Date', D.date], ['Client', D.client], ['Attn', D.attn], ['Project', D.project_title], ['Location', D.location], ['Scope', `${D.scope_title} ${D.scope_subtitle || ''}`],
-      ['Finishing — cold formed', D.finish_cold], ['Finishing — main members', D.finish_main], ['Fabrication & supply time', D.supply_period], ['Erection time', D.erection_period], ['Validity', D.validity]])}
-    <h3>10) Building description</h3><div class="qp-b">${(D.buildings || []).map(b => `<div><b>${e(b.name)}</b>${kv(QB_FIELDS.filter(([k]) => k !== '§' && k !== 'name' && String(b[k] ?? '').trim()).map(([k, l]) => [l, b[k]]))}</div>`).join('')}</div>
-    ${Object.entries(QT_SUB).filter(([k]) => (D[k] || []).length).map(([k, s]) => `<h3>${s.t}</h3><table class="qt"><thead><tr><th>#</th>${s.cols.map(c => `<th>${e(c[1])}</th>`).join('')}</tr></thead><tbody>${D[k].map((x, i) => `<tr><td>${i + 1}</td>${s.cols.map(c => `<td>${e(x[c[0]])}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}
-    <h3>11) Prices</h3><table class="qt"><thead><tr><th>#</th><th>Description</th><th>Unit</th><th>Qty</th><th>Price / Unit</th><th>Total Price (SAR)</th></tr></thead><tbody>
-      ${(D.items || []).map((it, i) => `<tr><td class="c">${i + 1}</td><td>${br(it.desc)}</td><td class="c">${e(it.unit)}</td><td class="r">${e(it.qty)}</td><td class="r">${nz(it.unit_price) ? n2(it.unit_price) : ''}</td><td class="r">${n2(it.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="5" class="r">TOTAL (SAR)</td><td class="r">${n2(t)}</td></tr><tr><td colspan="5" class="r">VAT 15% (SAR)</td><td class="r">${n2(t * 0.15)}</td></tr><tr class="tot"><td colspan="5" class="r">Total with VAT 15% (SAR)</td><td class="r"><b>${n2(t * 1.15)}</b></td></tr></tfoot></table>
-    <p><i>Only / ${e(numWords(t * 1.15))} SAR</i></p>
-    <h3>Notes</h3><ol>${(D.notes || []).map(x => `<li>${e(x)}</li>`).join('')}</ol><h3>Payment terms</h3><ol>${(D.payment || []).map(x => `<li>${e(x)}</li>`).join('')}</ol></div>`;
-}
-function quotePreview(D, r, extra = '') { modal({ wide: true, title: `👁 RAFCO_Quotation_${D.ref || r?.pcode || ''} — Rev${D.rev}`, body: quotePreviewHtml(D) + extra, foot: '' }); }
-{ const base = wireFlow; wireFlow = function (r) { base(r); const b = $('[data-fa="q_view"]'); if (!b) return;
-    b.onclick = async () => { const { data: d } = await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }).limit(1).maybeSingle(); if (!d?.data) return toast(L('مفيش عرض', 'No quotation'), true);
-      quotePreview(d.data, r); const { foot } = lastModal(); if (foot && (d.docx_path || d.pdf_path)) { foot.innerHTML = `${d.docx_path ? '<button class="btn ghost" id="qv-w">Word</button>' : ''}${d.pdf_path ? '<button class="btn ghost" id="qv-p">PDF</button>' : ''}`;
-        $('#qv-w', foot)?.addEventListener('click', () => downloadPath(d.docx_path)); $('#qv-p', foot)?.addEventListener('click', () => downloadPath(d.pdf_path)); } }; }; }
 
 // ======================================================================
 //  I1. Inbox: date & time of every item, newest first ("Inbox" in English everywhere)
@@ -808,23 +462,11 @@ function quotePreview(D, r, extra = '') { modal({ wide: true, title: `👁 RAFCO
       out.items.sort((a, b) => String(b[5] || '9999').localeCompare(String(a[5] || '9999'))); } catch (e) { console.warn(e); }
     return out; }; }
 const dtShort = s => { if (!s) return ''; const d = new Date(s); return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
-pageInbox = async function () {
-  await refreshInbox(true);
-  const mn = k => k === 'admin' ? 'CEO' : MODULES[k] ? L(MODULES[k].ar, MODULES[k].en) : k;
-  $('#page').innerHTML = `<div class="page-head"><h1>Inbox</h1></div>
-    ${INBOX.items.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('التاريخ والوقت', 'Date & time')}</th><th>${L('القسم', 'Module')}</th><th>${L('رقم المشروع', 'Project No.')}</th><th>${L('المطلوب', 'To do')}</th></tr></thead><tbody>
-    ${INBOX.items.map((i, k) => `<tr data-k="${k}" style="cursor:pointer"><td class="num" style="white-space:nowrap">${i[5] ? esc(dtShort(i[5])) : `<span class="pill ret">${L('مفتوح', 'Open')}</span>`}</td><td>${esc(mn(i[0]))}</td><td><b class="ltr">${esc(i[1])}</b></td><td>${i[3] === 'notice' ? '🔔 ' : ''}${esc(i[2])}</td></tr>`).join('')}</tbody></table></div>`
-    : `<div class="empty">${L('مفيش حاجة مستنياك ✔', 'Nothing waiting for you ✔')}</div>`}`;
-  $$('tr[data-k]').forEach(tr => tr.onclick = () => openByCode(INBOX.items[Number(tr.dataset.k)]));
-};
 PAGES.inbox.t = 'Inbox';
-{ const base = paintBadges; paintBadges = function () { base(); const ib = $('#nav-links a[data-p="inbox"] .t'); if (ib) ib.innerHTML = 'Inbox' + (INBOX.items?.length ? ` <span class="badge in-nav">${INBOX.items.length}</span>` : ''); }; }
 
 // ======================================================================
 //  M1. PM: a due payment (Payment schedule "Due") → "⚠ invoice due — request it" next to the project name and on its card
 // ======================================================================
-async function loadDue(force) { if (force || !S._dueAt || Date.now() - S._dueAt > 60000) { const ps = await fetchAll(() => S.sb.from('pay_schedule').select('project_no,seq,status').eq('status', 'due')).catch(() => []);
-    S._due = {}; ps.forEach(p => { (S._due[p.project_no] = S._due[p.project_no] || []).push(p.seq); }); S._dueAt = Date.now(); } return S._due; }
 { const base = openProject; openProject = async function (code, tab) { await base(code, tab);
     try { const d = (await loadDue(true))[code]; const h = $('#page .page-head'); if (d && h && !$('#pj-due') && (can.pm() || isCEO())) {
         h.querySelector('h1:last-of-type')?.insertAdjacentHTML('afterend', `<span class="pill out due-pill" id="pj-due" style="cursor:pointer">⚠ ${L('في فاتورة مستحقة — اطلبها', 'Invoice due — request it')} (${L('دفعة', 'payment')} ${d.join(', ')})</span>`);
@@ -886,14 +528,6 @@ async function printProforma(p) {
     <p style="font-size:11px">${e(co.name_en || 'RAFCO')} — VAT No ${e(co.vat)} — C.R ${e(co.cr)}</p>`, `${p.pi_no} - ${String(pt.name || '').replace(/[\\/:*?"<>|]+/g, ' ').trim()}.pdf`);
 }
 // invoice requests list: proformas waiting to be converted
-{ const base = pageInvReqs; pageInvReqs = async function () { await base(); const ps = await fetchAll(() => S.sb.from('proformas').select('*').is('move_id', null).order('id', { ascending: false })).catch(() => []); if (!ps.length) return;
-    $('#iq-g').insertAdjacentHTML('beforebegin', `<div class="card"><h3 class="sec" style="margin-top:0">📄 Proforma — ${L('تتحول لفاتورة ضريبية لما الفلوس تتحصل', 'convert to a tax invoice when paid')} (${ps.length})</h3><div id="pf-g"></div></div>`);
-    grid($('#pf-g'), { rows: ps, footer: true, cols: [{ key: 'pi_no', label: 'PI', f: p => `<b class="ltr">${esc(p.pi_no)}</b>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: p => `<span class="ltr">${esc(p.project_no)}</span>` }, { key: 'pi_date', label: L('التاريخ', 'Date') },
-      { key: 'amount_total', label: L('الإجمالي', 'Total'), num: true, sum: true }, { key: 'x', label: '', f: p => `<span class="link" data-pfp="${p.id}">PDF</span> · <button class="btn green sm" data-pfc="${p.id}">Convert to tax invoice</button>` }] });
-    $$('[data-pfp]').forEach(a => a.onclick = () => printProforma(ps.find(p => p.id === Number(a.dataset.pfp))));
-    $$('[data-pfc]').forEach(b => b.onclick = async () => { const p = ps.find(x => x.id === Number(b.dataset.pfc)); const { data: r } = await S.sb.from('invoice_requests').select('*').eq('id', p.ir_id).single();
-      if (!(await confirmBox(`Convert ${p.pi_no} → ${L('فاتورة ضريبية بنفس البيانات؟', 'tax invoice with the same data?')}`))) return; try { await issueTaxFromRequest(r, p); } catch (e) { fail(e); } }); }; }
-IR_ST.proforma = [L('Proforma صدرت', 'Proforma issued'), 'ret'];
 // view-only invoice (same layout) + PDF — PM (payment schedule) and sales (collections)
 async function invoiceView(moveId) {
   const { data: j, error } = await S.sb.rpc('invoice_view', { p_move: moveId }); const mv = j?.move; if (error || !mv) return toast(L('الفاتورة مش متاحة', 'The invoice is not available'), true);
@@ -903,57 +537,11 @@ async function invoiceView(moveId) {
   const m = modal({ wide: true, title: `🧾 ${mv.name}`, body: `<div class="inv-view">${html}</div>`, foot: `<button class="btn green" id="iv-pdf">⬇ PDF</button>` });
   $('#iv-pdf', m.el).onclick = () => printTaxInvoice(mv);
 }
-{ const base = paySchedTab; paySchedTab = async function (el, pno) { await base(el, pno);
-    // simpler: a list of the project invoices under the schedule
-    const iv = ((await S.sb.rpc('project_invoices', { p_project: pno })).data || []);
-    if (iv.length) { el.insertAdjacentHTML('beforeend', `<div class="card"><b>🧾 ${L('الفواتير', 'Invoices')}</b> ${iv.map(v => `<span class="link ltr" data-ivw="${v.id}" style="margin-inline-start:10px">${esc(v.name)} — ${money(v.amount_total)}${nz(v.amount_paid) >= nz(v.amount_total) - 0.01 ? ' ✔ Paid' : ''}</span>`).join('')}</div>`);
-      $$('[data-ivw]', el).forEach(a => a.onclick = () => invoiceView(Number(a.dataset.ivw))); } }; }
-{ const base = pageSalesCollect; pageSalesCollect = async function () { await base();
-    const all = await fetchAll(() => S.sb.from('collections').select('*')).catch(() => []);
-    $$('#sc-o tbody tr, #sc-d tbody tr').forEach(tr => { const no = tr.querySelector('b.ltr')?.textContent; const c = all.find(x => x.inv_no === no); if (!c?.move_id) return;
-      const cell = tr.querySelector('td'); cell.insertAdjacentHTML('beforeend', ` <span class="link" data-ivw="${c.move_id}" title="${L('عرض الفاتورة', 'View invoice')}">👁</span>`); });
-    $$('[data-ivw]').forEach(a => a.onclick = e => { e.stopPropagation(); invoiceView(Number(a.dataset.ivw)); });
-    // "Payment received" with the bank slip (required)
-    $$('[data-cl]').forEach(b => { b.textContent = '💰 Payment received'; b.onclick = () => { const c = all.find(x => x.id === Number(b.dataset.cl));
-      const m = modal({ title: `💰 Payment received — ${c.inv_no}`, body: `<div class="form-grid"><div class="field"><label>${L('المبلغ', 'Amount')} *</label><input type="number" step="0.01" id="cl-a" value="${nz(c.amount)}"></div>
-          <div class="field"><label>${L('التاريخ', 'Date')} *</label><input type="date" id="cl-d" value="${today()}" max="${today()}"></div><div class="field"><label>${L('طريقة الدفع', 'Method')}</label><select id="cl-m"><option>${L('تحويل بنكي', 'Bank transfer')}</option><option>${L('شيك', 'Cheque')}</option></select></div>
-          <div class="field span2"><label>${L('سليب البنك / صورة التحويل', 'Bank slip / transfer image')} *</label><input type="file" id="cl-f" accept="image/*,application/pdf"></div><div class="field span2"><label>${L('ملاحظة', 'Note')}</label><input id="cl-n"></div></div>
-          <p class="muted">${L('بتروح للحسابات (Collections) — أول ما المحاسب يأكد إنها وصلت البنك: رصيد البنك بيتحرك والفاتورة Paid ومدير المشروع بيوصله.', 'Goes to accounts (Collections) — once confirmed in the bank: the bank balance moves, the invoice is Paid and the PM is told.')}</p>`,
-        foot: `<button class="btn green" id="cl-ok">${L('إرسال للحسابات', 'Send to accounts')}</button>` });
-      $('#cl-ok', m.el).onclick = async () => { const a = Number($('#cl-a', m.el).value), f = $('#cl-f', m.el).files[0]; if (!(a > 0)) return toast(L('اكتب المبلغ', 'Enter the amount'), true); if (!f) return toast(L('ارفع سليب البنك', 'Attach the bank slip'), true);
-        try { const slip = (await attachFiles(c.project_no || 'ACC', 'accounts', [f], { kind: 'receipt' }))[0];
-          const { error } = await S.sb.from('collections').update({ status: 'claimed', claim_amount: a, claim_date: $('#cl-d', m.el).value, claim_method: $('#cl-m', m.el).value, claim_note: $('#cl-n', m.el).value.trim() || null, claimed_by_name: myName(), reject_note: null, slip_path: slip }).eq('id', c.id); if (error) throw error;
-          await notify(['accountant', 'dept:accounts'], `💰 ${c.inv_no} ${c.project_no || ''}: ${L('السيلز بيقول الدفعة وصلت', 'sales report the payment arrived')} ${money(a)} — ${L('أكّد من البنك', 'confirm in the bank')}`, { project_no: c.project_no, kind: 'coll' });
-          m.close(); toast(L('اتبعت للحسابات ✔', 'Sent to accounts ✔')); refreshInbox(); pageSalesCollect(); } catch (e) { fail(e); } }; }; }); }; }
-{ const base = pageAccCollect; pageAccCollect = async function () { await base();
-    const all = await fetchAll(() => S.sb.from('collections').select('id,slip_path,inv_no,project_no')).catch(() => []);
-    $$('[data-ok]').forEach(b => { const c = all.find(x => x.id === Number(b.dataset.ok)); if (c?.slip_path) b.insertAdjacentHTML('beforebegin', `<span class="link" data-slip="${esc(c.slip_path)}">🧾 ${L('السليب', 'Slip')}</span> `);
-      b.textContent = '✔ ' + L('وصلت البنك', 'In the bank');
-      b.addEventListener('click', () => setTimeout(async () => { const { data: x } = await S.sb.from('collections').select('status,collected_amount,project_no,inv_no').eq('id', c.id).maybeSingle();
-        if (x?.status === 'collected') await notify(['pm'], `✔ ${x.project_no}: ${L('الدفعة اتحصّلت ووصلت البنك', 'payment collected and in the bank')} — ${x.inv_no} ${money(x.collected_amount)}`, { project_no: x.project_no, kind: 'pm' }); }, 2500)); });
-    $$('[data-slip]').forEach(a => a.onclick = () => downloadPath(a.dataset.slip)); }; }
 // the project "Money" tab: sales record payments from "Payment received" on their invoices (one place)
-{ const base = projMoney; projMoney = async function (el, pno) { await base(el, pno); const b = $('#pmo-new', el); if (b && ME().role === 'sales') { b.textContent = '💰 Payment received'; b.onclick = () => go('sales_collect'); } }; }
 
 // ======================================================================
 //  U1. Users: link every account to its HR employee; open a salesperson's work to another one (optional end date)
 // ======================================================================
-{ const base = pageUsers; pageUsers = async function () { await base(); if (!isCEO()) return;
-    const [emps, acc] = await Promise.all([fetchAll(() => S.sb.from('employees').select('id,name,emp_no,profile_id,active').order('name')).catch(() => []), fetchAll(() => S.sb.from('sales_access').select('*')).catch(() => [])]);
-    const users = await fetchAll(() => S.sb.from('profiles').select('id,full_name,email,role')).catch(() => []);
-    const th = $('#page table.grid thead tr'); if (!th) return; th.insertAdjacentHTML('beforeend', `<th>${L('موظف HR', 'HR employee')}</th><th>${L('يشوف شغل', 'Sees work of')}</th>`);
-    $$('#page tr[data-id]').forEach(tr => { const id = tr.dataset.id, u = users.find(x => x.id === id) || {}, me = emps.find(e => e.profile_id === id);
-      const ga = acc.filter(a => a.grantee === id);
-      tr.insertAdjacentHTML('beforeend', `<td><select class="u-emp" style="max-width:220px"><option value="">—</option>${emps.filter(e => e.active !== false && (!e.profile_id || e.profile_id === id)).map(e => `<option value="${e.id}" ${me?.id === e.id ? 'selected' : ''}>${esc(e.name)}${e.emp_no ? ' — ' + esc(e.emp_no) : ''}</option>`).join('')}</select></td>
-        <td>${u.role === 'sales' ? `${ga.map(a => `<span class="pill gray">${esc(users.find(x => x.id === a.owner)?.full_name || '?')}${a.until ? ' → ' + esc(a.until) : ''} <span class="x" data-ga="${a.id}">✕</span></span>`).join(' ')} <span class="link u-ga">+ ${L('افتح شغل سيلز', 'Open a salesperson’s work')}</span>` : ''}</td>`);
-      $('.u-emp', tr).onchange = async e => { const v = Number(e.target.value) || null;
-        if (me) await S.sb.from('employees').update({ profile_id: null }).eq('id', me.id);
-        if (v) { const { error } = await S.sb.from('employees').update({ profile_id: id }).eq('id', v); if (error) return fail(error); }
-        toast(L('اتربط ✔', 'Linked ✔')); S._pplAll = null; pageUsers(); };
-      $$('[data-ga]', tr).forEach(x => x.onclick = async () => { await S.sb.from('sales_access').delete().eq('id', Number(x.dataset.ga)); pageUsers(); });
-      $('.u-ga', tr)?.addEventListener('click', () => { const m = modal({ title: `${L('يشوف شغل', 'Sees the work of')} — ${u.full_name || u.email}`, body: `<div class="form-grid"><div class="field span2"><label>${L('السيلز', 'Salesperson')}</label><select id="ga-o">${users.filter(x => x.role === 'sales' && x.id !== id).map(x => `<option value="${x.id}">${esc(x.full_name || x.email)}</option>`).join('')}</select></div>
-          <div class="field"><label>${L('لحد (اختياري)', 'Until (optional)')}</label><input type="date" id="ga-u"></div></div><p class="muted">${L('مثلاً واحد نازل أجازة: زميله يشوف أوردراته وكوتيشناته وفواتيره لحد التاريخ ده.', 'e.g. someone on leave: a colleague sees his orders, quotations and invoices until this date.')}</p>`, foot: `<button class="btn green" id="ga-ok">${L('حفظ', 'Save')}</button>` });
-        $('#ga-ok', m.el).onclick = async () => { const o = $('#ga-o', m.el).value; if (!o) return; const { error } = await S.sb.from('sales_access').insert({ grantee: id, owner: o, until: $('#ga-u', m.el).value || null, by_name: myName() }); if (error) return fail(error); m.close(); pageUsers(); }; }); }); }; }
 
 // ======================================================================
 //  C1. accounts: no "Vendor bills" page (vendor accounts covers it; entries stay automatic), vendors are paid only through
@@ -962,22 +550,6 @@ async function invoiceView(moveId) {
 //      manual entries by the chief accountant only, posted at once and marked "Manual"
 // ======================================================================
 delete PAGES.acc_bills;
-{ const base = pageAccDash; pageAccDash = async function () { await base(); $('#ad-bill')?.remove(); }; }
-{ const base = pageMoves2; pageMoves2 = async function (types, title) { if (types.includes('entry')) return pageJournal(); await base(types, title); $('[data-nm="out_payment"]')?.remove(); $('[data-nm="in_invoice"]')?.remove(); }; }
-pagePartners = async function (tab = 'customer') {
-  const [cl, sp] = await Promise.all([fetchAll(() => S.sb.from('clients').select('*').order('name')).catch(() => []), fetchAll(() => S.sb.from('suppliers').select('*').order('name')).catch(() => [])]);
-  try { await accLoad(); const have = new Set(ACC.partners.map(p => String(p.name).toLowerCase()));   // keep the ledger partners in step (silent)
-    const add = cl.filter(c => !have.has(String(c.name).toLowerCase())).map(c => ({ name: c.name, kind: 'customer', client_id: c.id })).concat(sp.filter(s => !have.has(String(s.name).toLowerCase())).map(s => ({ name: s.name, kind: 'vendor', supplier_id: s.id, vat_no: s.vat_no || null })));
-    if (add.length && ['admin', 'accountant'].includes(ME().role)) await S.sb.from('acc_partners').insert(add); } catch (e) { console.warn(e); }
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('العملاء والموردين', 'Customers & Vendors')}</h1></div>
-    <div class="tabs"><a data-pt="customer" class="${tab === 'customer' ? 'active' : ''}">👤 Customers (${cl.length})</a><a data-pt="vendor" class="${tab === 'vendor' ? 'active' : ''}">🏭 Vendors (${sp.length})</a></div>
-    <p class="muted">${L('للاطلاع بس — العملاء بيتضافوا ويتعدلوا من السيلز، والموردين ومقاولين الباطن من المشتريات.', 'View only — customers are added and edited by Sales, vendors and sub-contractors by Procurement.')}</p><div id="pa-g"></div>`;
-  $$('[data-pt]').forEach(a => a.onclick = () => pagePartners(a.dataset.pt));
-  const v = x => esc(x ?? '');
-  grid($('#pa-g'), { rows: tab === 'customer' ? cl : sp, footer: false, cols: [{ key: 'name', label: L('الاسم', 'Name'), f: r => `<b>${v(r.name)}</b>${r.name_ar ? ' — ' + v(r.name_ar) : ''}` }, { key: 'vat_no', label: L('الرقم الضريبي', 'VAT No.') },
-    { key: 'cr_no', label: 'C.R' }, { key: 'contact_person', label: L('المسؤول', 'Contact') }, { key: 'phone', label: L('التليفون', 'Phone') }, { key: 'email', label: 'E-mail' }, { key: 'address', label: L('العنوان', 'Address'), f: r => v(r.address || r.city || '') }] });
-};
-const chiefAcc = () => isAdm() || (ME().role === 'dept_head' && ME().dept === 'accounts');
 async function pageJournal() {
   await accLoad();
   const [moves, lines] = await Promise.all([fetchAll(() => S.sb.from('acc_moves').select('id,name,move_type,move_date,ref,project_no,partner_id,state,manual,amount_total,created_by_name').neq('state', 'cancel').order('move_date', { ascending: false }).order('id', { ascending: false })),
@@ -1015,9 +587,6 @@ async function accLedger(accId) {
     { key: 'label', label: L('البيان', 'Label'), f: r => esc(r.label || r.mv?.ref || '') }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true },
     { key: 'run', label: L('الرصيد', 'Balance'), num: true, f: r => `<span class="num">${money(r.run)}</span>` }] });
 }
-{ const base = pageCoA; pageCoA = async function () { await base(); const rows = ACC.accs; $$('#ca-g tbody tr').forEach((tr, i) => { tr.onclick = null; }); const g = $('#ca-g');
-    g.addEventListener('click', e => { const tr = e.target.closest('tbody tr'); if (!tr) return; e.stopImmediatePropagation(); const code = tr.querySelector('b.ltr')?.textContent; const a = rows.find(x => x.code === code); if (a) accLedger(a.id); }, true);
-    $('#page .page-head')?.insertAdjacentHTML('beforeend', `<span class="muted" style="font-size:12px">${L('دوس على أي حساب يفتح كشف الحساب', 'Click an account to open its ledger')}</span>`); }; }
 // manual entries: chief accountant only, posted right away (no CEO approval), marked "manual"
 { const base = editMove; editMove = async function (mv, type) { const t = mv?.move_type || type;
     if (t === 'entry' && !mv && !chiefAcc()) return toast(L('القيد اليدوي لرئيس الحسابات بس', 'Manual entries are for the chief accountant only'), true);
@@ -1057,64 +626,15 @@ new MutationObserver(() => { $$('#page table.grid, #page table.lines, .modal tab
 //      OK / Reject (reason) with the engineer's name + time; each QC engineer logs in himself; the next stage waits for QC OK;
 //      a rejected piece goes back to production marked "rejected by QC"
 // ======================================================================
-const QC_ST = [['cut', 'Check cutting', 'فحص القص'], ['st_fab', 'Check fabrication', 'فحص التجميع'], ['st_weld', 'Check welding', 'فحص اللحام'], ['st_blast', 'Check blasting', 'فحص الساند بلاست'], ['st_paint', 'Check painting', 'فحص الدهان'], ['ship', 'Check before shipping', 'فحص قبل الشحن']];
-const canQC = () => isAdm() || ME().role === 'qa' || ME().dept === 'qa';
-const qcOf = (i, k) => (i.qc || {})[k] || null;
 function qcCell(i, k) { const q = qcOf(i, k); if (!q) return i[k] === 'yes' ? `<div class="qc-p">QC …</div>` : '';
   return q.st === 'ok' ? `<div class="qc-ok" title="${esc(q.by + ' ' + dtShort(q.at))}">QC ✔ ${esc(shortName(q.by))}</div>` : `<div class="qc-rej" title="${esc(q.note || '')}">✖ ${L('مرفوضة من QC', 'Rejected by QC')}: ${esc(q.note || '')}</div>`; }
 // fabrication: a stage cannot be done before the QC OK of the stage before it; ready for shipping needs the last stage checked
-const QC_PREV = { st_weld: 'st_fab', st_blast: 'st_weld', st_paint: 'st_blast' };
-function qcBlocked(i, k) { let p = QC_PREV[k]; while (p && i[p] === 'na') p = QC_PREV[p]; if (!p) return null; if (i[p] !== 'yes') return null; const q = qcOf(i, p); return q?.st === 'ok' ? null : p; }
-{ const base = setStage; setStage = async function (o) {
-    if (o.dept === 'fabrication' && o.val === 'yes' && QC_PREV[o.stage]) { const bad = o.items.filter(i => qcBlocked(i, o.stage));
-      if (bad.length) { toast(`${bad.length} ${L('قطعة مستنية QC OK على المرحلة اللي قبلها', 'pieces are waiting for QC OK on the previous stage')}: ${bad.slice(0, 5).map(i => i.mark + '-' + (i.piece_no || 1)).join('، ')}`, true); return false; } }
-    const r = await base(o);
-    if (r && o.dept === 'fabrication' && o.val === 'yes') await notify(['qa', 'dept:qa'], `🔍 ${o.pno}: ${o.items.length} ${L('قطعة خلصت', 'pieces finished')} ${STAGE_LBL(o.stage === 'cut' ? 'cut' : o.stage)} — ${L('مستنية QC', 'waiting for QC')}`, { project_no: o.pno, kind: 'qa' });
-    return r; }; }
 // "Ready for shipping" only with QC OK on the last done stage
 { const base = fabProject; fabProject = async function (pno, el, kind = 'assembly') { await base(pno, el, kind); const b = $('#fw-ship', el); if (!b) return;
     const items = await fetchAll(() => S.sb.from('fab_items').select('id,mark,piece_no,qc,st_fab,st_weld,st_blast,st_paint').eq('project_no', pno).eq('kind', 'assembly')).catch(() => []);
     b.addEventListener('click', e => { const ids = $$('input[data-id]:checked', el).map(x => Number(x.dataset.id));
       const bad = items.filter(i => ids.includes(i.id)).filter(i => { const last = ['st_paint', 'st_blast', 'st_weld', 'st_fab'].find(k => i[k] === 'yes'); return last && qcOf(i, last)?.st !== 'ok'; });
       if (bad.length) { e.stopImmediatePropagation(); toast(`${bad.length} ${L('قطعة مستنية QC OK على آخر مرحلة', 'pieces wait for QC OK on their last stage')}: ${bad.slice(0, 5).map(i => i.mark + '-' + (i.piece_no || 1)).join('، ')}`, true); } }, true); }; }
-async function pageQC() {
-  $('#page').innerHTML = `<div class="page-head"><h1>🔍 QC — ${L('فحص مراحل التصنيع', 'Fabrication stage checks')}</h1></div><div id="qc"></div>`;
-  await pickProject($('#qc'), async () => { const its = await fetchAll(() => S.sb.from('fab_items').select('project_no').eq('approved', true).eq('kind', 'assembly')); return [...new Set(its.map(i => i.project_no))].map(c => ({ code: c, name: pname(c) })); }, qcProject, S._qcPick);
-}
-async function qcProject(pno, el, kind = 'assembly') {
-  S._qcPick = pno;
-  const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('approved', true).eq('kind', kind === 'part' ? 'part' : 'assembly').order('mark').order('piece_no'));
-  const ST = kind === 'part' ? QC_ST.slice(0, 1) : QC_ST.slice(1), done = (i, k) => k === 'cut' ? !!i.cut : k === 'ship' ? !!i.ready_ship : i[k] === 'yes';
-  const wait = items.filter(i => ST.some(([k]) => done(i, k) && !qcOf(i, k))).length, rej = items.filter(i => ST.some(([k]) => qcOf(i, k)?.st === 'rej')).length;
-  el.innerHTML = `<div class="card"><b>${pno} — ${esc(pname(pno))}</b> <span class="pill ret">${L('مستني فحص', 'Waiting for QC')}: ${wait}</span> <span class="pill out">${L('مرفوض', 'Rejected')}: ${rej}</span></div>
-    <div class="tabs"><a data-qk="assembly" class="${kind !== 'part' ? 'active' : ''}">${L('الأسمبلي', 'Assemblies')}</a><a data-qk="part" class="${kind === 'part' ? 'active' : ''}">${L('البارت — القص', 'Parts — cutting')}</a></div>
-    ${canQC() ? `<div class="bulk"><select id="qc-s">${ST.map(([k, en, ar]) => `<option value="${k}">${L(ar, en)}</option>`).join('')}</select><button class="btn green sm" data-qv="ok">✔ QC OK</button><button class="btn red sm" data-qv="rej">✖ Reject</button>
-      <label class="chk"><input type="checkbox" id="fw-all"> ${L('تحديد الكل', 'Select all')}</label><input type="search" id="fw-q" placeholder="${L('بحث بالمارك', 'Search mark')}"></div>` : ''}
-    <div class="tbl-wrap"><table class="grid qc-t"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}</tr></thead><tbody>
-    ${items.map(i => `<tr data-iid="${i.id}" data-m="${esc(String(i.mark).toLowerCase())}"><td>${canQC() ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>${kind === 'part' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>
-      ${ST.map(([k]) => { const q = qcOf(i, k); return `<td>${done(i, k) ? `<span class="pill gray">${L('اتعمل', 'Done')}</span>` : i[k] === 'na' ? '<span class="muted">N/A</span>' : '<span class="muted">—</span>'} ${q ? (q.st === 'ok' ? `<div class="qc-ok">✔ ${esc(shortName(q.by))} <span class="muted">${esc(dtShort(q.at))}</span></div>` : `<div class="qc-rej">✖ ${esc(q.note || '')} — ${esc(shortName(q.by))} <span class="muted">${esc(dtShort(q.at))}</span></div>`) : done(i, k) ? '<div class="qc-p">QC …</div>' : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`;
-  $$('[data-qk]', el).forEach(a => a.onclick = () => qcProject(pno, el, a.dataset.qk));
-  if (!canQC()) return;
-  const all = $('#fw-all', el); all.onchange = () => $$('tbody tr', el).filter(tr => tr.style.display !== 'none').forEach(tr => { const c = $('input[data-id]', tr); if (c) c.checked = all.checked; });
-  $$('[data-qv]', el).forEach(b => b.onclick = async () => { const ids = $$('input[data-id]:checked', el).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد قطع', 'Select pieces'), true);
-    const k = $('#qc-s', el).value, sel = items.filter(i => ids.includes(i.id)), notDone = sel.filter(i => !done(i, k));
-    if (notDone.length) return toast(`${notDone.length} ${L('قطعة المرحلة دي لسه ماتعملتش في الإنتاج', 'pieces have not done this stage in production yet')}`, true);
-    // the check form: note (required on reject) + photos of the problem; date and time are set automatically
-    const form = await qcCheckForm(b.dataset.qv, sel, k); if (!form) return; const note = form.note || null;
-    const rec = { st: b.dataset.qv, by: myName(), at: new Date().toISOString(), note };
-    let photos = []; try { for (const f of form.files) photos.push(await putFile(pno, 'qa', `QC_${k}_${today()}_${f.name}`, f)); } catch (e) { return fail(e); }
-    if (photos.length) rec.photos = photos.length;
-    try { for (const i of sel) { const qc = { ...(i.qc || {}), [k]: rec }; const patch = { qc, updated_at: new Date().toISOString() };
-        if (rec.st === 'rej') { if (k === 'cut') Object.assign(patch, { cut: false, cut_at: null }); else if (k === 'ship') Object.assign(patch, { ready_ship: false, ready_at: null, location: 'factory' }); else Object.assign(patch, { [k]: 'no', [k + '_at']: null }); }
-        const { error } = await S.sb.from('fab_items').update(patch).eq('id', i.id); if (error) throw error; }
-      // the permanent record of every check (the item keeps only the latest one)
-      const hist = sel.map(i => ({ item_id: i.id, project_no: pno, mark: i.mark, piece_no: i.piece_no || null, kind: i.kind || kind, stage: k, result: rec.st, note, photos, checked_by: S.user.id, checked_by_name: myName(), checked_at: rec.at }));
-      for (let x = 0; x < hist.length; x += 300) { const { error } = await S.sb.from('qc_checks').insert(hist.slice(x, x + 300)); if (error) throw error; }
-      const lbl = L(QC_ST.find(x => x[0] === k)[2], QC_ST.find(x => x[0] === k)[1]);
-      await logEvent({ pcode: pno }, 'note', `QC ${lbl}: ${rec.st === 'ok' ? 'OK' : 'Reject — ' + note} — ${sel.length} ${L('قطعة', 'pcs')} (${myName()})`);
-      if (rec.st === 'rej') await notify(['fabrication', 'dept:fabrication'], `✖ QC ${pno}: ${sel.length} ${L('قطعة مرفوضة', 'pieces rejected')} (${lbl}) — ${note} — ${L('اعمل الشغل تاني', 'rework them')}`, { project_no: pno, kind: 'fab' });
-      toast('✔'); qcProject(pno, el, kind); } catch (e) { fail(e); } });
-}
 PAGES.qc_work = { t: 'فحص مراحل التصنيع QC', ico: '🔍', r: () => pageQC(), g: 'qa' };
 Object.assign(EN, { 'فحص مراحل التصنيع QC': 'QC stage checks' });
 { const base = inboxCounts; inboxCounts = async function () { const out = await base();
@@ -1129,20 +649,7 @@ Object.assign(EN, { 'فحص مراحل التصنيع QC': 'QC stage checks' });
 //  N1. installation order: site hours belong to the installation manager (not the PM); the PM pastes the Google Maps link
 //      of the site (coordinates taken from it) + "open on the map"
 // ======================================================================
-function mapsLL(url) { const s = String(url || ''); let m = s.match(/@(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || s.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || s.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
-  return m ? { lat: Number(m[1]), lng: Number(m[2]) } : null; }
 const mapsUrl = p => p?.site_map || (p?.site_lat != null ? `https://www.google.com/maps?q=${p.site_lat},${p.site_lng}` : '');
-{ const base = issueOrder; issueOrder = function (p, stage) { const r = base(p, stage); if (stage !== 'installation') return r;
-    try { const box = lastModal().bg; if (!box) return r;
-      ['#io-sf', '#io-st', '#io-sg', '#io-so'].forEach(s => { const f = $(s, box)?.closest('.field'); if (f) f.style.display = 'none'; });
-      $$('.field', box).forEach(f => { if (/مواعيد الموقع|Site hours|الوردية 9|9 working hours/i.test(f.textContent) && !f.querySelector('#io-ll')) f.style.display = 'none'; });
-      const ll = $('#io-ll', box); if (ll) { ll.closest('.field').style.display = 'none';
-        ll.closest('.field').insertAdjacentHTML('afterend', `<div class="field span2"><label>📍 ${L('لينك الموقع على Google Maps', 'Site location — Google Maps link')}</label><div style="display:flex;gap:6px"><input id="io-map" class="ltr" style="flex:1" placeholder="https://maps.app.goo.gl/… / https://www.google.com/maps/@26.43,50.10" value="${esc(p.site_map || '')}"><button type="button" class="btn ghost sm" id="io-mo">🗺 ${L('افتح', 'Open')}</button></div><div class="muted" id="io-mll" style="font-size:12px"></div></div>`);
-        const upd = () => { const g = mapsLL($('#io-map', box).value); ll.value = g ? `${g.lat}, ${g.lng}` : ''; $('#io-mll', box).textContent = g ? `✔ ${g.lat}, ${g.lng}` : ($('#io-map', box).value ? L('اللينك المختصر بيتحفظ زي ما هو — الإحداثيات بتتسجل من أول حضور في الموقع', 'Short link kept as is — coordinates come from the first site attendance') : ''); };
-        $('#io-map', box).oninput = upd; upd(); $('#io-mo', box).onclick = () => { const v = $('#io-map', box).value.trim(); if (v) window.open(v, '_blank'); };
-        $('#io-ok', box)?.addEventListener('click', async () => { const v = $('#io-map', box).value.trim(); if (v) await S.sb.from('projects').update({ site_map: v }).eq('project_no', p.project_no); }, true); }
-    } catch (e) { console.warn(e); }
-    return r; }; }
 
 // ======================================================================
 //  N2. site team: engineer / supervisor lists = people with an app account only (+ search); the screen locks after saving,
@@ -1172,202 +679,9 @@ const mapsUrl = p => p?.site_map || (p?.site_lat != null ? `https://www.google.c
 //      fleet picks vehicles + drivers only (company vehicle: papers come from HR / the vehicle file);
 //      then the store loads each vehicle itself and issues its delivery note
 // ======================================================================
-Object.assign(TR_ST, { loading: [L('عند المخزن — التحميل على العربيات', 'With the store — loading the vehicles'), 'ret'] });
-async function boltSupply(pno, bolts) {   // per bolt line: not requested / PR / PO / received at the factory (qty)
-  const [prl, mv] = await Promise.all([fetchAll(() => S.sb.from('pr_lines').select('id,code,pr_no,pr_id,ordered').eq('project_no', pno).eq('category', 'fasteners')).catch(() => []),
-    fetchAll(() => S.sb.from('movements').select('code,qty_in').eq('project_no', pno).gt('qty_in', 0)).catch(() => [])]);
-  const pol = prl.length ? await fetchAll(() => S.sb.from('po_lines').select('pr_line_id,po_id,purchase_orders!inner(po_no,status)').in('pr_line_id', prl.map(l => l.id))).catch(() => []) : [];
-  return bolts.map(b => { const f = boltToFast(`${b.mark} ${b.description || ''}`.trim(), nz(b.qty)), code = fastCode(f);
-    const pl = prl.filter(l => l.code && l.code === code), rec = mv.filter(x => x.code && x.code === code).reduce((a, x) => a + nz(x.qty_in), 0), po = pol.find(x => pl.some(l => l.id === x.pr_line_id));
-    const st = rec > 0 ? ['rec', `✔ ${L('اتوردت المصنع', 'At the factory')} ${fmt(rec)}`, 'in'] : po ? ['po', `PO ${po.purchase_orders?.po_no || ''}`, 'ret'] : pl.length ? ['pr', `PR ${pl[0].pr_no}`, 'ret'] : ['none', L('لسه مااتطلبتش', 'Not requested yet'), 'out'];
-    return { ...b, code, rec, st }; });
-}
-transportTab = async function (el, pno) {
-  const [items, trs, { data: P }] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).in('kind', ['assembly', 'bolt']).eq('approved', true).order('mark').order('piece_no')).catch(() => []),
-    fetchAll(() => S.sb.from('transport_requests').select('*').eq('project_no', pno).order('id', { ascending: false })).catch(() => []), S.sb.from('projects').select('site_map,site_lat,site_lng').eq('project_no', pno).maybeSingle()]);
-  const busy = new Set(trs.filter(t => !['cancelled', 'delivered'].includes(t.status)).flatMap(t => t.item_ids || []));
-  const asm = items.filter(i => i.kind === 'assembly'), bolts0 = items.filter(i => i.kind === 'bolt'), bolts = await boltSupply(pno, bolts0);
-  const st = i => i.location === 'site' ? ['🏗 ' + L('في الموقع', 'On site'), 'in'] : i.location === 'transit' ? ['🚚 ' + L('في الطريق', 'In transit'), 'ret'] : i.ready_ship ? [busy.has(i.id) ? L('في طلب نقل', 'In a transport request') : L('جاهز للشحن', 'Ready for shipping'), busy.has(i.id) ? 'ret' : 'in'] : [L('في التصنيع', 'In fabrication'), 'gray'];
-  const pm = can.pm(), ready = asm.filter(i => i.ready_ship && !['site', 'transit'].includes(i.location) && !busy.has(i.id)), bReady = bolts.filter(b => b.st[0] === 'rec' && !['site', 'transit'].includes(b.location) && !busy.has(b.id));
-  el.innerHTML = `<div class="card"><h3 class="sec" style="margin-top:0">🚚 ${L('طلبات النقل', 'Transport requests')}</h3><div id="tt-g"></div></div>
-    <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${L('حالة الأسمبليات', 'Assemblies status')}</b><span class="muted">${asm.length} ${L('قطعة', 'pcs')} — ${ready.length} ${L('جاهزة للشحن', 'ready for shipping')}</span><div class="grow"></div>
-      ${pm && (ready.length || bReady.length) ? `<button class="btn green sm" id="tt-req">🚚 ${L('طلب نقل للمحدد', 'Request transport for the selected')}</button>` : ''}</div>
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${FAB_ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}<th>${L('الحالة', 'Status')}</th></tr></thead><tbody>
-    ${asm.map(i => { const s = st(i); return `<tr data-m="${esc(String(i.mark).toLowerCase())}"><td>${pm && ready.includes(i) ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>${FAB_ST.map(([k]) => `<td>${ynh(i[k])}</td>`).join('')}<td><span class="pill ${s[1]}">${esc(s[0])}</span></td></tr>`; }).join('')}</tbody></table></div></div>
-    <div class="card"><b>🔩 Bolts to ship</b> <span class="muted">${L('البولتس مالهاش مراحل تصنيع — بتتشحن مع نفس طلب النقل. اللي اتوردت المصنع بس هي اللي تتحدد.', 'Bolts have no fabrication stages — they ship with the same request. Only bolts received at the factory can be selected.')}</span>
-      <div class="tbl-wrap"><table class="grid"><thead><tr><th></th><th>${L('الصنف', 'Item')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('التوريد', 'Supply')}</th><th>${L('الشحن', 'Shipping')}</th></tr></thead><tbody>
-      ${bolts.map(b => `<tr><td>${pm && bReady.includes(b) ? `<input type="checkbox" data-bid="${b.id}">` : ''}</td><td class="ltr">${esc(b.mark)}</td><td class="num">${fmt(b.qty)}</td><td><span class="pill ${b.st[2]}">${esc(b.st[1])}</span></td><td>${b.location === 'site' ? '🏗 ' + L('في الموقع', 'On site') : b.location === 'transit' ? '🚚 ' + L('في الطريق', 'In transit') : busy.has(b.id) ? L('في طلب نقل', 'In a request') : '—'}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${L('مفيش بولت ليست', 'No bolt list')}</td></tr>`}</tbody></table></div></div>`;
-  grid($('#tt-g', el), { rows: trs, footer: false, onRow: t => openTrip(t.id, () => transportTab(el, pno)), cols: trCols() });
-  const rq = $('#tt-req', el); if (rq) rq.onclick = () => { const ids = $$('[data-id]:checked', el).map(x => Number(x.dataset.id)), bids = $$('[data-bid]:checked', el).map(x => Number(x.dataset.bid));
-    if (!ids.length && !bids.length) return toast(L('حدد القطع', 'Select pieces'), true); const sel = asm.filter(i => ids.includes(i.id)), w = sel.reduce((a, i) => a + nz(i.weight_kg), 0);
-    const m = modal({ title: `🚚 ${L('طلب نقل', 'Transport request')} — ${pno}`, body: `<p>${sel.length} ${L('قطعة', 'pcs')}${bids.length ? ` + ${bids.length} ${L('بند بولتس', 'bolt lines')}` : ''} — <b class="num">${fmt(w / 1000, 3)} t</b></p><div class="form-grid"><div class="field span2"><label>${L('الوجهة', 'Destination')}</label><input id="tq-d" value="${esc(pname(pno) + ' — SITE')}"></div>
-        <div class="field span2"><label>📍 Location (Google Maps)</label><div style="display:flex;gap:6px"><input id="tq-l" class="ltr" style="flex:1" value="${esc(mapsUrl(P))}" placeholder="https://maps.app.goo.gl/…"><button type="button" class="btn ghost sm" id="tq-lo">🗺 ${L('افتح على الخريطة', 'Open on the map')}</button></div></div>
-        <div class="field"><label>${L('مطلوب يوصل', 'Needed on')}</label><input type="date" id="tq-n" value="${today()}"></div><div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="tq-x"></div></div>`, foot: `<button class="btn green" id="tq-ok">📤 ${L('إرسال للإنتاج', 'Send to production')}</button>` });
-    $('#tq-lo', m.el).onclick = () => { const v = $('#tq-l', m.el).value.trim(); if (v) window.open(v, '_blank'); };
-    $('#tq-ok', m.el).onclick = async () => { try { const { count } = await S.sb.from('transport_requests').select('id', { count: 'exact', head: true });
-        const { data: t, error } = await S.sb.from('transport_requests').insert({ tr_no: `TR-${today().slice(0, 4)}-${String((count || 0) + 1).padStart(4, '0')}`, project_no: pno, item_ids: ids.concat(bids), items_text: [...new Set(sel.map(i => i.mark))].join(', ').slice(0, 900), weight_kg: Math.round(w * 10) / 10,
-          destination: $('#tq-d', m.el).value.trim() || null, location_url: $('#tq-l', m.el).value.trim() || null, needed_date: $('#tq-n', m.el).value || null, notes: $('#tq-x', m.el).value.trim() || null, status: 'requested', requested_by_name: myName() }).select().single(); if (error) throw error;
-        if (bids.length) await S.sb.from('fab_items').update({ ready_ship: true, location: 'store' }).in('id', bids);
-        await logEvent({ pcode: pno }, 'trip:requested', `${t.tr_no} — ${sel.length} pcs${bids.length ? ' + ' + bids.length + ' bolts' : ''}`);
-        await notify(['fabrication', 'dept:fabrication'], `🚚 ${t.tr_no} ${pno}: ${L('مدير المشروع طالب شحن', 'the PM requests shipping')} ${sel.length} ${L('قطعة', 'pcs')} — ${L('مطلوب موافقة الإنتاج', 'production approval needed')}`, { project_no: pno, kind: 'fab_ship', ref: t.id });
-        m.close(); toast(`✔ ${t.tr_no}`); refreshInbox(); transportTab(el, pno); } catch (e) { fail(e); } }; };
-};
 // Load by length: each band (and Bolts) opens to its pieces; the store ticks them while checking (saved on the request)
-function lenTable(items, t, canTick) { const s = lenSummary(items.filter(i => i.kind !== 'bolt')), b = items.filter(i => i.kind === 'bolt'), C = new Set((t.checked || []).map(Number));
-  const rowsOf = (its, kind) => `<table class="lines"><thead><tr><th>✓</th><th>Mark</th><th>${kind === 'bolt' ? L('الصنف', 'Item') : 'Profile'}</th>${kind === 'bolt' ? `<th>${L('الكمية', 'Qty')}</th>` : '<th>Length</th><th>Weight kg</th>'}</tr></thead><tbody>
-    ${its.map(i => `<tr><td><input type="checkbox" data-ck="${i.id}" ${C.has(i.id) ? 'checked' : ''} ${canTick ? '' : 'disabled'}></td><td class="ltr"><b>${esc(i.mark)}</b>${kind === 'bolt' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(kind === 'bolt' ? (i.description || '') : (i.profile || ''))}</td>${kind === 'bolt' ? `<td class="num">${fmt(i.qty)}</td>` : `<td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td>`}</tr>`).join('')}</tbody></table>`;
-  return `<table class="grid ls"><thead><tr><th>${L('الطول', 'Length')}</th><th>${L('عدد القطع', 'Pieces')}</th><th>${L('الوزن', 'Weight')}</th><th>${L('اتشيك', 'Checked')}</th></tr></thead><tbody>
-    ${s.rows.map((r, i) => `<tr class="ls-r" data-lr="${i}" style="cursor:pointer"><td>▸ ${r.n}</td><td class="num">${fmt(r.c)}</td><td class="num">${fmt(r.w / 1000, 3)} t</td><td class="num">${r.its.filter(x => C.has(x.id)).length}/${r.c}</td></tr><tr class="hidden" id="lr-${i}"><td colspan="4">${rowsOf(r.its, 'a')}</td></tr>`).join('')}
-    ${b.length ? `<tr class="ls-r" data-lr="b" style="cursor:pointer"><td>▸ Bolts</td><td class="num">${fmt(b.length)} ${L('بند', 'lines')}</td><td></td><td class="num">${b.filter(x => C.has(x.id)).length}/${b.length}</td></tr><tr class="hidden" id="lr-b"><td colspan="4">${rowsOf(b, 'bolt')}</td></tr>` : ''}</tbody>
-    <tfoot><tr class="tot"><td>${L('الإجمالي', 'Total')}</td><td class="num">${fmt(s.c)}</td><td class="num">${fmt(s.w / 1000, 3)} t</td><td class="num">${items.filter(x => C.has(x.id)).length}/${items.length}</td></tr></tfoot></table>`; }
-function wireLenTable(el, t, after) { $$('[data-lr]', el).forEach(r => r.onclick = () => $('#lr-' + r.dataset.lr, el).classList.toggle('hidden'));
-  $$('[data-ck]', el).forEach(c => c.onchange = async () => { const C = new Set((t.checked || []).map(Number)); c.checked ? C.add(Number(c.dataset.ck)) : C.delete(Number(c.dataset.ck)); t.checked = [...C];
-    await S.sb.from('transport_requests').update({ checked: t.checked }).eq('id', t.id); after && after(); }); }
 // each step of a shipping request is done from its own module: the CEO (who has every role) sees a step's buttons only in that module
-const inMod = g => ME().role !== 'admin' || PAGES[S.page]?.g === g;
-openTrip = async function (id, after) {
-  const [{ data: t }, tvs] = await Promise.all([S.sb.from('transport_requests').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('trip_vehicles').select('*').eq('tr_id', id).order('seq')).catch(() => [])]);
-  if (!t) return toast(L('الطلب مش موجود', 'Request not found'), true);
-  const items = await fetchAll(() => S.sb.from('fab_items').select('*').in('id', (t.item_ids || []).length ? t.item_ids : [0]).order('mark').order('piece_no')).catch(() => []);
-  const st = TR_ST[t.status] || [t.status, 'gray'], s = lenSummary(items.filter(i => i.kind !== 'bolt'));
-  const loadedTo = {}; tvs.forEach(v => (v.item_ids || []).forEach(x => { loadedTo[x] = v; }));
-  const step = (ok, lbl, who, at) => `<div class="tl-s ${ok ? 'ok' : ''}"><b>${ok ? '✔' : '○'} ${lbl}</b>${who ? `<span>${esc(who)}</span>` : ''}${at ? `<span class="num muted">${esc(dtL(at))}</span>` : ''}</div>`;
-  const m = modal({ wide: true, title: `🚚 ${t.tr_no || ''} — ${t.project_no} — ${st[0]}`, body: `
-      <div class="tl-steps">${step(true, L('طلب مدير المشروع', 'PM request'), t.requested_by_name, t.created_at)}${step(!!t.prod_by_name, L('موافقة الإنتاج', 'Production OK'), t.prod_by_name, t.prod_at)}
-        ${step(!!t.store_by_name, L('المخزن — العربيات المطلوبة', 'Store — vehicles needed'), t.store_by_name, t.store_at)}${step(!!t.fleet_by_name, L('الحركة — العربيات والسواقين', 'Fleet — vehicles & drivers'), t.fleet_by_name, t.fleet_at)}
-        ${step(!!t.issued_at, L('المخزن — التحميل والدليفري نوت', 'Store — loading & DNs'), t.load_by_name, t.issued_at)}${step(t.status === 'delivered', L('الاستلام في الموقع', 'Received at site'), '', t.delivered_at)}</div>
-      <div class="form-grid ro"><div><label>${L('الوجهة', 'Destination')}</label>${esc(t.destination || '')}</div><div><label>${L('مطلوب يوصل', 'Needed on')}</label>${esc(t.needed_date || '')}</div>
-        <div><label>${L('الكمية', 'Quantity')}</label>${fmt(items.filter(i => i.kind !== 'bolt').length)} ${L('قطعة', 'pcs')} — <b class="num">${fmt(s.w / 1000, 3)} t</b>${items.some(i => i.kind === 'bolt') ? ` + ${items.filter(i => i.kind === 'bolt').length} Bolts` : ''}</div><div><label>${L('العربيات المقترحة', 'Proposed vehicles')}</label>${esc(vplanTxt(t) || '—')}</div>
-        ${t.location_url ? `<div class="span2"><label>📍 Location</label><a class="link ltr" href="${esc(t.location_url)}" target="_blank">🗺 ${L('افتح على الخريطة', 'Open on the map')}</a></div>` : ''}</div>
-      ${t.notes ? `<p>📝 ${esc(t.notes)}</p>` : ''}${t.store_note ? `<p>📦 ${L('ملاحظة المخازن', 'Store note')}: ${esc(t.store_note)}</p>` : ''}
-      <details ${['prod_ok', 'loading'].includes(t.status) ? 'open' : ''}><summary><b>📏 ${L('التحميلة حسب الطول', 'Load by length')}</b> <span class="muted">${L('دوس على أي سطر يفتح القطع', 'click a row to see its pieces')}</span></summary><div id="tp-len">${lenTable(items, t, isStore() && ['prod_ok', 'store_ok', 'loading'].includes(t.status))}</div></details>
-      ${tvs.length ? `<h3 class="sec">🚛 ${L('العربيات', 'Vehicles')}</h3>${tvs.map(v => `<div class="veh-ro"><b>${v.seq}. ${esc(VTYPES[v.vtype] || v.vtype || '')} — ${esc(v.plate || '')}</b> ${v.rented ? `<span class="pill gray">${L('من برا', 'external')}</span>` : ''}
-          <span>${esc(v.driver_name || '')}</span> <span class="muted">${fmt((v.item_ids || []).length)} ${L('قطعة', 'pcs')}</span>${v.dn_id ? ` <button class="btn ghost sm" data-dn="${v.dn_id}">🖨 ${L('الدليفري نوت', 'Delivery note')}</button>` : ''}</div>`).join('')}` : ''}
-      <div id="tp-act"></div>`, foot: `${isCEO() ? ceoBtn('transport_requests', id) : ''}` });
-  wireLenTable($('#tp-len', m.el), t);
-  $$('[data-dn]', m.el).forEach(b => b.onclick = async () => { const { data: dn } = await S.sb.from('delivery_notes').select('*').eq('id', Number(b.dataset.dn)).single(); if (dn) printDN(dn); });
-  const A = $('#tp-act', m.el);
-  const done = async (patch, ev, msg, who, kind) => { const { error } = await S.sb.from('transport_requests').update(patch).eq('id', id); if (error) return fail(error);
-    if (ev) await logEvent({ pcode: t.project_no }, 'trip:' + ev, `${t.tr_no} ${msg || ''}`); if (who) await notify(who, `🚚 ${t.tr_no} ${t.project_no}: ${msg}`, { project_no: t.project_no, kind: kind || 'fleet', ref: id });
-    m.close(); refreshInbox(); after ? after() : go(S.page); };
-  // 1. production
-  if (t.status === 'requested' && isProd() && inMod('fab')) { A.innerHTML = `<div class="act-box"><b>${L('مطلوب موافقتك على شحن الكمية دي', 'Your approval is needed to ship this load')}</b><div><button class="btn green" id="tp-p">✔ ${L('موافقة الإنتاج', 'Production OK')}</button> <button class="btn red" id="tp-px">✖ ${L('رفض', 'Reject')}</button></div></div>`;
-    $('#tp-p', A).onclick = () => done({ status: 'prod_ok', prod_by_name: myName(), prod_at: nowIso() }, 'prod_ok', L('الإنتاج وافق — مطلوب مراجعة التحميلة وتحديد العربيات', 'production OK — review the load and choose the vehicles'), 'storekeeper', 'store_ship');
-    $('#tp-px', A).onclick = async () => { const n = await prompt2(L('سبب الرفض', 'Reason'), ''); if (n) done({ status: 'cancelled', notes: (t.notes ? t.notes + ' — ' : '') + n }, 'cancelled', L('الإنتاج رفض', 'production rejected') + ': ' + n, 'pm', 'pm'); }; }
-  // 2. store: vehicle types + numbers
-  if (t.status === 'prod_ok' && isStore() && inMod('store')) {
-    const plan = (t.vehicle_plan && t.vehicle_plan.length ? t.vehicle_plan : [{ vtype: nz(s.longest?.length_mm) > 9000 ? 'trailer' : 'truck', n: Math.max(1, Math.ceil(s.w / 25000)) }]).map(x => ({ ...x }));
-    const draw = () => { $('#vp-rows', A).innerHTML = plan.map((x, i) => `<div class="vp-row"><select data-vp="${i}" data-k="vtype">${SHIP_VT.map(k => `<option value="${k}" ${k === x.vtype ? 'selected' : ''}>${VTYPES[k]}</option>`).join('')}</select>
-        <input type="number" min="1" step="1" data-vp="${i}" data-k="n" value="${x.n}" style="width:80px"> <span class="del-line" data-vpx="${i}">✕</span></div>`).join('');
-      $$('[data-vp]', A).forEach(e => e.onchange = e.oninput = () => { const x = plan[Number(e.dataset.vp)]; x[e.dataset.k] = e.dataset.k === 'n' ? Math.max(0, Math.round(nz(e.value))) : e.value; });
-      $$('[data-vpx]', A).forEach(e => e.onclick = () => { plan.splice(Number(e.dataset.vpx), 1); draw(); }); };
-    A.innerHTML = `<div class="act-box"><b>🚛 ${L('العربيات اللي محتاجها من الحركة — النوع والعدد', 'Vehicles you need from fleet — type and number')}</b><div id="vp-rows"></div>
-      <button class="btn ghost sm" id="vp-add">+ ${L('نوع تاني', 'Another type')}</button><div class="field"><label>${L('ملاحظة للحركة (اختياري)', 'Note for fleet (optional)')}</label><input id="vp-n" value="${esc(t.store_note || '')}"></div>
-      <div><button class="btn green" id="vp-ok">✔ ${L('موافقة — ابعت لمدير الحركة', 'OK — send to fleet')}</button> <button class="btn red" id="vp-x">✖ ${L('رجّع للإنتاج', 'Return to production')}</button></div></div>`;
-    draw(); $('#vp-add', A).onclick = () => { plan.push({ vtype: 'truck', n: 1 }); draw(); };
-    $('#vp-ok', A).onclick = () => { const p = plan.filter(x => x.n > 0); if (!p.length) return toast(L('حدد نوع وعدد العربيات', 'Choose the vehicle types and numbers'), true);
-      done({ status: 'store_ok', vehicle_plan: p, vtype: p[0].vtype, store_note: $('#vp-n', A).value.trim() || null, store_by_name: myName(), store_at: nowIso() }, 'store', `${L('مطلوب', 'needed')}: ${p.map(x => `${x.n} × ${VTYPES[x.vtype]}`).join(' + ')}`, 'fleet', 'fleet'); };
-    $('#vp-x', A).onclick = async () => { const n = await prompt2(L('السبب', 'Reason'), ''); if (n) done({ status: 'requested', prod_by_name: null, prod_at: null, notes: (t.notes ? t.notes + ' — ' : '') + L('المخازن', 'Store') + ': ' + n }, 'store_back', n, ['fabrication', 'dept:fabrication'], 'fab_ship'); }; }
-  // 3. fleet: vehicles + drivers only
-  if (['store_ok', 'fleet'].includes(t.status) && isFleet() && inMod('fleet')) await fleetPick(A, t, done);
-  // 4. store: load each vehicle and issue its delivery note
-  if (t.status === 'loading' && isStore() && inMod('store')) storeLoad(A, t, items, tvs, loadedTo, m, after);
-  if (t.status === 'departed' && isInst() && inMod('inst')) A.innerHTML = `<div class="act-box"><b>📥 ${L('الاستلام بيتسجل من الدليفري نوت — كل عربية لوحدها', 'Receive each vehicle from its delivery note')}</b>
-      <div>${tvs.filter(v => v.dn_id).map(v => `<button class="btn green sm" data-rcv="${v.dn_id}">📥 ${esc(v.plate || '')}</button>`).join(' ')}</div></div>`;
-  $$('[data-rcv]', A).forEach(b => b.onclick = async () => { const { data: dn } = await S.sb.from('delivery_notes').select('*').eq('id', Number(b.dataset.rcv)).single(); if (dn?.status === 'received') return toast(L('اتستلم قبل كده', 'Already received')); m.close(); receiveDN(dn); });
-};
-async function fleetPick(A, t, done) {
-  const [vs, drs] = await Promise.all([fetchAll(() => S.sb.from('vehicles').select('*').eq('active', true).order('code')).catch(() => []), fetchAll(() => S.sb.from('drivers').select('*').eq('active', true).order('name')).catch(() => [])]);
-  const plan = (t.vehicle_plan && t.vehicle_plan.length ? t.vehicle_plan : [{ vtype: t.vtype || 'truck', n: 1 }]).flatMap(x => Array.from({ length: Math.max(1, x.n) }, () => x.vtype));
-  const V = plan.map((vt, i) => ({ seq: i + 1, vtype: vt, src: t.rent ? 'ext' : 'own', vehicle_id: '', driver: '', plate: t.rent && i === 0 ? (t.rent_vehicle || '') : '', reg_no: '', make_model: '', driver_name: t.rent && i === 0 ? (t.rent_driver || '') : '', phone: '', iqama_no: '', licence_no: '', licence_expiry: '', files: {} }));
-  const dOk = d => !d.licence_expiry || d.licence_expiry >= today();
-  const draw = () => { A.innerHTML = `<div class="act-box"><b>🚛 ${L('العربيات والسواقين', 'Vehicles and drivers')}</b> <span class="muted">${L('عربية الشركة: اختار العربية والسواق بس — الاستمارة والإقامة والرخصة موجودين في ملفاتهم (HR / العربيات). التحميل على كل عربية بيحدده المخزن بعد كده.', 'Company vehicle: pick the vehicle and the driver only — their papers are on file (HR / vehicles). The store decides what each vehicle carries next.')}</span>
-      ${V.map((v, i) => `<div class="veh" data-vi="${i}"><div class="veh-h"><b>${L('عربية', 'Vehicle')} ${i + 1}</b> — ${VTYPES[v.vtype] || ''} <select data-f="src"><option value="own" ${v.src === 'own' ? 'selected' : ''}>${L('عربية الشركة', 'Company vehicle')}</option><option value="ext" ${v.src === 'ext' ? 'selected' : ''}>${L('عربية من برا / إيجار', 'External / rented')}</option></select> ${V.length > 1 ? `<span class="del-line" data-vx="${i}">✕</span>` : ''}</div>
-        <div class="form-grid">${v.src === 'own' ? `<div class="field span2"><label>${L('العربية', 'Vehicle')} *</label><select data-f="vehicle_id"><option value=""></option>${vs.map(x => `<option value="${x.id}" ${String(x.id) === String(v.vehicle_id) ? 'selected' : ''} ${['repair', 'stopped'].includes(x.status) ? 'disabled' : ''}>${esc(x.code || '')} — ${esc(x.plate || '')} — ${esc(VTYPES[x.vtype] || '')}${x.status === 'on_trip' ? ' (' + L('في رحلة', 'on a trip') + ')' : ''}</option>`).join('')}</select></div>
-            <div class="field span2"><label>${L('السواق', 'Driver')} *</label><select data-f="driver"><option value=""></option>${drs.filter(d => !d.external).map(d => `<option value="${d.id}" ${String(d.id) === String(v.driver) ? 'selected' : ''} ${dOk(d) ? '' : 'disabled'}>${esc(d.name)}${dOk(d) ? '' : ' — ' + L('الرخصة منتهية', 'licence expired')}</option>`).join('')}</select></div>`
-          : `<div class="field"><label>${L('النوع', 'Type')}</label><select data-f="vtype">${SHIP_VT.map(k => `<option value="${k}" ${k === v.vtype ? 'selected' : ''}>${VTYPES[k]}</option>`).join('')}</select></div><div class="field"><label>${L('رقم اللوحة', 'Plate')} *</label><input data-f="plate" value="${esc(v.plate)}"></div>
-            <div class="field"><label>${L('رقم الاستمارة', 'Registration no.')} *</label><input data-f="reg_no" value="${esc(v.reg_no)}"></div><div class="field"><label>${L('الموديل', 'Make / model')}</label><input data-f="make_model" value="${esc(v.make_model)}"></div>
-            <div class="field"><label>${L('صورة الاستمارة', 'Registration copy')} *</label><input type="file" accept="image/*,application/pdf" data-file="registration"></div><div class="field"><label>${L('صورة العربية', 'Vehicle photo')} *</label><input type="file" accept="image/*" data-file="vehicle_photo"></div>
-            <div class="field"><label>${L('اسم السواق', 'Driver name')} *</label><input data-f="driver_name" value="${esc(v.driver_name)}"></div><div class="field"><label>${L('الجوال', 'Mobile')}</label><input data-f="phone" value="${esc(v.phone)}"></div>
-            <div class="field"><label>${L('رقم الإقامة / الهوية', 'Iqama / ID no.')} *</label><input data-f="iqama_no" value="${esc(v.iqama_no)}"></div><div class="field"><label>${L('رقم الرخصة', 'Licence no.')} *</label><input data-f="licence_no" value="${esc(v.licence_no)}"></div>
-            <div class="field"><label>${L('انتهاء الرخصة', 'Licence expiry')}</label><input type="date" data-f="licence_expiry" value="${esc(v.licence_expiry)}"></div>
-            <div class="field"><label>${L('صورة الإقامة', 'Iqama copy')} *</label><input type="file" accept="image/*,application/pdf" data-file="iqama"></div><div class="field"><label>${L('صورة الرخصة', 'Licence copy')} *</label><input type="file" accept="image/*,application/pdf" data-file="licence"></div>`}</div></div>`).join('')}
-      <button class="btn ghost sm" id="fl-add">+ ${L('عربية كمان', 'Another vehicle')}</button>
-      <div class="form-grid"><div class="field"><label>${L('ميعاد الحركة', 'Departure')}</label><input type="datetime-local" id="fl-dt" value="${esc(S._flDt || localIso(new Date(Date.now() + 36e5)))}"></div><div class="field"><label>${L('الوصول المتوقع', 'ETA')}</label><input type="datetime-local" id="fl-eta" value="${esc(S._flEta || '')}"></div></div>
-      <div><button class="btn green" id="fl-ok">✔ ${L('تأكيد — للمخزن يحمّل', 'Confirm — to the store for loading')}</button></div></div>`;
-    $$('.veh', A).forEach(box => { const v = V[Number(box.dataset.vi)]; $$('[data-f]', box).forEach(e => { e.onchange = () => { v[e.dataset.f] = e.value; if (['src', 'vtype'].includes(e.dataset.f)) { keep(); draw(); } }; if (e.tagName === 'INPUT') e.oninput = () => { v[e.dataset.f] = e.value; }; });
-      $$('[data-file]', box).forEach(e => e.onchange = () => { v.files[e.dataset.file] = e.files; }); });
-    $$('[data-vx]', A).forEach(e => e.onclick = () => { keep(); V.splice(Number(e.dataset.vx), 1); draw(); });
-    $('#fl-add', A).onclick = () => { keep(); V.push({ seq: V.length + 1, vtype: V[V.length - 1]?.vtype || 'truck', src: 'own', vehicle_id: '', driver: '', files: {} }); draw(); };
-    $('#fl-ok', A).onclick = () => { keep(); save(); }; };
-  const keep = () => { S._flDt = $('#fl-dt', A)?.value || S._flDt; S._flEta = $('#fl-eta', A)?.value || S._flEta; };
-  const save = async () => { const dt = S._flDt, eta = S._flEta; if (!dt || !eta) return toast(L('اكتب ميعاد الحركة والوصول المتوقع', 'Enter departure and ETA'), true);
-    for (const [i, v] of V.entries()) { const n = `${L('عربية', 'Vehicle')} ${i + 1}: `, up = k => v.files[k]?.length;
-      if (v.src === 'own') { if (!v.vehicle_id) return toast(n + L('اختار العربية', 'choose the vehicle'), true); if (!v.driver) return toast(n + L('اختار السواق', 'choose the driver'), true); }
-      else { if (!v.plate || !v.reg_no || !v.driver_name || !v.iqama_no || !v.licence_no) return toast(n + L('كمّل بيانات العربية والسواق', 'complete the vehicle and driver data'), true); if (!up('registration') || !up('vehicle_photo') || !up('iqama') || !up('licence')) return toast(n + L('ارفع صور الاستمارة والعربية والإقامة والرخصة', 'upload the registration, vehicle, iqama and licence copies'), true); } }
-    const btn = $('#fl-ok', A); btn.disabled = true;
-    try { await S.sb.from('trip_vehicles').delete().eq('tr_id', t.id).is('dn_id', null);
-      for (const [i, v] of V.entries()) { const veh = v.src === 'own' ? vs.find(y => String(y.id) === String(v.vehicle_id)) : null; let drv = v.src === 'own' ? drs.find(d => String(d.id) === String(v.driver)) : null;
-        if (!drv) { const { data, error } = await S.sb.from('drivers').insert({ name: v.driver_name, phone: v.phone || null, iqama_no: v.iqama_no, licence_no: v.licence_no, licence_expiry: v.licence_expiry || null, external: true, active: true, updated_by_name: myName() }).select().single(); if (error) throw error; drv = data;
-          await putRefFiles('drivers', drv.id, 'iqama', v.files.iqama); await putRefFiles('drivers', drv.id, 'licence', v.files.licence); }
-        const row = { tr_id: t.id, seq: i + 1, vehicle_id: veh?.id || null, rented: !veh, vtype: veh?.vtype || v.vtype, plate: veh?.plate || v.plate, make_model: veh?.make_model || v.make_model || null, reg_no: veh?.reg_no || v.reg_no || null, reg_expiry: veh?.reg_expiry || null,
-          driver_id: drv.id, driver_name: drv.name, iqama_no: drv.iqama_no || null, licence_no: drv.licence_no || null, licence_expiry: drv.licence_expiry || null, phone: drv.phone || null, item_ids: [] };
-        const { data: tv, error: e1 } = await S.sb.from('trip_vehicles').insert(row).select().single(); if (e1) throw e1;
-        if (!veh) { await putRefFiles('trip_vehicles', tv.id, 'registration', v.files.registration); await putRefFiles('trip_vehicles', tv.id, 'vehicle_photo', v.files.vehicle_photo); } }
-      S._flDt = S._flEta = null;
-      await done({ status: 'loading', fleet_by_name: myName(), fleet_at: nowIso(), depart_at: new Date(dt).toISOString(), eta: new Date(eta).toISOString() }, 'fleet', `${V.length} ${L('عربية جاهزة — حمّل وحدد كل عربية شايلة إيه', 'vehicles ready — load and set what each one carries')}`, ['storekeeper', 'dept:store'], 'store_ship');
-    } catch (e) { fail(e); btn.disabled = false; } };
-  draw();
-}
-function storeLoad(A, t, items, tvs, loadedTo, m, after) {
-  const free = () => items.filter(i => !loadedTo[i.id] || !(loadedTo[i.id].item_ids || []).includes(i.id));
-  let cur = tvs.find(v => !v.dn_id)?.id || tvs[0]?.id;
-  const draw = () => { const v = tvs.find(x => x.id === cur), fr = items.filter(i => !Object.values(tvs).some(x => (x.item_ids || []).includes(i.id))), on = items.filter(i => (v?.item_ids || []).includes(i.id));
-    A.innerHTML = `<div class="act-box"><b>📦 ${L('التحميل — حدد كل عربية شايلة إيه (ممكن بعد التحميل عشان تأكد اللي اتحمل فعلاً)', 'Loading — set what each vehicle carries (can be after loading, to confirm what was loaded)')}</b>
-      <div class="tabs">${tvs.map(x => `<a data-tv="${x.id}" class="${x.id === cur ? 'active' : ''}">${x.seq}. ${esc(x.plate || '')} — ${esc(x.driver_name || '')} (${(x.item_ids || []).length})${x.dn_id ? ' ✔ DN' : ''}</a>`).join('')}</div>
-      ${v ? `<div class="grid2"><div><h4>${L('على العربية دي', 'On this vehicle')} (${on.length}) — <span class="num">${fmt(on.filter(i => i.kind !== 'bolt').reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 3)} t</span></h4>
-          <div class="tbl-wrap" style="max-height:300px"><table class="grid"><thead><tr><th></th><th>Mark</th><th>Profile</th><th>Length</th><th>kg</th></tr></thead><tbody>${on.map(i => `<tr><td>${v.dn_id ? '' : `<span class="del-line" data-off="${i.id}">✕</span>`}</td><td class="ltr"><b>${esc(i.mark)}</b>${i.kind === 'bolt' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(i.kind === 'bolt' ? 'Bolts ×' + fmt(i.qty) : i.profile || '')}</td><td class="num">${i.kind === 'bolt' ? '' : fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td></tr>`).join('')}</tbody></table></div>
-          ${v.dn_id ? `<div class="msg ok">✔ ${L('الدليفري نوت طلع', 'Delivery note issued')}</div>` : `<button class="btn green" id="ld-dn" ${on.length ? '' : 'disabled'}>🖨 ${L('اطلع الدليفري نوت للعربية دي', 'Issue the delivery note for this vehicle')}</button>`}</div>
-        <div><h4>${L('لسه ما اتحملش', 'Not loaded yet')} (${fr.length})</h4>${v.dn_id ? '' : `<div class="tbl-wrap" style="max-height:300px"><table class="grid"><thead><tr><th></th><th>Mark</th><th>Profile</th><th>Length</th><th>kg</th></tr></thead><tbody>
-          ${fr.map(i => { const qok = i.kind !== 'assembly' || qcOf(i, 'ship')?.st === 'ok'; return `<tr data-m="${esc(String(i.mark).toLowerCase())}"><td>${qok ? `<input type="checkbox" data-id="${i.id}">` : `<span class="pill ret" title="${L('مستنية QC — فحص قبل الشحن', 'waiting for QC — check before shipping')}">QC</span>`}</td><td class="ltr"><b>${esc(i.mark)}</b>${i.kind === 'bolt' ? '' : '-' + (i.piece_no || 1)}</td><td class="ltr">${esc(i.kind === 'bolt' ? 'Bolts ×' + fmt(i.qty) : i.profile || '')}</td><td class="num">${i.kind === 'bolt' ? '' : fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td></tr>`; }).join('')}</tbody></table></div>
-          <button class="btn green sm" id="ld-on" ${fr.length ? '' : 'disabled'}>⬅ ${L('حمّل المحدد على العربية', 'Load the selected on this vehicle')}</button>`}</div></div>` : ''}
-      ${tvs.every(x => x.dn_id) || !items.length ? '' : `<div style="margin-top:8px">${fr.length && tvs.some(x => x.dn_id) ? `<button class="btn ghost sm" id="ld-defer">⏭ ${L('أجّل الباقي (يرجع جاهز للشحن)', 'Postpone the rest (back to ready)')} (${fr.length})</button>` : ''}</div>`}</div>`;
-    $$('[data-tv]', A).forEach(a => a.onclick = () => { cur = Number(a.dataset.tv); draw(); });
-    const setIds = async ids => { v.item_ids = ids; const { error } = await S.sb.from('trip_vehicles').update({ item_ids: ids }).eq('id', v.id); if (error) fail(error); draw(); };
-    $$('[data-off]', A).forEach(x => x.onclick = () => setIds((v.item_ids || []).filter(i => i !== Number(x.dataset.off))));
-    $('#ld-on', A)?.addEventListener('click', () => { const ids = $$('[data-id]:checked', A).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد قطع', 'Select pieces'), true); setIds([...(v.item_ids || []), ...ids]); });
-    $('#ld-dn', A)?.addEventListener('click', async () => { if (!(await confirmBox(`${L('إصدار الدليفري نوت لـ', 'Issue the delivery note for')} ${v.plate} — ${on.length} ${L('بند', 'items')}؟`))) return;
-      try { const { data: no } = await S.sb.rpc('next_dn_no');
-        const { data: dn, error } = await S.sb.from('delivery_notes').insert({ dn_no: no || ('DN-' + Date.now()), project_no: t.project_no, to_place: t.destination, driver_name: v.driver_name, driver_iqama: v.iqama_no || null, truck_no: v.plate, driver_phone: v.phone || null,
-          vehicle_desc: [VTYPES[v.vtype], v.make_model].filter(Boolean).join(' — '), reg_no: v.reg_no, licence_no: v.licence_no || null, eta: t.eta || null, tr_id: t.id, trip_vehicle_id: v.id, notes: t.tr_no, status: 'issued', location_url: t.location_url || null }).select().single(); if (error) throw error;
-        await S.sb.from('trip_vehicles').update({ dn_id: dn.id }).eq('id', v.id); v.dn_id = dn.id;
-        const ids = v.item_ids || []; for (let k = 0; k < ids.length; k += 300) { const { error: e2 } = await S.sb.from('fab_items').update({ location: 'transit', dn_id: dn.id, updated_at: nowIso() }).in('id', ids.slice(k, k + 300)); if (e2) throw e2; }
-        if (v.vehicle_id) await S.sb.from('vehicles').update({ status: 'on_trip' }).eq('id', v.vehicle_id);
-        await logEvent({ pcode: t.project_no }, 'trip:dn', `${t.tr_no} — DN ${dn.dn_no} — ${v.plate} — ${ids.length}`);
-        const left = items.filter(i => !tvs.some(x => (x.item_ids || []).includes(i.id))).length;
-        const allOut = tvs.every(x => x.dn_id) && !left;
-        if (allOut) { await S.sb.from('transport_requests').update({ status: 'departed', issued_at: nowIso(), load_by_name: myName() }).eq('id', t.id);
-          await logEvent({ pcode: t.project_no }, 'trip:departed', `${t.tr_no} — ${L('التحميل خلص وكل الدليفري نوت طلعت', 'loading done, all delivery notes issued')} (${myName()})`);
-          await notify(['installation', 'pm', 'fleet'], `🚚 ${t.tr_no} ${t.project_no}: ${L('المخزن خلّص التحميل', 'the store finished loading')} — ${tvs.length} ${L('دليفري نوت طلع — الشحنة في الطريق', 'delivery notes issued — on the way')}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id }); }
-        else await notify(['installation', 'fleet'], `🚚 ${t.tr_no} ${t.project_no}: DN ${dn.dn_no} — ${v.plate} ${L('اتحملت وطلعت', 'loaded and left')}`, { project_no: t.project_no, kind: 'inst_ship', ref: t.id });
-        printDN(dn); refreshInbox();
-        // show the new state right away: the trip window reopens with the step ticked
-        m.close(); await openTrip(t.id, after);
-        if (allOut) modal({ title: '✔ ' + L('الشحنة خرجت', 'Shipment dispatched'), body: `<p>${L('التحميل خلص وكل الدليفري نوت طلعت.', 'Loading is done and all delivery notes are issued.')} <b class="ltr">${esc(t.tr_no)}</b></p><p class="muted">${L('اتبلغ مدير المشروع والتركيبات والحركة — الشحنة دلوقتي "في الطريق" ومستنية الاستلام في الموقع.', 'The PM, installation and fleet were notified — the shipment is now "on the way", waiting to be received at site.')}</p>` });
-        else toast(`✔ DN ${dn.dn_no} — ${L('كمّل العربيات الباقية', 'carry on with the other vehicles')}`);
-      } catch (e) { fail(e); } });
-    $('#ld-defer', A)?.addEventListener('click', async () => { const fr2 = items.filter(i => !tvs.some(x => (x.item_ids || []).includes(i.id))); if (!(await confirmBox(`${fr2.length} ${L('بند هيترجع جاهز للشحن في طلب نقل جديد. تكمل؟', 'items go back to ready for a new request. Continue?')}`))) return;
-      const keepIds = (t.item_ids || []).filter(x => !fr2.some(i => i.id === x)); const all = tvs.every(x => x.dn_id);
-      await S.sb.from('transport_requests').update({ item_ids: keepIds, ...(all ? { status: 'departed', issued_at: nowIso(), load_by_name: myName() } : {}) }).eq('id', t.id);
-      await logEvent({ pcode: t.project_no }, 'note', `${t.tr_no}: ${fr2.length} ${L('بند اتأجل', 'items postponed')}`); m.close(); refreshInbox(); after ? after() : go(S.page); });
-  };
-  draw();
-}
 // the DN: + the site location as a QR
-{ const base = printDN; printDN = async function (dn, items) { let loc = dn.location_url; if (!loc && dn.tr_id) { const { data } = await S.sb.from('transport_requests').select('location_url').eq('id', dn.tr_id).maybeSingle(); loc = data?.location_url; }
-    if (!loc) return base(dn, items); const op = printPages;
-    printPages = (inner, name, opt) => { printPages = op; return op(inner.replace('<div class="dn-sign">', `<div class="dn-loc pg-keep"><div class="ti-qr">${qrSvg(loc, 2)}</div><div><b>📍 SITE LOCATION — موقع التسليم</b><br><span class="ltr" style="font-size:9px">${esc(loc)}</span></div></div><div class="dn-sign">`), name, opt); };
-    try { return await base(dn, items); } finally { printPages = op; } }; }
 
 // ======================================================================
 //  R1. site → store "Missing material": Bolts and Fabricated items in separate sections (picked from the project),
@@ -1408,9 +722,6 @@ newRemainder = async function () {
 //      a stage in the project with manual progress → payment request with the signed statement → procurement OK → CEO OK → payable (vendor account)
 // ======================================================================
 PRC.subcontract = { ar: 'مقاول باطن', en: 'Sub-contractor', ico: '👷', tag: 'Subcontract' };
-PR_COLS.subcontract = [['item', 'Scope of work'], ['spec', 'Details'], ['unit', 'Unit', ['LS', 'm2', 'm', 't', 'day', 'pcs']], ['qty', 'Qty'], ['note', 'Note']];
-const SC_ST = { requested: [L('عند المشتريات', 'With procurement'), 'ret'], pr: [L('طلب شراء', 'PR raised'), 'ret'], po: [L('أمر شراء', 'PO'), 'ret'], working: [L('شغال', 'Working'), 'in'], done: [L('خلص', 'Done'), 'in'], cancelled: [L('ملغي', 'Cancelled'), 'gray'] };
-const SP_ST = { proc: [L('عند المشتريات', 'With procurement'), 'ret'], ceo: [L('عند السي إي أو', 'With the CEO'), 'ret'], approved: [L('اتعتمد — مستحق في الحسابات', 'Approved — payable in accounts'), 'in'], rejected: [L('مرفوض', 'Rejected'), 'out'] };
 async function subconTab(el, pno) {
   const [rs, pays] = await Promise.all([fetchAll(() => S.sb.from('subcon_requests').select('*').eq('project_no', pno).order('id')).catch(() => []), fetchAll(() => S.sb.from('subcon_payments').select('*').eq('project_no', pno).order('id')).catch(() => [])]);
   const pos = rs.some(r => r.po_id) ? await fetchAll(() => S.sb.from('v_pos').select('*').in('id', rs.map(r => r.po_id).filter(Boolean))).catch(() => []) : [];
@@ -1459,36 +770,10 @@ function subconPayReq(r, po, after) { const T = po?.pay_terms || [];
       m.close(); toast('✔'); after && after(); } catch (e) { fail(e); } }; }
 addProjTab('subcon', () => '👷 ' + L('مقاولين الباطن', 'Sub-contractors'), (el, code) => subconTab(el, code));
 // procurement / CEO: requests and payment approvals
-async function pageSubcon() {
-  const [rs, ps] = await Promise.all([fetchAll(() => S.sb.from('subcon_requests').select('*').order('id', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('subcon_payments').select('*').in('status', ['proc', 'ceo']).order('id')).catch(() => [])]);
-  const proc = can.proc() || procMgrOnly();
-  $('#page').innerHTML = `<div class="page-head"><h1>👷 ${L('مقاولين الباطن', 'Sub-contractors')}</h1></div>
-    ${ps.length ? `<div class="card"><h3 class="sec" style="margin-top:0">💰 ${L('طلبات دفعات', 'Payment requests')} (${ps.length})</h3><div id="sp-g"></div></div>` : ''}<div id="sc-g"></div>`;
-  grid($('#sc-g'), { rows: rs, footer: false, onRow: r => openSubcon(r), cols: [{ key: 'sc_no', label: L('الرقم', 'No.'), f: r => `<b class="ltr">${esc(r.sc_no)}</b>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: r => `<span class="ltr">${esc(r.project_no)}</span> ${esc(pname(r.project_no))}` },
-    { key: 'title', label: L('الشغل', 'Work') }, { key: 'progress', label: '%', num: true }, { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${SC_ST[r.status]?.[1]}">${esc(SC_ST[r.status]?.[0] || r.status)}</span>` }, { key: 'requested_by_name', label: L('طلبه', 'By') }] });
-  if (ps.length) grid($('#sp-g'), { rows: ps, footer: true, cols: [{ key: 'project_no', label: L('المشروع', 'Project') }, { key: 'term_text', label: L('الدفعة', 'Instalment') }, { key: 'amount', label: L('المبلغ', 'Amount'), num: true, sum: true },
-    { key: 'f', label: '📎', f: x => `<span class="link" data-spf="${esc(x.file_path)}">📎</span>` }, { key: 'status', label: L('الحالة', 'Status'), f: x => `<span class="pill ${SP_ST[x.status][1]}">${esc(SP_ST[x.status][0])}</span>` },
-    { key: 'x', label: '', f: x => (x.status === 'proc' && proc) || (x.status === 'ceo' && isCEO()) ? `<button class="btn green sm" data-spok="${x.id}">✔ ${x.status === 'ceo' ? L('اعتماد — اصرف', 'Approve — pay') : 'OK'}</button> <button class="btn red sm" data-spno="${x.id}">✖</button>` : '' }] });
-  $$('[data-spf]').forEach(a => a.onclick = () => downloadPath(a.dataset.spf));
-  $$('[data-spno]').forEach(b => b.onclick = async () => { const n = await prompt2(L('سبب الرفض', 'Reason'), ''); if (!n) return; await S.sb.from('subcon_payments').update({ status: 'rejected', note: n }).eq('id', Number(b.dataset.spno)); pageSubcon(); });
-  $$('[data-spok]').forEach(b => b.onclick = async () => { const x = ps.find(y => y.id === Number(b.dataset.spok));
-    try { if (x.status === 'proc') { await S.sb.from('subcon_payments').update({ status: 'ceo', proc_by_name: myName(), proc_at: new Date().toISOString() }).eq('id', x.id); await notify(['ceo'], `💰 ${x.project_no}: ${L('دفعة مقاول باطن مستنية اعتمادك', 'sub-contractor payment waiting for you')} ${money(x.amount)}`, { project_no: x.project_no, kind: 'subcon_pay' }); }
-      else { await accLoad(); const { data: po } = await S.sb.from('v_pos').select('*').eq('id', x.po_id).single(); await reloadSuppliers(); const sup = (S.suppliers || []).find(s => s.id === po.supplier_id) || {};
-        let pt = ACC.partners.find(p => p.supplier_id === po.supplier_id); if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: po.supplier_name || 'Sub-contractor', kind: 'vendor', supplier_id: po.supplier_id, vat_no: sup.vat_no || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
-        const vat = nz(po.vat_pct ?? 15), u = Math.round(nz(x.amount) / (1 + vat / 100) * 100) / 100, D = { move_type: 'in_invoice', partner_id: pt.id, project_no: x.project_no, ref: `${po.po_no} — ${x.term_text || 'Sub-contractor'}`, move_date: today(), lines: [{ label: `${po.po_no} — ${x.term_text || ''}`, account_id: (accBy('501000') || {}).id, qty: 1, price: u, tax: vat }] };
-        const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
-        const { data: mv, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.move_date, partner_id: pt.id, project_no: x.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: Math.round((nz(x.amount) - u) * 100) / 100, amount_total: nz(x.amount), attachment: x.file_path, po_id: po.id, state: 'posted' }).select().single(); if (error) throw error;
-        const { error: e2 } = await S.sb.from('acc_lines').insert(journalLines(D, false).map(l => ({ ...l, move_id: mv.id, line_date: D.move_date }))); if (e2) throw e2;
-        await S.sb.from('subcon_payments').update({ status: 'approved', ceo_by_name: myName(), ceo_at: new Date().toISOString(), move_id: mv.id }).eq('id', x.id);
-        await notify(['accountant', 'dept:accounts', 'pm'], `💰 ${x.project_no}: ${L('دفعة مقاول باطن اتعتمدت — مستحقة', 'sub-contractor payment approved — payable')} ${money(x.amount)} → ${po.supplier_name || ''}`, { project_no: x.project_no, kind: 'acc' }); }
-      await logEvent({ pcode: x.project_no }, 'note', `💰 ${L('دفعة مقاول', 'sub-contractor payment')} ${money(x.amount)} — ${x.status === 'proc' ? 'OK ' + L('المشتريات', 'procurement') : L('اعتماد السي إي أو', 'CEO approval')} (${myName()})`);
-      toast('✔'); refreshInbox(); pageSubcon(); } catch (e) { fail(e); } });
-}
-var openSubcon;   // replaced later — see the newer version
+// replaced later — see the newer version
 PAGES.subcon = { t: 'مقاولين الباطن', ico: '👷', r: () => pageSubcon(), g: 'proc' };
 Object.assign(EN, { 'مقاولين الباطن': 'Sub-contractors', 'قايمة الأسعار': 'Price list' });
-Object.assign(NOTICE_GO, { subcon: 'subcon', subcon_pay: 'subcon' }); Object.assign(NOTICE_MOD, { subcon: 'proc', subcon_pay: 'proc' });
-// a released PO from a sub-contractor PR → the request becomes "PO" / "working" (on the PM screen)
+Object.assign(NOTICE_GO, { subcon: 'subcon', subcon_pay: 'subcon' }); // a released PO from a sub-contractor PR → the request becomes "PO" / "working" (on the PM screen)
 { const base = openPo; openPo = async function (id) { await base(id); try { const { data: p } = await S.sb.from('purchase_orders').select('id,pr_id,status,category').eq('id', id).maybeSingle();
       if (p?.pr_id) { const { data: sr } = await S.sb.from('subcon_requests').select('id,status,po_id').eq('pr_id', p.pr_id).maybeSingle(); if (sr && sr.po_id !== p.id) await S.sb.from('subcon_requests').update({ po_id: p.id, status: p.status === 'draft' ? 'po' : 'working' }).eq('id', sr.id);
         else if (sr && p.status !== 'draft' && sr.status === 'po') await S.sb.from('subcon_requests').update({ status: 'working' }).eq('id', sr.id); } } catch (e) { console.warn(e); } }; }
@@ -1511,68 +796,6 @@ async function mailCall(a, body = {}) { const { data, error } = await S.sb.funct
 const MB = { folder: 'INBOX', page: 0, q: '', sel: null, folders: [] };
 const fName = f => ({ '\\Inbox': 'Inbox', '\\Sent': 'Sent', '\\Drafts': 'Drafts', '\\Junk': 'Junk', '\\Trash': 'Trash', '\\Archive': 'Archive' }[f.special] || (f.path === 'INBOX' ? 'Inbox' : f.name));
 const who = a => (a || []).map(x => x.name || x.address).join(', ');
-async function pageMail() {
-  $('#page').innerHTML = `<div class="page-head"><h1>✉ RAFCO Mail</h1><div class="grow"></div><span id="ml-acc" class="muted"></span></div><div id="ml"><div class="loading">…</div></div>`;
-  let st; try { st = await mailCall('status'); } catch (e) { $('#ml').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
-  if (!st.linked) return mailSetup(st);
-  $('#ml-acc').innerHTML = `${esc(st.email)} · <span class="link" id="ml-sig">✍ ${L('التوقيع', 'Signature')}</span> · <span class="link" id="ml-un">${L('فك الربط', 'Unlink')}</span>`;
-  $('#ml-sig').onclick = () => { const m = modal({ title: '✍ Signature', body: `<textarea id="sg" rows="6" style="width:100%">${esc(st.signature || '')}</textarea>`, foot: `<button class="btn green" id="sg-ok">${L('حفظ', 'Save')}</button>` });
-    $('#sg-ok', m.el).onclick = async () => { try { await mailCall('signature', { signature: $('#sg', m.el).value }); st.signature = $('#sg', m.el).value; m.close(); toast('✔'); } catch (e) { fail(e); } }; };
-  $('#ml-un').onclick = async () => { if (await confirmBox(L('فك ربط الإيميل من البرنامج؟', 'Unlink the mailbox from the ERP?'))) { await mailCall('unlink'); pageMail(); } };
-  S._mailSig = st.signature || ''; MB.selfAddr = st.email;
-  $('#ml').innerHTML = `<div class="mail"><div class="mf" id="ml-f"></div><div class="ml"><div style="display:flex;gap:6px;padding:6px"><button class="btn green sm" id="ml-new">✉ New mail</button><input type="search" id="ml-q" placeholder="${L('بحث', 'Search')}" style="flex:1" value="${esc(MB.q)}"></div><div id="ml-l"></div></div><div class="mv" id="ml-v"><div class="empty">${L('اختار رسالة', 'Select a message')}</div></div></div>`;
-  $('#ml-new').onclick = () => mailCompose({});
-  $('#ml-q').addEventListener('keydown', e => { if (e.key === 'Enter') { MB.q = e.target.value.trim(); MB.page = 0; mailList(); } });
-  await mailFolders(); await mailList();
-}
-function mailSetup(st) {
-  $('#ml').innerHTML = `<div class="card" style="max-width:560px"><h3 class="sec" style="margin-top:0">🔗 ${L('اربط إيميل الشركة', 'Link your company e-mail')}</h3>
-    <p class="muted">${L('مرة واحدة بس. الباسورد بتكتبه إنت، وبيتحفظ مشفّر على السيرفر ومحدش يقدر يشوفه.', 'Once only. You type your password; it is stored encrypted on the server and nobody can read it.')}</p>
-    <div class="form-grid"><div class="field span2"><label>E-mail *</label><input id="ms-e" class="ltr" value="${esc(st.suggest || '')}" placeholder="name@rafcosteel-sa.com"></div><div class="field span2"><label>Password *</label><input id="ms-p" type="password" autocomplete="current-password"></div>
-      <details class="span2"><summary class="muted">${L('إعدادات متقدمة', 'Advanced')}</summary><div class="form-grid"><div class="field"><label>IMAP</label><input id="ms-ih" class="ltr" value="${esc(st.defaults.imap_host)}"></div><div class="field"><label>Port</label><input id="ms-ip" value="${st.defaults.imap_port}"></div>
-        <div class="field"><label>SMTP</label><input id="ms-sh" class="ltr" value="${esc(st.defaults.smtp_host)}"></div><div class="field"><label>Port</label><input id="ms-sp" value="${st.defaults.smtp_port}"></div></div></details></div>
-    <button class="btn green" id="ms-ok">🔗 ${L('اربط', 'Link')}</button> <span class="muted" id="ms-st"></span></div>`;
-  $('#ms-ok').onclick = async () => { const b = $('#ms-ok'); b.disabled = true; $('#ms-st').textContent = L('بيجرب الدخول…', 'Testing the login…');
-    try { await mailCall('setup', { email: $('#ms-e').value.trim(), password: $('#ms-p').value, imap_host: $('#ms-ih').value.trim(), imap_port: Number($('#ms-ip').value), smtp_host: $('#ms-sh').value.trim(), smtp_port: Number($('#ms-sp').value) }); $('#ms-p').value = ''; toast(L('اتربط ✔', 'Linked ✔')); pageMail(); }
-    catch (e) { $('#ms-st').textContent = '✖ ' + (/AUTH/.test(e.message) ? L('الإيميل أو الباسورد غلط', 'Wrong e-mail or password') : e.message); b.disabled = false; } };
-}
-async function mailFolders() { try { MB.folders = (await mailCall('folders')).folders || []; } catch (e) { MB.folders = [{ path: 'INBOX', name: 'Inbox', unseen: 0 }]; }
-  const order = f => ['\\Inbox', '\\Sent', '\\Drafts', '\\Junk', '\\Trash'].indexOf(f.path === 'INBOX' ? '\\Inbox' : f.special) + 1 || 9;
-  MB.folders.sort((a, b) => order(a) - order(b) || a.path.localeCompare(b.path));
-  $('#ml-f').innerHTML = MB.folders.map(f => `<a data-mf="${esc(f.path)}" class="${f.path === MB.folder ? 'active' : ''}"><span>${esc(fName(f))}</span>${f.unseen ? `<b>${f.unseen}</b>` : ''}</a>`).join('');
-  $$('[data-mf]').forEach(a => a.onclick = () => { MB.folder = a.dataset.mf; MB.page = 0; MB.q = ''; $('#ml-q').value = ''; $$('[data-mf]').forEach(x => x.classList.toggle('active', x === a)); mailList(); }); }
-async function mailList() {
-  const el = $('#ml-l'); el.innerHTML = '<div class="loading">…</div>';
-  try { const r = await mailCall('list', { folder: MB.folder, page: MB.page, q: MB.q || undefined }); MB.items = r.items || [];
-    el.innerHTML = MB.items.map(m => `<div class="mi ${m.seen ? '' : 'unread'}" data-mu="${m.uid}"><div style="display:flex;gap:6px"><b style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(/sent/i.test(MB.folder) ? 'To: ' + who(m.to) : who(m.from))}</b><span class="muted" style="font-size:11px">${esc(dtShort(m.date))}</span></div>
-      <div class="s">${m.flagged ? '🚩 ' : ''}${m.att ? '📎 ' : ''}${esc(m.subject || '(no subject)')}</div></div>`).join('') + `<div style="display:flex;justify-content:space-between;padding:6px">${MB.page ? '<span class="link" id="ml-pv">‹ ' + L('الأحدث', 'Newer') + '</span>' : '<span></span>'}<span class="muted">${r.total || 0}</span>${(MB.page + 1) * 50 < (r.total || 0) ? '<span class="link" id="ml-nx">' + L('الأقدم', 'Older') + ' ›</span>' : '<span></span>'}</div>`;
-    $$('[data-mu]', el).forEach(d => d.onclick = () => { $$('.mi', el).forEach(x => x.classList.toggle('active', x === d)); d.classList.remove('unread'); mailOpen(Number(d.dataset.mu)); });
-    $('#ml-pv')?.addEventListener('click', () => { MB.page--; mailList(); }); $('#ml-nx')?.addEventListener('click', () => { MB.page++; mailList(); });
-  } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; } }
-async function mailOpen(uid) {
-  const v = $('#ml-v'); v.innerHTML = '<div class="loading">…</div>';
-  try { const m = await mailCall('get', { folder: MB.folder, uid }); MB.sel = m;
-    const projs = (S.projects || []).map(p => p.project_no);
-    v.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="btn ghost sm" data-ma="reply">↩ Reply</button><button class="btn ghost sm" data-ma="all">↩↩ Reply all</button><button class="btn ghost sm" data-ma="fwd">↪ Forward</button>
-        <button class="btn ghost sm" data-ma="unread">✉ ${L('مش مقروء', 'Unread')}</button><button class="btn ghost sm" data-ma="flag">🚩 Flag</button><select id="mv-to"><option value="">${L('نقل لـ…', 'Move to…')}</option>${MB.folders.filter(f => f.path !== MB.folder).map(f => `<option value="${esc(f.path)}">${esc(fName(f))}</option>`).join('')}</select>
-        <button class="btn red sm" data-ma="del">🗑</button><select id="mv-pj"><option value="">📁 ${L('اربط بمشروع', 'Link to project')}</option>${projs.map(p => `<option>${esc(p)}</option>`).join('')}</select></div>
-      <h3 style="margin:4px 0">${esc(m.subject || '(no subject)')}</h3><div class="muted">From: <b>${esc(who(m.from))}</b> &lt;${esc((m.from[0] || {}).address || '')}&gt; — ${esc(dtShort(m.date))}<br>To: ${esc(who(m.to))}${m.cc?.length ? '<br>Cc: ' + esc(who(m.cc)) : ''}</div>
-      ${m.attachments.filter(a => !a.inline).length ? `<div style="margin:8px 0">${m.attachments.filter(a => !a.inline).map(a => `<span class="pill gray link" data-at="${a.i}">📎 ${esc(a.name)} (${fmt(a.size / 1024, 0)} KB)</span>`).join(' ')}</div>` : ''}
-      <iframe id="mv-b" sandbox="allow-popups" style="width:100%;height:60vh;border:1px solid var(--line);border-radius:6px;background:#fff"></iframe>`;
-    $('#mv-b', v).srcdoc = m.html ? m.html : `<pre style="white-space:pre-wrap;font-family:Segoe UI,Arial">${esc(m.text || '')}</pre>`;
-    $$('[data-at]', v).forEach(a => a.onclick = async () => { try { const x = await mailCall('att', { folder: MB.folder, uid, i: Number(a.dataset.at) }); const bl = new Blob([Uint8Array.from(atob(x.data), c => c.charCodeAt(0))], { type: x.type });
-      const u = URL.createObjectURL(bl); const k = document.createElement('a'); k.href = u; k.download = x.name; document.body.appendChild(k); k.click(); k.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); } catch (e) { fail(e); } });
-    const act = async (a) => { try {
-      if (a === 'reply' || a === 'all' || a === 'fwd') return mailCompose({ mode: a, src: m });
-      if (a === 'unread') await mailCall('flag', { folder: MB.folder, uid, flag: 'seen', on: false });
-      if (a === 'flag') await mailCall('flag', { folder: MB.folder, uid, flag: 'flagged', on: true });
-      if (a === 'del') { if (!(await confirmBox(L('مسح الرسالة؟', 'Delete the message?')))) return; await mailCall('delete', { folder: MB.folder, uid }); v.innerHTML = ''; }
-      toast('✔'); mailList(); mailFolders(); } catch (e) { fail(e); } };
-    $$('[data-ma]', v).forEach(b => b.onclick = () => act(b.dataset.ma));
-    $('#mv-to', v).onchange = async e => { if (!e.target.value) return; try { await mailCall('move', { folder: MB.folder, uid, to: e.target.value }); v.innerHTML = ''; mailList(); mailFolders(); } catch (x) { fail(x); } };
-    $('#mv-pj', v).onchange = async e => { if (!e.target.value) return; await S.sb.from('mail_links').insert({ user_id: S.user.id, message_id: m.mid, project_no: e.target.value, subject: m.subject, direction: 'in', addr: (m.from[0] || {}).address || '' });
-      await logEvent({ pcode: e.target.value }, 'note', `✉ ${m.subject} — ${who(m.from)}`); toast(L('اتربطت بالمشروع ✔', 'Linked to the project ✔')); };
-  } catch (e) { v.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; } }
 // compose: new / reply / reply all / forward — prepared, the user edits and presses Send himself
 var mailCompose;   // replaced later — see the newer version
 PAGES.mail = { t: 'RAFCO Mail', ico: '✉', r: () => pageMail(), g: 'home' };
@@ -1581,5 +804,4 @@ PAGES.mail = { t: 'RAFCO Mail', ico: '✉', r: () => pageMail(), g: 'home' };
 // ======================================================================
 //  E2. Sales "Send to client": the quotation as a PDF — Reply on the client's project mail, or a New e-mail — prepared, not sent
 // ======================================================================
-var sendToClient;   // replaced later — see the newer version
-{ const base = wireFlow; wireFlow = function (r) { base(r); const b = $('[data-fa="sent"]'); if (b && can.sales()) b.insertAdjacentHTML('beforebegin', `<button class="btn green" data-fa="mail_client">✉ Send to client</button>`); const mb = $('[data-fa="mail_client"]'); if (mb) mb.onclick = () => sendToClient(r); }; }
+// replaced later — see the newer version

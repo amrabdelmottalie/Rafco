@@ -11,8 +11,6 @@ const isAdm = () => ME().role === 'admin';
 const isHead = d => isAdm() || (ME().role === 'dept_head' && (!ME().dept || ME().dept === d));
 const isEngr = d => ['engineer', 'engineering'].includes(ME().role) && (!ME().dept || ME().dept === d);
 for (const k of Object.keys(STAGES)) STAGES[k].role = [...new Set([...(STAGES[k].role || []), 'dept_head', 'engineer'])];
-Object.assign(OST, { issued: 'بدأت — مستنية القسم', started: 'شغّالة', hold: 'هولد ⏸', done: 'خلصت', cancelled: 'ملغية' });
-Object.assign(OCLS, { hold: 'out', issued: 'gray' });
 MODULES.eng.roles = ['engineering', 'pm', 'dept_head', 'engineer'];
 MODULES.fab.roles = ['fabrication', 'pm', 'dept_head'];
 MODULES.inst.roles = ['installation', 'pm', 'dept_head'];
@@ -63,28 +61,12 @@ function filesHtml(rows, key = 'pf') {
   return `<ul class="flist">${rows.map((f, i) => `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span> <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
 }
 function wireFiles(el, rows, key = 'pf') { $$(`[data-${key}]`, el).forEach(a => a.onclick = () => { const f = rows[Number(a.dataset[key])]; downloadPath(fileRef(f), f.name); }); }
-const jobFiles = id => fetchAll(() => S.sb.from('project_files').select('*').eq('job_id', id).order('id'));
 
 // ---------------- progress per stage (weights) ----------------
-const JOB_PCT = { unassigned: 5, assigned: 10, in_progress: 40, returned: 45, review: 70, released: 80, sent: 85, code_c: 50, cancelled: 0 };
-const jobPct = j => !j ? 0 : j.status === 'approved' ? (j.client_code === 'A' ? 100 : 95) : (JOB_PCT[j.status] ?? 0);
 const FAB_ST = [['st_fab', 'Fabrication', 'تجميع'], ['st_weld', 'Welding', 'لحام'], ['st_blast', 'Sand Blasting', 'سانڤ بلاست'], ['st_paint', 'Painting', 'دهان'], ['st_deliv', 'Delivery', 'توريد']];
 const INST_ST = [['st_lift', 'Lifting', 'رفع'], ['st_torque', 'Torquing', 'ربط بالعزم'], ['st_handover', 'Handing over', 'تسليم']];
-var fabProgress;   // replaced later — see the newer version
+// replaced later — see the newer version
 var instProgress;   // replaced later — see the newer version
-async function stageProgress(pno) {
-  const [jobs, items, pos] = await Promise.all([
-    fetchAll(() => S.sb.from('eng_jobs').select('*').eq('project_no', pno).order('id')).catch(() => []),
-    fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('approved', true)).catch(() => []),
-    fetchAll(() => S.sb.from('v_pos').select('ordered_qty,received_qty,status').eq('project_no', pno)).catch(() => [])]);
-  const last = st => jobs.filter(j => j.stage === st && j.status !== 'cancelled').sort((a, b) => b.id - a.id)[0];
-  const ord = pos.filter(p => p.status !== 'cancelled'), oq = ord.reduce((a, p) => a + nz(p.ordered_qty), 0), rq = ord.reduce((a, p) => a + Math.min(nz(p.received_qty), nz(p.ordered_qty)), 0);
-  const fab = fabProgress(items), inst = instProgress(items);
-  const phasePct = st => { const ph = {}; jobs.filter(j => j.stage === st && j.status !== 'cancelled').forEach(j => { const k = j.phase || 1; if (!ph[k] || j.id > ph[k].id) ph[k] = j; });
-    const v = Object.values(ph); return v.length ? v.reduce((a, j) => a + jobPct(j), 0) / v.length : 0; };
-  return { design: phasePct('design'), detailing: phasePct('detailing'), procurement: oq ? rq / oq * 100 : 0, fabrication: fab.total, installation: inst.total,
-    jobs, items, fab, inst, lastJob: last };
-}
 
 // ======================================================================
 //  Project Management — one screen per project (note 6)
@@ -132,204 +114,18 @@ openProject = async function (code, tab) {
   show(tab);
 };
 
-function stageControls(p, stage, o, pm) {
-  if (!pm) return '';
-  if (!o) return `<button class="btn green" data-sc="start">▶ ${L('ابدأ المرحلة', 'Start this stage')}</button>`;
-  const b = [];
-  if (['issued', 'hold'].includes(o.status)) b.push(`<button class="btn green" data-sc="started">▶ ${L('تشتغل', 'Working')}</button>`);
-  // design / detailing: the hold is per task (row), not on the whole stage
-  if (['issued', 'started'].includes(o.status) && !['design', 'detailing'].includes(stage)) b.push(`<button class="btn ghost" data-sc="hold">⏸ ${L('هولد', 'Hold')}</button>`);
-  if (['issued', 'started', 'hold'].includes(o.status)) b.push(`<button class="btn red" data-sc="cancelled">✖ ${L('كنسل', 'Cancel')}</button>`);
-  if (o.status === 'cancelled' || o.status === 'done') b.push(`<button class="btn ghost" data-sc="start">↻ ${L('أمر جديد', 'New order')}</button>`);
-  else if (['design', 'detailing', 'fabrication'].includes(stage)) b.push(`<button class="btn ghost" data-sc="start">+ ${L('أمر فيز جديد', 'New phase order')}</button>`);
-  if (['procurement'].includes(stage) && o.status === 'started') b.push(`<button class="btn ghost" data-sc="done">✔ ${L('خلصت', 'Done')}</button>`);
-  return b.join(' ');
-}
-var setOrder;   // replaced later — see the newer version
-async function stageTab(B, p, stage, o, prog, after) {
-  const pm = can.pm();
-  B.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 class="sec" style="margin:0">${esc(L(STAGES[stage].ar, STAGES[stage].en))}</h3>
-      ${o ? `<span class="pill ${OCLS[o.status]}">${esc(OST[o.status])}</span>` : ''} ${pbar(prog[stage], 160)}${o?.hold_reason && o.status === 'hold' ? `<span class="muted">— ${esc(o.hold_reason)}</span>` : ''}<div class="grow"></div>${stageControls(p, stage, o, pm)}</div>
-      ${o ? `<div class="muted" style="margin-top:6px">${esc(o.title)} ${o.notes ? '— ' + esc(o.notes) : ''}</div>` : ''}</div><div id="st-body"></div>`;
-  $$('[data-sc]', B).forEach(b => b.onclick = () => b.dataset.sc === 'start' ? issueOrder(p, stage) : setOrder(o, b.dataset.sc, after));
-  const SB = $('#st-body', B);
-  if (['design', 'detailing'].includes(stage)) return pmJobs(SB, p, stage, prog.jobs.filter(j => j.stage === stage), after);
-  if (stage === 'fabrication') return pmFab(SB, prog);
-  if (stage === 'installation') return pmInst(SB, p, prog);
-  if (stage === 'procurement') return pmProc(SB, p);
-}
+// replaced later — see the newer version
 
 // ---------- PM: design / detailing submissions → client → code A / B / C (notes 9, 10) ----------
-const JOB_ST = { unassigned: L('مستني توزيع من رئيس القسم', 'Waiting for the head to assign'), assigned: L('اتوزع — مستني المهندس يستلم', 'Assigned — waiting for the engineer'),
-  in_progress: L('جاري الشغل', 'In progress'), review: 'Issued for Review', returned: L('راجع للمهندس بكومنتات', 'Returned with comments'), released: 'Released — ' + L('جاهز يتبعت للعميل', 'ready to send to client'),
-  sent: 'Released — Waiting for Client Approval', approved: L('معتمد', 'Approved'), code_c: 'Code C — ' + L('محتاج تعديل', 'revise & resubmit'), cancelled: L('ملغي', 'Cancelled') };
-const JOB_CLS = { unassigned: 'gray', assigned: 'ret', in_progress: 'ret', review: 'ret', returned: 'out', released: 'in', sent: 'in', approved: 'in', code_c: 'out', cancelled: 'out' };
-const JOB_LIVE = ['unassigned', 'assigned', 'in_progress', 'returned', 'review', 'code_c'];
-const jobPill = j => {
-  if (j.pm_hold && JOB_LIVE.includes(j.status)) return `<span class="pill out" title="${esc((j.pm_held_by_name || '') + ' ' + String(j.pm_held_at || '').slice(0, 10))}">⏸ ${L('هولد من مدير المشروع', 'On hold (PM)')}${j.pm_hold_reason ? ' — ' + esc(j.pm_hold_reason) : ''}</span>`;
-  if (j.work_state === 'paused' && ['in_progress', 'returned'].includes(j.status)) return `<span class="pill out">⏸ ${L('متوقف', 'Paused')}${j.pause_reason ? ' — ' + esc(j.pause_reason) : ''}</span>`;
-  return `<span class="pill ${JOB_CLS[j.status]}">${esc(j.status === 'approved' ? 'Code ' + j.client_code + (j.client_code === 'B' ? ' — ' + L('معتمد بملاحظات', 'approved with comments') : ' — ' + L('معتمد', 'approved')) : JOB_ST[j.status])}</span>`; };
-function pmJobs(el, p, stage, jobs, after) {
-  const pm = can.pm();
-  jobs = jobs.slice().sort((a, b) => (a.phase || 1) - (b.phase || 1) || b.id - a.id);
-  el.innerHTML = jobs.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>Phase</th><th>Rev</th><th>${L('الحالة', 'Status')}</th><th>${L('المهندس', 'Engineer')}</th><th>${L('الساعات المتوقعة / الفعلية', 'Est. / actual hours')}</th>
-    <th>${L('أُصدر', 'Released')}</th><th>${L('اتبعت للعميل', 'Sent')}</th><th></th></tr></thead><tbody>${jobs.map((j, i) => `<tr><td class="ltr"><b>P${j.phase || 1}</b></td><td class="ltr"><b>Rev${revS(j.rev)}</b></td><td>${jobPill(j)}</td><td>${esc(j.assignee_name || '—')}</td>
-    <td class="num">${fmt(j.est_hours || 0)} / ${fmt(j.actual_hours || 0)}</td><td class="num">${esc(String(j.released_at || '').slice(0, 10))}</td><td class="num">${esc(String(j.sent_at || '').slice(0, 10))}</td>
-    <td style="white-space:nowrap"><button class="btn ghost sm" data-jf="${i}">${L('الملفات', 'Files')}</button>
-      ${pm && JOB_LIVE.includes(j.status) ? (j.pm_hold ? `<button class="btn green sm" data-jh="${i}">▶ ${L('فك الهولد', 'Unhold')}</button>` : `<button class="btn ghost sm" data-jh="${i}">⏸ ${L('هولد', 'Hold')}</button>`) : ''}
-      ${pm && j.status === 'released' ? `<button class="btn green sm" data-js="${i}">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>` : ''}
-      ${pm && j.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'} sm" data-jc="${i}:${c}">Code ${c}</button>`).join(' ') : ''}
-      ${pm && j.status === 'approved' && j.client_code === 'B' ? `<button class="btn green sm" data-jc="${i}:A">${L('وصل Code A', 'Code A received')}</button>` : ''}</td></tr>
-    ${j.client_comments || j.review_comments ? `<tr><td></td><td></td><td colspan="6" class="muted" style="font-size:12px">${j.client_comments ? '💬 ' + L('العميل', 'Client') + ': ' + esc(j.client_comments) : ''} ${j.review_comments ? ' — ' + L('المراجعة', 'Review') + ': ' + esc(j.review_comments) : ''}</td></tr>` : ''}`).join('')}</tbody></table></div>`
-    : `<div class="empty">${L('لسه مفيش شغل — ابدأ المرحلة عشان توصل لرئيس القسم', 'Nothing yet — start the stage so it reaches the department head')}</div>`;
-  $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = await jobFiles(j.id);
-    const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: filesHtml(fs) }); wireFiles(m.el, fs); });
-  $$('[data-js]', el).forEach(b => b.onclick = () => pmSendPackage(p, stage, jobs[Number(b.dataset.js)], after));
-  $$('[data-jc]', el).forEach(b => b.onclick = () => { const [i, c] = b.dataset.jc.split(':'); clientCode(p, stage, jobs[Number(i)], c, after); });
-  $$('[data-jh]', el).forEach(b => b.onclick = () => pmHoldJob(p, stage, jobs[Number(b.dataset.jh)], after));
-}
 // the PM puts ONE task (phase / rev row) on hold: the timer stops, the engineer can't restart it, the status shows "On hold"
-async function pmHoldJob(p, stage, j, after) {
-  const { data: f } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).single(); if (f) j = f;
-  const tag = `${p.project_no} ${L(STAGES[stage].ar, STAGES[stage].en)} P${j.phase || 1} Rev${revS(j.rev)}`;
-  const to = [...new Set(['dept:' + stage, j.assignee ? 'user:' + j.assignee : null].filter(Boolean))];
-  if (!j.pm_hold) {
-    const r = await prompt2(L('سبب الهولد (إجباري)', 'Hold reason (required)'), ''); if (r === null) return; if (!r.trim()) return toast(L('سبب الهولد إجباري', 'The hold reason is required'), true);
-    const patch = { pm_hold: true, pm_hold_reason: r.trim(), pm_held_by_name: myName(), pm_held_at: new Date().toISOString() };
-    if (j.work_state === 'running') Object.assign(patch, { work_state: 'paused', work_secs: nz(j.work_secs) + (j.seg_start && typeof workSecs === 'function' ? workSecs(j.seg_start, new Date()) : 0), seg_start: null, pause_reason: 'PM hold — ' + r.trim() });
-    const { error } = await S.sb.from('eng_jobs').update(patch).eq('id', j.id); if (error) return fail(error);
-    await logEvent({ pcode: p.project_no }, 'hold:' + stage, `P${j.phase || 1} Rev${revS(j.rev)} — ${r.trim()}`);
-    await notify(to, `⏸ ${tag}: ${L('مدير المشروع عمل هولد على الشغلانة دي — وقّف الشغل', 'the PM put this task on hold — stop work')} — ${r.trim()}`, { project_no: p.project_no, kind: 'eng' });
-  } else {
-    if (!(await confirmBox(L('فك الهولد عن الشغلانة دي؟ المهندس هيقدر يكمّل.', 'Lift the hold on this task? The engineer can carry on.')))) return;
-    const { error } = await S.sb.from('eng_jobs').update({ pm_hold: false, pm_hold_reason: null }).eq('id', j.id); if (error) return fail(error);
-    await logEvent({ pcode: p.project_no }, 'unhold:' + stage, `P${j.phase || 1} Rev${revS(j.rev)}`);
-    await notify(to, `▶ ${tag}: ${L('الهولد اتشال — كمّلوا', 'the hold was lifted — carry on')}`, { project_no: p.project_no, kind: 'eng' });
-  }
-  refreshInbox(); after();
-}
-function clientCode(p, stage, j, code, after) {
-  const m = modal({ title: `Code ${code} — ${p.project_no} ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`,
-    body: `<p>${code === 'C' ? L('Code C: الملف هيرجع لرئيس القسم ومعاه ملاحظات الاستشاري عشان يتعدّل ويتقدّم Rev جديد.', 'Code C: goes back to the department head with the consultant comments for a new revision.')
-      : code === 'B' ? L('Code B: معتمد بملاحظات — الشغل يكمّل، والمرحلة تفضل 95% لحد ما ييجي Code A.', 'Code B: approved with comments — work continues; stage stays at 95% until Code A.')
-      : L('Code A: معتمد نهائي — المرحلة تقفل 100%.', 'Code A: final approval — stage closes at 100%.')}</p>
-      <div class="field"><label>${code === 'C' ? L('ملفات ملاحظات الاستشاري (Excel، PDF، صورة…)', 'Consultant comments (Excel, PDF, photo…)') : L('ملف الاعتماد (صورة / ملف)', 'Approval file (photo / file)')}</label><input type="file" id="cc-f" multiple></div>
-      <div class="field"><label>${L('ملاحظات', 'Comments')}</label><textarea id="cc-n" rows="3"></textarea></div>`,
-    foot: `<button class="btn green" id="cc-ok">${L('تسجيل', 'Save')}</button>` });
-  $('#cc-ok', m.el).onclick = async () => {
-    const fs = [...$('#cc-f', m.el).files], note = $('#cc-n', m.el).value.trim();
-    if (code === 'C' && !fs.length && !note) return toast(L('ارفع ملاحظات الاستشاري أو اكتبها', 'Attach or write the consultant comments'), true);
-    $('#cc-ok', m.el).disabled = true;
-    try {
-      if (fs.length) await attachFiles(p.project_no, stage, fs, { job_id: j.id, kind: code === 'C' ? 'client_comments' : 'approval' });
-      const { error } = await S.sb.from('eng_jobs').update({ client_code: code, coded_at: new Date().toISOString(), status: code === 'C' ? 'code_c' : 'approved', client_comments: note || j.client_comments || null }).eq('id', j.id);
-      if (error) throw error;
-      if (code === 'C') { const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: j.order_id, project_no: p.project_no, stage, rev: j.rev + 1, phase: j.phase || 1, status: 'unassigned', client_comments: note || L('راجع ملفات ملاحظات العميل', 'see client comment files'),
-          notes: 'Code C on Rev' + revS(j.rev), assignee: j.assignee, assignee_name: j.assignee_name }); if (e2) throw e2;
-        if (fs.length) { const nj = (await S.sb.from('eng_jobs').select('id').eq('project_no', p.project_no).eq('stage', stage).order('id', { ascending: false }).limit(1).single()).data;
-          if (nj) await S.sb.from('project_files').update({ job_id: nj.id }).eq('job_id', j.id).eq('kind', 'client_comments'); } }
-      if (code !== 'C' && stage === 'detailing') await approveDetailing(p, j);
-      if (code === 'A' && j.order_id) await S.sb.from('project_orders').update({ status: 'done', done_at: new Date().toISOString(), progress: 100 }).eq('id', j.order_id);
-      await logEvent({ pcode: p.project_no }, 'order:' + stage + ':code' + code, note || ('Rev' + revS(j.rev)));
-      m.close(); toast('Code ' + code + ' ✔'); refreshInbox(); after();
-    } catch (e) { fail(e); $('#cc-ok', m.el).disabled = false; }
-  };
-}
 // detailing Code A / B: reconcile with the earlier revision of the same phase, then a fabrication order for that phase (note 7)
-async function approveDetailing(p, j) {
-  const ph = j.phase || 1;
-  const all = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', p.project_no).eq('phase', ph));
-  const neu = all.filter(i => i.job_id === j.id), old = all.filter(i => i.job_id !== j.id && i.approved);
-  const started = i => i.kind === 'part' ? !!i.cut : (FAB_ST.some(([k]) => i[k] && i[k] !== 'no') || !!i.ready_ship || (i.location && i.location !== 'factory'));
-  const key = i => i.kind + '|' + i.mark + '|' + (i.kind === 'assembly' ? (i.piece_no || 1) : '');
-  const same = (a, b) => (a.profile || '') === (b.profile || '') && Math.abs(nz(a.length_mm) - nz(b.length_mm)) < 1 && Math.abs(nz(a.weight_kg) - nz(b.weight_kg)) <= Math.max(0.5, nz(a.weight_kg) * 0.005) && nz(a.qty) === nz(b.qty);
-  const nm = new Map(neu.filter(i => i.kind !== 'bolt').map(i => [key(i), i])), delOld = [], delNew = [], flags = {};
-  if (neu.length) for (const o of old) {
-    if (o.kind === 'bolt') { delOld.push(o.id); continue; }
-    const n = nm.get(key(o));
-    if (n && same(o, n)) { delNew.push(n.id); continue; }            // unchanged → the piece keeps its fabrication progress
-    if (!started(o)) { delOld.push(o.id); continue; }                  // not started yet → replaced by the new revision
-    const t = (n ? 'Changed' : 'Removed') + ' in Rev' + revS(j.rev); (flags[t] = flags[t] || []).push(o.id); if (n) delNew.push(n.id); }
-  const chunk = async (ids, f) => { for (let i = 0; i < ids.length; i += 300) await f(ids.slice(i, i + 300)); };
-  await chunk(delOld, ids => S.sb.from('fab_items').delete().in('id', ids));
-  await chunk(delNew, ids => S.sb.from('fab_items').delete().in('id', ids));
-  for (const [t, ids] of Object.entries(flags)) await chunk(ids, x => S.sb.from('fab_items').update({ rev_flag: t }).in('id', x));
-  await S.sb.from('fab_items').update({ approved: true }).eq('project_no', p.project_no).eq('job_id', j.id);
-  const nf = Object.values(flags).reduce((a, x) => a + x.length, 0);
-  if (old.length) await logEvent({ pcode: p.project_no }, 'note', `Detailing P${ph} Rev${revS(j.rev)}: ${delNew.length} ${L('بدون تغيير', 'unchanged')}, ${delOld.length} ${L('اتبدلت', 'replaced')}${nf ? `, ${nf} ${L('في التصنيع ومحتاجة تعديل', 'in fabrication and need modification')}` : ''}`);
-  const { data: fo } = await S.sb.from('project_orders').select('id').eq('project_no', p.project_no).eq('stage', 'fabrication').eq('phase', ph).neq('status', 'cancelled').limit(1).maybeSingle();
-  if (!fo) await S.sb.from('project_orders').insert({ project_no: p.project_no, stage: 'fabrication', phase: ph, title: `Fabrication — Phase ${ph}`, status: 'issued', issued_name: ME().full_name || null, notes: `Detailing Phase ${ph} Rev${revS(j.rev)}` });
-}
-function pmFab(el, prog) {
-  const f = prog.fab;
-  el.innerHTML = f.asm || f.parts ? `<div class="card"><table class="grid"><thead><tr><th>${L('المرحلة', 'Stage')}</th><th>${L('الإنجاز بالوزن', 'Progress by weight')}</th></tr></thead><tbody>
-      <tr><td>${L('القص (البارت ليست — 10% من التصنيع)', 'Cutting (part list — 10% of fabrication)')}</td><td>${pbar(f.cutPct, 200)}</td></tr>
-      ${FAB_ST.map(([k, en, ar]) => `<tr><td>${L(ar, en)}</td><td>${pbar(f.st[k], 200)}</td></tr>`).join('')}
-      <tr><td><b>${L('إجمالي التصنيع', 'Total fabrication')}</b></td><td>${pbar(f.total, 200)}</td></tr></tbody></table>
-      <p class="muted">${f.asm} ${L('قطعة أسمبلي', 'assembly pieces')} (${fmt(f.wa / 1000, 2)} t) — ${f.parts} ${L('بند بارت', 'part lines')} (${fmt(f.wp / 1000, 2)} t) — ${f.ready} ${L('جاهزة للتحميل', 'ready for shipping')}
-      ${f.hold ? ` — <span class="pill out">${f.hold} ${L('عليها هولد', 'on hold')}</span>` : ''}</p></div>`
-    : `<div class="empty">${L('الأيتمز بتيجي هنا بعد ما الديتيلنج ياخد Code A أو B', 'Items arrive here once detailing gets Code A or B')}</div>`;
-}
-async function pmInst(el, p, prog) {
-  const dns = await fetchAll(() => S.sb.from('delivery_notes').select('*').eq('project_no', p.project_no).order('id', { ascending: false })).catch(() => []);
-  const t = prog.inst;
-  el.innerHTML = `<div class="card"><table class="grid"><tbody>${INST_ST.map(([k, en, ar]) => `<tr><td>${L(ar, en)}</td><td>${pbar(t.st[k], 200)}</td></tr>`).join('')}
-      <tr><td><b>${L('إجمالي التركيب', 'Total erection')}</b></td><td>${pbar(t.total, 200)}</td></tr></tbody></table>
-      <p class="muted">${t.onSite} / ${t.asm} ${L('قطعة وصلت الموقع', 'pieces on site')}${t.missing ? ` — <span class="pill out">${t.missing} ${L('ناقصة', 'missing')}</span>` : ''}</p></div>
-    <h3 class="sec">${L('إشعارات التسليم', 'Delivery notes')}</h3>${dnTable(dns)}`;
-  wireDn(el, dns);
-}
-async function pmProc(el, p) {
-  const [prs, pos] = await Promise.all([fetchAll(() => S.sb.from('pr_lines').select('*').eq('project_no', p.project_no).order('id')).catch(() => []),
-    fetchAll(() => S.sb.from('v_pos').select('*').eq('project_no', p.project_no).order('id')).catch(() => [])]);
-  el.innerHTML = `<h3 class="sec">${L('طلبات الشراء', 'Purchase requests')} (${prs.length})</h3><div id="pp-pr"></div><h3 class="sec">${L('أوامر الشراء', 'Purchase orders')} (${pos.length})</h3><div id="pp-po"></div>`;
-  grid($('#pp-pr', el), { rows: prs, footer: false, cols: [{ key: 'pr_no', label: 'PR' }, { key: 'descr', label: L('الوصف', 'Description'), f: r => `<span class="ltr">${esc(r.descr || r.size || '')}</span>` },
-    { key: 'ordered', label: L('الكمية', 'Qty'), num: true }, { key: 'requested_by', label: L('طلبه', 'Requested by') }, { key: 'source', label: L('من', 'From') }] });
-  grid($('#pp-po', el), { rows: pos, footer: false, cols: [{ key: 'po_no', label: 'PO', f: r => `<b class="ltr">${esc(r.po_no)}</b>` }, { key: 'supplier_name', label: L('المورد', 'Supplier') },
-    { key: 'total', label: L('الإجمالي', 'Total'), num: true }, { key: 'eta', label: L('التوريد المتوقع', 'ETA'), f: r => `<span class="num">${esc(r.eta || r.required_date || '')}</span>` },
-    { key: 'delivery_status', label: L('الحالة', 'Status') }, { key: 'invoice_no', label: L('الفاتورة', 'Invoice') }] });
-}
 
 // projects list: show stage progress chips
-pagePmProjects = async function () {
-  const [ps, os] = await Promise.all([fetchAll(() => S.sb.from('v_projects').select('*').order('created_at', { ascending: false })),
-    fetchAll(() => S.sb.from('project_orders').select('project_no,stage,status,progress').neq('status', 'cancelled'))]);
-  const rows = ps.filter(p => /^P\d+$/.test(p.project_no) || p.rfq_id);
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('المشاريع', 'Projects')}</h1><div class="grow"></div><span class="muted">${L('كل مشروع معتمد بييجي هنا أوتوماتيك بنفس رقمه', 'Every approved order arrives here automatically')}</span></div><div id="pm-grid"></div>`;
-  grid($('#pm-grid'), { rows, onRow: p => openProject(p.project_no), footer: true, cols: [
-    { key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: p => `<b class="ltr">${esc(p.project_no)}</b>` }, { key: 'name', label: L('المشروع', 'Project') },
-    { key: 'client_name', label: L('العميل', 'Client') }, { key: 'pm_name', label: L('مدير المشروع', 'PM') }, { key: 'contract_value', label: L('قيمة العقد', 'Contract'), num: true, sum: true },
-    { key: 'stages', label: L('المراحل', 'Stages'), f: p => Object.keys(STAGES).map(s => { const o = os.filter(x => x.project_no === p.project_no && x.stage === s).pop();
-      return o ? `<span class="pill ${OCLS[o.status]}" title="${esc(OST[o.status])}">${esc(L(STAGES[s].ar, STAGES[s].en))} ${fmt(o.progress || 0, 0)}%</span>` : ''; }).join(' ') || `<span class="pill ret">${L('بانتظار أوامر', 'Awaiting orders')}</span>` }] });
-};
 PAGES.pmprojects.r = () => pagePmProjects();
 
 // ======================================================================
 //  Engineering: design & detailing work (notes 7, 8, 10, 11)
 // ======================================================================
-async function pageEngWork(stage) {
-  const [jobs, users] = await Promise.all([fetchAll(() => S.sb.from('eng_jobs').select('*').eq('stage', stage).neq('status', 'cancelled').order('id', { ascending: false })),
-    fetchAll(() => S.sb.from('v_users').select('*')).catch(() => [])]);
-  S._users = users;
-  const head = isHead(stage), mine = jobs.filter(j => j.assignee === S.user.id && ['assigned', 'in_progress', 'returned'].includes(j.status));
-  const wait = jobs.filter(j => j.status === 'unassigned'), review = jobs.filter(j => j.status === 'review');
-  const T = L(STAGES[stage].ar, STAGES[stage].en);
-  $('#page').innerHTML = `<div class="page-head"><h1>${T}</h1><div class="grow"></div><button class="btn ghost" id="ew-pr">🛒 ${L('طلب شراء', 'Purchase request')}</button></div>
-    ${head ? `<div class="card"><h3 class="sec" style="margin-top:0">📥 ${L('مستني توزيع على مهندس', 'Waiting to be assigned')} (${wait.length})</h3><div id="ew-wait"></div></div>
-      <div class="card"><h3 class="sec" style="margin-top:0">🔍 ${L('للمراجعة (Issued for Review)', 'For review (Issued for Review)')} (${review.length})</h3><div id="ew-rev"></div></div>` : ''}
-    <div class="card"><h3 class="sec" style="margin-top:0">👷 ${L('شغلي', 'My work')} (${mine.length})</h3><div id="ew-mine"></div></div>
-    <h3 class="sec">${L('كل شغل القسم', 'All department work')}</h3><div id="ew-all"></div>`;
-  const cols = [{ key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: j => `<b class="ltr">${esc(j.project_no)}</b>` }, { key: 'pn', label: L('المشروع', 'Project'), f: j => esc(pname(j.project_no)) },
-    { key: 'phase', label: 'Phase', f: j => `<span class="ltr">P${j.phase || 1}</span>` }, { key: 'rev', label: 'Rev', f: j => `<span class="ltr">Rev${revS(j.rev)}</span>` }, { key: 'status', label: L('الحالة', 'Status'), f: j => jobPill(j) },
-    { key: 'assignee_name', label: L('المهندس', 'Engineer') }, { key: 'est_hours', label: L('ساعات متوقعة', 'Est. h'), num: true }, { key: 'actual_hours', label: L('ساعات فعلية', 'Actual h'), num: true }];
-  const tbl = (id, rows, onRow, extra = []) => { const el = $('#' + id); if (!el) return; if (!rows.length) { el.innerHTML = `<div class="muted">${L('لا يوجد', 'None')}</div>`; return; }
-    grid(el, { rows, footer: false, onRow, cols: cols.concat(extra) }); };
-  tbl('ew-wait', wait, j => assignJob(j, stage), [{ key: 'cc', label: '', f: j => j.client_comments ? `<span class="pill out">Code C — ${L('ملاحظات العميل', 'client comments')}</span>` : `<span class="link">${L('توزيع ›', 'Assign ›')}</span>` }]);
-  tbl('ew-rev', review, j => openJob(j, stage), [{ key: 'x', label: '', f: () => `<span class="link">${L('مراجعة ›', 'Review ›')}</span>` }]);
-  tbl('ew-mine', mine, j => openJob(j, stage), [{ key: 'x', label: '', f: j => `<span class="link">${j.status === 'assigned' ? L('استلام ›', 'Accept ›') : L('فتح ›', 'Open ›')}</span>` }]);
-  tbl('ew-all', jobs, j => openJob(j, stage));
-  $('#ew-pr').onclick = () => engPR(stage);
-}
 function assignJob(j, stage) {
   if (!isHead(stage)) return openJob(j, stage);
   const us = (S._users || []).filter(u => u.active !== false && (['engineer', 'engineering', 'dept_head', 'admin'].includes(u.role)) && (!u.dept || u.dept === stage || u.role === 'admin'));
@@ -424,52 +220,7 @@ async function openJob(j, stage) {
 }
 async function needXlsx() { if (window.XLSX) return; await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 // Tekla "Assembly List Excel Rafco" / "Part List Excel" → rows
-async function parseTekla(file, kind) {
-  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null });
-  const clean = v => v === null || v === undefined ? '' : String(v).replace(/ /g, ' ').trim();
-  const num = v => { const n = Number(clean(v).replace(/,/g, '')); return isFinite(n) ? n : 0; };
-  const hi = raw.findIndex(r => r.some(c => /assembly\s*mark|partpos|part\s*pos/i.test(clean(c))));
-  if (hi < 0) throw new Error(L('مش لاقي صف العناوين (Assembly Mark / PartPos) في الملف', 'Header row (Assembly Mark / PartPos) not found'));
-  const H = raw[hi].map(clean), col = re => H.findIndex(h => re.test(h));
-  const out = []; let total = 0, after = false;
-  if (kind === 'assembly_list') {
-    const c = { mark: col(/assembly\s*mark/i), qty: col(/^qty/i), desc: col(/description/i), main: col(/main\s*part|profile/i), len: col(/length/i), area: [col(/area.*(one|each|per|single|1)/i), col(/^(surface\s*)?area\b(?!.*(all|total))/i), col(/surface/i)].find(i => i >= 0) ?? -1, aall: col(/area.*(all|total)/i), w: col(/weight.*one/i), wall: col(/weight.*all/i) };   // round 10: any Area header
-    for (const r of raw.slice(hi + 1)) {
-      const first = clean(r.find(v => clean(v) !== '')); if (!first) continue;
-      if (after && /SANDWICH|METAL\s*DECK|CORRUG/i.test(r.map(clean).join(' '))) break;   // sheeting sections → purchase requests, not fabrication items
-      if (/^total/i.test(first) || r.some(v => /assemblies/i.test(clean(v)))) { after = true; const t = r.map(num).filter(Boolean); total = Math.max(...t, 0); continue; }
-      if (after || c.mark < 0 || !clean(r[c.mark]) || !num(r[c.qty])) { const txt = r.map(clean).filter(Boolean); const q = r.map(num).find(n => n > 0);
-        if (txt.length && q && !/total/i.test(txt[0])) out.push({ kind: 'bolt', mark: txt.filter(t => isNaN(Number(t))).join(' ').slice(0, 200), qty: q, description: txt.filter(t => isNaN(Number(t))).slice(1).join(' ') || null }); continue; }
-      out.push({ kind: 'assembly', mark: clean(r[c.mark]), qty: num(r[c.qty]), description: clean(r[c.desc]) || null, profile: clean(r[c.main]) || null, length_mm: num(r[c.len]) || null,
-        area_m2: (c.area >= 0 ? num(r[c.area]) : 0) || (c.aall >= 0 ? num(r[c.aall]) / Math.max(1, num(r[c.qty])) : 0) || null, weight_kg: num(r[c.w]) || (c.wall >= 0 ? num(r[c.wall]) / Math.max(1, num(r[c.qty])) : null) });
-    }
-  } else {
-    const c = { mark: col(/part\s*pos/i), prof: col(/profile/i), qty: col(/^no\.?$|^qty/i), mat: col(/material/i), len: col(/length/i), area: col(/area/i), w: col(/weight/i) };
-    for (const r of raw.slice(hi + 1)) {
-      const first = clean(r[c.mark]); if (!first) continue;
-      if (/^total/i.test(first)) { total = num(r[c.w]) || Math.max(...r.map(num)); continue; }
-      out.push({ kind: 'part', mark: first, profile: clean(r[c.prof]) || null, qty: num(r[c.qty]) || 1, material: clean(r[c.mat]) || null, length_mm: num(r[c.len]) || null, area_m2: num(r[c.area]) || null, weight_kg: num(r[c.w]) || null });
-    }
-  }
-  out._total = total; return out;
-}
-async function importItems(j, kind, rows) {
-  const k = kind === 'assembly_list' ? ['assembly'] : kind === 'bolt_list' ? ['bolt'] : ['part'];
-  const ph = j.phase || 1;
-  const old = await fetchAll(() => S.sb.from('fab_items').select('mark,kind,approved').eq('project_no', j.project_no).eq('phase', ph).in('kind', k));
-  await S.sb.from('fab_items').delete().eq('project_no', j.project_no).eq('phase', ph).in('kind', k).eq('approved', false);    // unapproved earlier uploads of this phase are replaced
-  const recs = [];
-  for (const r of rows) {
-    if (r.kind === 'assembly') for (let n = 1; n <= Math.max(1, Math.round(r.qty)); n++) recs.push({ ...r, qty: 1, piece_no: n, project_no: j.project_no, job_id: j.id, rev: j.rev, phase: ph });
-    else recs.push({ ...r, project_no: j.project_no, job_id: j.id, rev: j.rev, phase: ph });
-  }
-  for (let i = 0; i < recs.length; i += 500) { const { error } = await S.sb.from('fab_items').insert(recs.slice(i, i + 500)); if (error) throw error; }
-  if (old.length) { const om = new Set(old.map(o => o.kind + o.mark)), nm = new Set(rows.map(r => r.kind + r.mark));
-    const add = [...nm].filter(x => !om.has(x)).length, rem = [...om].filter(x => !nm.has(x)).length;
-    toast(`${L('مقارنة بالـ Rev السابق', 'Compared with previous rev')}: +${add} / −${rem}`); }
-}
-var engPR;   // replaced later — see the newer version
+// replaced later — see the newer version
 PAGES.design_work = { t: 'التصميم', ico: '✎', r: () => pageEngWork('design'), g: 'eng' };
 PAGES.detail_work = { t: 'الديتيلنج', ico: '▤', r: () => pageEngWork('detailing'), g: 'eng' };
 if (PAGES.design) PAGES.design.t = 'سجل التصميم (Excel)';
@@ -485,11 +236,6 @@ if (PAGES.detailing) PAGES.detailing.t = 'سجل الديتيلنج (Excel)';
 //  Fabrication (note 12) → fabricated items store (13)
 // ======================================================================
 var pickProject;   // replaced later — see the newer version
-async function pageFabWork() {
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('التصنيع', 'Fabrication')}</h1></div><div id="fw"></div>`;
-  await pickProject($('#fw'), async () => { const its = await fetchAll(() => S.sb.from('fab_items').select('project_no').eq('approved', true).in('kind', ['assembly', 'part']));
-    return [...new Set(its.map(i => i.project_no))].map(c => ({ code: c, name: pname(c) })); }, fabProject, S._pick);
-}
 async function fabProject(pno, el, kind = 'assembly') {
   const [items0, ords] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('approved', true).order('mark').order('piece_no')),
     fetchAll(() => S.sb.from('project_orders').select('*').eq('project_no', pno).eq('stage', 'fabrication').neq('status', 'cancelled').order('id', { ascending: false }))]);
@@ -555,44 +301,7 @@ PAGES.fab_work = { t: 'التصنيع', ico: '⚙', r: () => pageFabWork(), g: '
 delete PAGES.fab_orders;
 
 // ---------- Store: fabricated items → delivery note to site (notes 13, 14) ----------
-async function pageStoreFab() {
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('الأيتمز المُصنّعة (Fabricated Items)', 'Fabricated items')}</h1></div><div id="sf-sum"></div><div id="sf"></div>`;
-  const sumEl = $('#sf-sum'), listEl = $('#sf');
-  const all = await fetchAll(() => S.sb.from('fab_items').select('project_no,weight_kg,location').eq('kind', 'assembly').eq('location', 'store'));
-  if (!sumEl.isConnected) return;
-  const by = {}; all.forEach(i => { const b = by[i.project_no] = by[i.project_no] || { n: 0, w: 0 }; b.n++; b.w += nz(i.weight_kg); });
-  sumEl.innerHTML = `<div class="kpis"><div class="kpi"><div class="v num">${all.length}</div><div class="l">${L('قطعة في المخزن', 'pieces in store')}</div></div><div class="kpi"><div class="v num">${fmt(all.reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t</div><div class="l">${L('الوزن الإجمالي', 'Total weight')}</div></div><div class="kpi"><div class="v num">${Object.keys(by).length}</div><div class="l">${L('مشروع', 'projects')}</div></div></div>`;
-  await pickProject(listEl, async () => Object.entries(by).map(([c, b]) => ({ code: c, name: pname(c), extra: `(${b.n} — ${fmt(b.w / 1000, 2)} t)` })), storeProject, S._pick);
-}
-async function storeProject(pno, el) {
-  const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').eq('location', 'store').order('mark').order('piece_no'));
-  const canDo = ['storekeeper', 'admin', 'dept_head', 'pm'].includes(ME().role);
-  el.innerHTML = `${canDo ? `<div class="bulk"><label class="chk"><input type="checkbox" id="fw-all"> ${L('تحديد الكل', 'Select all')}</label><input type="search" id="fw-q" placeholder="${L('بحث بالمارك', 'Search mark')}"><div class="grow"></div>
-      <button class="btn green sm" id="sf-dn">🚚 ${L('طلوع للموقع + إشعار تسليم', 'Dispatch to site + delivery note')}</button></div>` : ''}
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th></th><th>Mark</th><th>${L('الوصف', 'Name')}</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th><th>${L('دخل المخزن', 'In store since')}</th></tr></thead><tbody>
-    ${items.map(i => `<tr data-m="${esc(i.mark.toLowerCase())}"><td>${canDo ? `<input type="checkbox" data-id="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}</td><td>${esc(i.description || '')}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td><td class="num">${esc(String(i.ready_at || '').slice(0, 10))}</td></tr>`).join('')}</tbody></table></div>`;
-  if (!canDo) return; wireSel(el);
-  $('#sf-dn', el).onclick = () => { const ids = $$('input[data-id]:checked', el).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد القطع اللي هتطلع', 'Select the pieces'), true);
-    dispatchDN(pno, items.filter(i => ids.includes(i.id)), () => storeProject(pno, el)); };
-}
-function dispatchDN(pno, items, after) {
-  const m = modal({ title: `🚚 ${L('إشعار تسليم للموقع', 'Delivery note to site')} — ${pno}`, body: `<p>${items.length} ${L('قطعة', 'pieces')} — ${fmt(items.reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 3)} t</p><div class="form-grid">
-      <div class="field"><label>${L('إلى', 'To')}</label><input id="dn-to" value="${esc(pname(pno) + ' - SITE')}"></div><div class="field"><label>Project P.O</label><input id="dn-po"></div>
-      <div class="field"><label>${L('اسم السواق', 'Driver name')}</label><input id="dn-dr"></div><div class="field"><label>${L('رقم الإقامة', 'Iqama No.')}</label><input id="dn-iq"></div>
-      <div class="field"><label>${L('رقم التريلا', 'Truck No.')}</label><input id="dn-tr"></div><div class="field"><label>${L('رقم التواصل', 'Contact No.')}</label><input id="dn-ph"></div>
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="dn-n"></div></div>`, foot: `<button class="btn green" id="dn-ok">${L('إصدار الإشعار وطباعته', 'Issue & print')}</button>` });
-  $('#dn-ok', m.el).onclick = async () => {
-    const v = id => $('#' + id, m.el).value.trim() || null;
-    if (!v('dn-dr') || !v('dn-tr')) return toast(L('اكتب اسم السواق ورقم التريلا', 'Driver name and truck no. are required'), true);
-    const { data: no } = await S.sb.rpc('next_dn_no');
-    const { data: dn, error } = await S.sb.from('delivery_notes').insert({ dn_no: no || (Date.now() + ''), project_no: pno, to_place: v('dn-to'), po_ref: v('dn-po'), driver_name: v('dn-dr'), driver_iqama: v('dn-iq'), truck_no: v('dn-tr'), driver_phone: v('dn-ph'), notes: v('dn-n'), status: 'issued' }).select().single();
-    if (error) return fail(error);
-    const { error: e2 } = await S.sb.from('fab_items').update({ location: 'transit', dn_id: dn.id, updated_at: new Date().toISOString() }).in('id', items.map(i => i.id)); if (e2) return fail(e2);
-    await logEvent({ pcode: pno }, 'order:installation:dn', dn.dn_no + ' — ' + items.length + ' pcs'); m.close(); toast(L('اتعمل الإشعار ', 'Delivery note ') + dn.dn_no);
-    await printDN(dn, items); refreshInbox(); after();
-  };
-}
-var printDN;   // replaced later — see the newer version
+// replaced later — see the newer version
 const DN_ST = { issued: L('في الطريق — مستني الاستلام', 'In transit — awaiting receipt'), received: L('اتسلم في الموقع', 'Received at site') };
 function dnTable(dns) {
   return dns.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الرقم', 'No.')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('المشروع', 'Project')}</th><th>${L('السواق / التريلا', 'Driver / truck')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
@@ -615,8 +324,8 @@ PAGES.store_fab = { t: 'الأيتمز المُصنّعة', ico: '🏭', r: () =
 PAGES.store_dn = { t: 'إشعارات التسليم', ico: '🚚', r: () => pageDNs(), g: 'store' };
 
 // ---------- Installation: receive, lifting, torquing, handing over (note 14) ----------
-var pageInstWork;   // replaced later — see the newer version
-var receiveDN;   // replaced later — see the newer version
+// replaced later — see the newer version
+// replaced later — see the newer version
 async function instProject(pno, el) {
   const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').order('mark').order('piece_no'));
   const site = items.filter(i => i.location === 'site'), t = instProgress(items);

@@ -6,7 +6,6 @@ MODULES.fleet = { ar: 'التحركات', en: 'Fleet', ico: '🚚', color: '#9a3
   const order = ['sales', 'eng', 'pm', 'qa', 'fab', 'inst', 'store', 'mnt', 'fleet', 'proc', 'hr', 'pc', 'acc'];
   order.forEach(k => { const e = ent.find(x => x[0] === k); if (e) MODULES[k] = e[1]; }); ent.forEach(([k, v]) => { if (!MODULES[k]) MODULES[k] = v; }); }
 Object.assign(PRC, { apartment: { ar: 'تأجير شقة', en: 'Apartment rental', ico: '🏠', tag: 'Apartment' }, vehicle_rent: { ar: 'تأجير عربية نقل', en: 'Vehicle rental', ico: '🚛', tag: 'Vehicle rent' } });
-Object.assign(PR_COLS, { apartment: [['item', 'Item'], ['spec', 'Details'], ['unit', 'Unit', ['month', 'set']], ['qty', 'Qty']], vehicle_rent: [['item', 'Vehicle'], ['spec', 'Details'], ['unit', 'Unit', ['day', 'trip']], ['qty', 'Qty']] });
 const EQ_SPEC = { 'Mobile crane': { k: 'ton', t: L('الحمولة (طن)', 'Capacity (t)'), o: [25, 50, 70, 100, 150, 200, 300, 500] }, 'Man lift': { k: 'h', t: L('الارتفاع (م)', 'Height (m)'), o: [10, 12, 16, 20, 26, 30, 40, 45, 60] },
   'Scissor lift': { k: 'h', t: L('الارتفاع (م)', 'Height (m)'), o: [6, 8, 10, 12, 14, 16, 18] }, Scaffolding: { k: 'scaf', t: L('الارتفاع (م)', 'Height (m)'), o: [3, 6, 9, 12, 15, 20] } };
 
@@ -68,33 +67,6 @@ function apartmentPR(base) {
 // ======================================================================
 //  E2. receiving rentals: apartments → HR housing; equipment → project equipment; vehicles → fleet
 // ======================================================================
-{ const base = receivePo; receivePo = async function (p, lines) {
-    const { data: pr } = p.pr_id ? await S.sb.from('purchase_requests').select('*').eq('id', p.pr_id).maybeSingle() : { data: null }; const cat = p.category || pr?.category;
-    if (cat === 'apartment' || cat === 'vehicle_rent') return rentalReceive(p, pr, cat);
-    await base(p, lines);
-    if (cat === 'equipment' && p.deliver_to === 'site') { const { data: p2 } = await S.sb.from('purchase_orders').select('received_at').eq('id', p.id).maybeSingle(); if (!p2?.received_at) return;
-      const ex = await fetchAll(() => S.sb.from('site_equipment').select('id').eq('po_id', p.id)).catch(() => []); if (ex.length) return;
-      await S.sb.from('site_equipment').insert(lines.map(l => ({ project_no: p.project_no, name: l.descr || l.code || 'Equipment', spec: l.attrs?.spec || null, supplier: p.supplier_name || null, own: !p.rent,
-        day_rate: p.rent ? Math.round(nz(l.unit_price) * 100) / 100 || null : null, from_date: today(), po_id: p.id, active: true }))); } }; }
-async function rentalReceive(p, pr, cat) {
-  const sp = pr?.spec || {};
-  const m = modal({ title: `✔ ${L('استلام', 'Receive')} — ${p.po_no} — ${cat === 'apartment' ? L('شقة', 'apartment') : L('عربية إيجار', 'rented vehicle')}`, body: `<div class="form-grid">
-      ${cat === 'apartment' ? `<div class="field span2"><label>${L('اسم السكن', 'Housing name')} *</label><input id="rr-n" value="${esc((sp.city || '') + ' — ' + (p.project_no || ''))}"></div><div class="field span2"><label>${L('العنوان', 'Address')}</label><input id="rr-a"></div>
-        <div class="field"><label>${L('السعة (أفراد)', 'Capacity')}</label><input type="number" id="rr-c" value="${esc(sp.persons || '')}"></div><div class="field"><label>${L('بداية العقد', 'Lease start')}</label><input type="date" id="rr-s" value="${esc(sp.from || today())}"></div>
-        <div class="field"><label>${L('نهاية العقد', 'Lease end')}</label><input type="date" id="rr-e"></div><div class="field"><label>${L('عقد الإيجار', 'Lease contract')}</label><input type="file" id="rr-f"></div>`
-      : `<div class="field"><label>${L('رقم اللوحة', 'Plate no.')} *</label><input id="rr-n"></div><div class="field"><label>${L('اسم السواق', 'Driver name')}</label><input id="rr-d"></div><div class="field"><label>${L('رقم السواق', 'Driver phone')}</label><input id="rr-ph"></div>`}</div>`,
-    foot: `<button class="btn green" id="rr-ok">✔ ${L('تأكيد الاستلام', 'Confirm receipt')}</button>` });
-  $('#rr-ok', m.el).onclick = async () => { const g = id => $('#' + id, m.el)?.value.trim() || null; if (!g('rr-n')) return toast(L('كمّل البيانات', 'Complete the data'), true);
-    try { await S.sb.from('purchase_orders').update({ received_at: new Date().toISOString(), received_by_name: myName() }).eq('id', p.id);
-      if (cat === 'apartment') { const months = { monthly: 1, quarterly: 3, semi: 6, annual: 12 }; let end = g('rr-e'); if (!end && sp.months) { const d = new Date(g('rr-s')); d.setMonth(d.getMonth() + Number(sp.months)); d.setDate(d.getDate() - 1); end = d.toISOString().slice(0, 10); }
-        const { data: h, error } = await S.sb.from('housings').insert({ name: g('rr-n'), kind: 'apartment', address: g('rr-a'), capacity: Number(g('rr-c')) || null, landlord: p.supplier_name || null, rent: nz(p.total) / Math.max(1, nz(sp.months) || 1), pay_every: sp.pay_every || 'monthly', lease_start: g('rr-s'), lease_end: end, po_id: p.id, project_no: p.project_no, active: true }).select().single(); if (error) throw error;
-        const f = $('#rr-f', m.el).files[0]; if (f) await attachFiles('HR', 'hr', [f], { kind: 'lease', job_id: -1000000 - h.id });
-        await notify('hr', `🏠 ${L('شقة جديدة اتأجرت للمشروع', 'New apartment rented for project')} ${p.project_no}: ${h.name} — ${L('سكّن الناس فيها', 'house the people')}`, { project_no: p.project_no, kind: 'hr' }); }
-      else { const trs = await fetchAll(() => S.sb.from('transport_requests').select('*').eq('rent_po_id', p.id)).catch(() => []);
-        for (const t of trs) await S.sb.from('transport_requests').update({ rent_received_at: new Date().toISOString(), rent_vehicle: g('rr-n'), rent_driver: [g('rr-d'), g('rr-ph')].filter(Boolean).join(' — ') || null, status: 'fleet' }).eq('id', t.id);
-        if (!trs.length) { const t = (await fetchAll(() => S.sb.from('transport_requests').select('*').eq('rent_pr_id', p.pr_id)).catch(() => []))[0]; if (t) await S.sb.from('transport_requests').update({ rent_po_id: p.id, rent_received_at: new Date().toISOString(), rent_vehicle: g('rr-n'), rent_driver: [g('rr-d'), g('rr-ph')].filter(Boolean).join(' — ') || null, status: 'fleet' }).eq('id', t.id); } }
-      await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('اتستلم', 'received')}`); m.close(); toast(L('تم الاستلام ✔', 'Received ✔')); refreshInbox(); go(S.page); } catch (e) { fail(e); } };
-}
 
 // ======================================================================
 //  E3. installation equipment per project: supplier, rent / own, day rate, daily log → cost control
@@ -125,14 +97,8 @@ async function equipTab(el, pno, month) {
     $('#se-ok', m.el).onclick = async () => { const nm = $('#se-n', m.el).value.trim(); if (!nm) return toast(L('اكتب المعدّة', 'Enter the equipment'), true);
       const { error } = await S.sb.from('site_equipment').insert({ project_no: pno, name: nm, spec: $('#se-s', m.el).value.trim() || null, supplier: $('#se-v', m.el).value.trim() || null, own: $('#se-o', m.el).value === '1', day_rate: Number($('#se-r', m.el).value) || null, from_date: $('#se-f', m.el).value || today(), active: true }); if (error) return fail(error); m.close(); equipTab(el, pno, month); }; };
 }
-async function pageInstEquipment() {
-  $('#page').innerHTML = `<div class="page-head"><h1>🏗 ${L('معدات المشاريع', 'Project equipment')}</h1></div><div id="ie"></div>`;
-  const { eq } = await equipData(null); const by = {}; eq.forEach(e => { by[e.project_no] = (by[e.project_no] || 0) + 1; });
-  await pickProject($('#ie'), async () => (S.projects || []).filter(p => by[p.project_no] || /^P\d+$/.test(p.project_no)).map(p => ({ code: p.project_no, name: p.name, extra: by[p.project_no] ? `(${by[p.project_no]})` : '' })), (code, el) => equipTab(el, code), S._pick);
-}
 PAGES.inst_equipment = { t: 'المعدات', ico: '🏗', r: () => pageInstEquipment(), g: 'inst' };
 addProjTab('equip', () => '🏗 ' + L('المعدات', 'Equipment'), (el, code) => equipTab(el, code));
-{ const base = pcActuals; pcActuals = async function (code) { const A = await base(code); try { const { eq, cost } = await equipData(code); const v = eq.reduce((a, e) => a + cost(e), 0); if (v) { const k = 'installation|equipment'; A[k] = A[k] || { v: 0, h: 0 }; A[k].v += v; } } catch (e) {} return A; }; }
 
 // ======================================================================
 //  E4. daily labour dues (note 17): worked days = days with at least one recorded task
@@ -189,12 +155,9 @@ PAGES.acc_dues = { t: 'مستحقات العمالة اليومية', ico: '👷
 // ======================================================================
 //  E5. Fleet: vehicles, drivers (licensed HR people only), custody synced to HR
 // ======================================================================
-const VTYPES = { trailer: L('تريلا', 'Trailer'), truck: L('دينّا / لوري', 'Truck'), pickup: L('بيك أب', 'Pickup'), double_cab: L('دبل كابينة', 'Double cab'), car: L('عربية صغيرة', 'Small car') };
-const VST = { available: [L('متاحة', 'Available'), 'in'], on_trip: [L('في رحلة', 'On a trip'), 'ret'], repair: [L('في الصيانة', 'In repair'), 'out'], stopped: [L('متوقفة', 'Stopped'), 'gray'] };
-const fleetCan = () => ['fleet', 'admin'].includes(ME().role);
 const licensed = p => p.drives && (!p.licence_expiry || p.licence_expiry >= today());
-var pageFleetVehicles;   // replaced later — see the newer version
-var editFleetVehicle;   // replaced later — see the newer version
+// replaced later — see the newer version
+// replaced later — see the newer version
 // a new driver: history row, vehicle custody moves to him (shows in HR and the store custody)
 async function setDriver(v, empId, ppl) {
   const nm = personName(ppl, empId);
@@ -207,53 +170,13 @@ async function setDriver(v, empId, ppl) {
   await S.sb.from('custody_moves').insert({ custody_id: ci.id, action: empId ? (ci.employee_id ? 'transfer' : 'assign') : 'return', from_name: ci.holder_name || L('التحركات', 'Fleet'), to_name: nm || L('التحركات', 'Fleet'), employee_id: empId, qty: 1, notes: v.plate, by_name: myName() });
   if (empId) { const f = await custodyFormNew({ key: 'emp:' + empId, name: nm, employee_id: empId }, 'assign').catch(() => null); if (f) await notify('storekeeper', `🚚 ${v.plate} → ${nm}: ${L('نموذج عهدة العربية مستني التوقيع', 'vehicle custody form waiting for signature')}`, { kind: 'custody' }); }
 }
-async function vehicleHistory(v) {
-  const [ds, trips] = await Promise.all([fetchAll(() => S.sb.from('vehicle_drivers').select('*').eq('vehicle_id', v.id).order('from_date', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('transport_requests').select('*').eq('vehicle_id', v.id).order('id', { ascending: false })).catch(() => [])]);
-  modal({ wide: true, title: `📜 ${v.code || ''} ${v.plate}`, body: `<h3 class="sec">${L('السواقين', 'Drivers')}</h3><table class="grid"><tbody>${ds.map(d => `<tr><td>${esc(d.driver_name || '')}</td><td class="num">${esc(d.from_date)}</td><td class="num">${esc(d.to_date || L('لحد دلوقتي', 'now'))}</td><td>${esc(d.by_name || '')}</td></tr>`).join('') || `<tr><td class="empty">—</td></tr>`}</tbody></table>
-    <h3 class="sec">${L('الرحلات', 'Trips')}</h3><table class="grid"><tbody>${trips.map(t => `<tr><td class="ltr">${esc(t.tr_no || '')}</td><td>${esc(t.project_no)}</td><td>${esc(t.destination || '')}</td><td class="num">${esc(String(t.depart_at || '').slice(0, 16).replace('T', ' '))}</td><td>${esc(TR_ST[t.status]?.[0] || t.status)}</td></tr>`).join('') || `<tr><td class="empty">—</td></tr>`}</tbody></table>` });
-}
 // HR's vehicles page now shows the fleet (read only) with the custody holder
-pageVehicles = async function () { await pageFleetVehicles(); const h = $('#page .page-head h1'); if (h) h.insertAdjacentHTML('afterend', `<span class="muted"> — ${L('بتتدار من موديول التحركات', 'managed in the Fleet module')}</span>`); };
 
 // ======================================================================
 //  E6. transport requests: PM → production OK → store (vehicle type) → fleet (own or rented) → departure / ETA → DN → delivered
 // ======================================================================
-const TR_ST = { requested: [L('مستني موافقة الإنتاج', 'Waiting for production OK'), 'gray'], prod_ok: [L('الإنتاج وافق — عند المخزن', 'Production OK — with the store'), 'ret'], store_ok: [L('عند التحركات', 'With fleet'), 'ret'],
-  rent_requested: [L('عربية إيجار — عند المشتريات', 'Rented vehicle — with procurement'), 'ret'], fleet: [L('التحركات بتجهز الرحلة', 'Fleet preparing the trip'), 'ret'], scheduled: [L('متجدولة', 'Scheduled'), 'in'], departed: [L('اتحركت — في الطريق', 'Departed — on the way'), 'in'], delivered: [L('وصلت', 'Delivered'), 'in'], cancelled: [L('ملغية', 'Cancelled'), 'out'] };
 const dt16 = v => v ? String(v).slice(0, 16).replace('T', ' ') : '';
-async function transportTab(el, pno) {
-  const [items, trs] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).in('kind', ['assembly', 'bolt']).eq('approved', true).order('mark').order('piece_no')).catch(() => []), fetchAll(() => S.sb.from('transport_requests').select('*').eq('project_no', pno).order('id', { ascending: false })).catch(() => [])]);
-  const busy = new Set(trs.filter(t => !['cancelled', 'delivered'].includes(t.status)).flatMap(t => t.item_ids || []));
-  const st = i => i.location === 'site' ? ['🏗 ' + L('في الموقع', 'On site'), 'in'] : i.location === 'transit' ? ['🚚 ' + L('في الطريق', 'In transit'), 'ret'] : i.ready_ship ? [busy.has(i.id) ? L('في طلب نقل', 'In a transport request') : L('جاهز للشحن', 'Ready for shipping'), busy.has(i.id) ? 'gray' : 'in'] : fabDone(i) ? [L('خلصت تصنيع', 'Fabricated'), 'ret'] : [L('في التصنيع', 'In fabrication'), 'gray'];
-  const pm = can.pm(), ready = items.filter(i => i.ready_ship && i.location !== 'site' && i.location !== 'transit' && !busy.has(i.id));
-  el.innerHTML = `<div class="card"><h3 class="sec" style="margin-top:0">🚚 ${L('طلبات النقل', 'Transport requests')}</h3><div id="tt-g"></div></div>
-    <div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${L('حالة الأسمبليات', 'Assemblies status')}</b><span class="muted">${items.length} ${L('قطعة', 'pcs')} — ${ready.length} ${L('جاهزة للشحن', 'ready for shipping')}</span><div class="grow"></div>
-      ${pm && ready.length ? `<label class="chk"><input type="checkbox" id="tt-all"> ${L('كل الجاهز', 'All ready')}</label><button class="btn green sm" id="tt-req">🚚 ${L('طلب نقل للمحدد', 'Request transport for the selected')}</button>` : ''}</div>
-    <div class="tbl-wrap"><table class="grid"><thead><tr><th></th><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الوزن kg', 'Weight kg')}</th>${FAB_ST.map(([, en, ar]) => `<th>${L(ar, en)}</th>`).join('')}<th>${L('الحالة', 'Status')}</th></tr></thead><tbody>
-    ${items.map(i => { const s = st(i); return `<tr><td>${pm && ready.includes(i) ? `<input type="checkbox" data-ti="${i.id}">` : ''}</td><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.weight_kg, 1)}</td>${FAB_ST.map(([k]) => `<td>${ynh(i[k])}</td>`).join('')}<td><span class="pill ${s[1]}">${esc(s[0])}</span></td></tr>`; }).join('')}</tbody></table></div></div>`;
-  grid($('#tt-g', el), { rows: trs, footer: false, onRow: t => openTrip(t.id, () => transportTab(el, pno)), cols: trCols() });
-  const all = $('#tt-all', el); if (all) all.onchange = () => $$('[data-ti]', el).forEach(x => x.checked = all.checked);
-  const rq = $('#tt-req', el); if (rq) rq.onclick = () => { const ids = $$('[data-ti]:checked', el).map(x => Number(x.dataset.ti)); if (!ids.length) return toast(L('حدد القطع', 'Select pieces'), true); const sel = items.filter(i => ids.includes(i.id)), w = sel.reduce((a, i) => a + nz(i.weight_kg), 0);
-    const m = modal({ title: `🚚 ${L('طلب نقل', 'Transport request')} — ${pno}`, body: `<p>${sel.length} ${L('قطعة', 'pcs')} — <b class="num">${fmt(w / 1000, 3)} t</b></p><div class="form-grid"><div class="field span2"><label>${L('الوجهة', 'Destination')}</label><input id="tq-d" value="${esc(pname(pno) + ' — SITE')}"></div>
-        <div class="field"><label>${L('مطلوب يوصل', 'Needed on')}</label><input type="date" id="tq-n" value="${today()}"></div><div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="tq-x"></div></div>`, foot: `<button class="btn green" id="tq-ok">📤 ${L('إرسال للإنتاج', 'Send to production')}</button>` });
-    $('#tq-ok', m.el).onclick = async () => { try { const { count } = await S.sb.from('transport_requests').select('id', { count: 'exact', head: true });
-        const { data: t, error } = await S.sb.from('transport_requests').insert({ tr_no: `TR-${today().slice(0, 4)}-${String((count || 0) + 1).padStart(4, '0')}`, project_no: pno, item_ids: ids, items_text: [...new Set(sel.map(i => i.mark))].join(', ').slice(0, 900), weight_kg: Math.round(w * 10) / 10,
-          destination: $('#tq-d', m.el).value.trim() || null, needed_date: $('#tq-n', m.el).value || null, notes: $('#tq-x', m.el).value.trim() || null, status: 'requested', requested_by_name: myName() }).select().single(); if (error) throw error;
-        await logEvent({ pcode: pno }, 'trip:requested', `${t.tr_no} — ${sel.length} pcs`); await notify(['fabrication', 'dept:fabrication'], `🚚 ${t.tr_no} ${pno}: ${L('مدير المشروع طالب شحن', 'the PM requests shipping')} ${sel.length} ${L('قطعة', 'pcs')} — ${L('مطلوب موافقة الإنتاج', 'production OK needed')}`, { project_no: pno, kind: 'fab_ship', ref: t.id });
-        m.close(); toast(`✔ ${t.tr_no}`); refreshInbox(); transportTab(el, pno); } catch (e) { fail(e); } }; };
-}
-const trCols = () => [{ key: 'tr_no', label: L('الرقم', 'No.'), f: t => `<b class="ltr">${esc(t.tr_no || '#' + t.id)}</b>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: t => `<span class="ltr">${esc(t.project_no)}</span>` }, { key: 'destination', label: L('الوجهة', 'Destination') },
-  { key: 'weight_kg', label: L('الوزن t', 'Weight t'), num: true, v: t => nz(t.weight_kg) / 1000 }, { key: 'vtype', label: L('العربية', 'Vehicle'), f: t => esc(VTYPES[t.vtype] || '') + (t.rent_vehicle ? ' — ' + esc(t.rent_vehicle) : '') },
-  { key: 'depart_at', label: L('الحركة', 'Departure'), f: t => `<span class="num">${esc(dt16(t.depart_at))}</span>` }, { key: 'eta', label: L('الوصول المتوقع', 'ETA'), f: t => `<span class="num">${esc(dt16(t.eta))}</span>` },
-  { key: 'status', label: L('الحالة', 'Status'), f: t => `<span class="pill ${TR_ST[t.status]?.[1]}">${esc(TR_ST[t.status]?.[0] || t.status)}</span>` }];
-var openTrip;   // replaced later — see the newer version
-async function pageTrips(scope) {
-  const trs = await fetchAll(() => S.sb.from('transport_requests').select('*').order('id', { ascending: false })).catch(() => []);
-  const rows = scope === 'inst' ? trs.filter(t => ['scheduled', 'departed', 'delivered'].includes(t.status)) : trs;
-  $('#page').innerHTML = `<div class="page-head"><h1>🚚 ${scope === 'inst' ? L('جدول الشحنات للمواقع', 'Deliveries schedule') : L('طلبات النقل والرحلات', 'Transport requests & trips')}</h1></div>
-    <div class="kpis">${['requested', 'prod_ok', 'store_ok', 'rent_requested', 'fleet', 'scheduled', 'departed'].map(k => `<div class="kpi"><div class="v num">${trs.filter(t => t.status === k).length}</div><div class="l">${TR_ST[k][0]}</div></div>`).join('')}</div><div id="tr-g"></div>`;
-  grid($('#tr-g'), { rows, footer: true, onRow: t => openTrip(t.id), cols: trCols() });
-}
+// replaced later — see the newer version
 Object.assign(PAGES, { fleet_trips: { t: 'طلبات النقل', ico: '🚚', r: () => pageTrips(), g: 'fleet' }, fleet_vehicles: { t: 'العربيات والسواقين', ico: '🚛', r: () => pageFleetVehicles(), g: 'fleet' }, inst_trips: { t: 'جدول الشحنات', ico: '📅', r: () => pageTrips('inst'), g: 'inst' } });
 addProjTab('trans', () => '🚚 ' + L('النقل', 'Transport'), (el, code) => transportTab(el, code));
 { const base = inboxCounts;

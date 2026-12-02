@@ -17,18 +17,6 @@ async function projPctMap(codes) {
 //  Note 13 — site team per project: engineer and / or supervisor (at least one) + workers
 // ======================================================================
 const instMgr = () => isCEO() || isHead('installation');
-async function teamOf(pno) { return (await fetchAll(() => S.sb.from('project_team').select('*').eq('project_no', pno).eq('active', true).order('id')).catch(() => [])); }
-async function myTeamProjects() { if (!S.user?.id) return []; const r = await fetchAll(() => S.sb.from('project_team').select('project_no,role').eq('active', true).eq('profile_id', S.user.id).in('role', ['engineer', 'supervisor'])).catch(() => []); return [...new Set(r.map(x => x.project_no))]; }
-async function siteCan(pno) { if (isCEO()) return true; return (await myTeamProjects()).includes(pno); }
-const TROLE = { engineer: L('مهندس الموقع', 'Site engineer'), supervisor: L('مشرف التركيب', 'Erection supervisor'), worker: L('عامل', 'Worker') };
-async function instOrderProjects() {
-  const os = await fetchAll(() => S.sb.from('project_orders').select('project_no,status').eq('stage', 'installation').neq('status', 'cancelled')).catch(() => []);
-  return [...new Set(os.map(o => o.project_no))];
-}
-async function pageInstTeam() {
-  $('#page').innerHTML = `<div class="page-head"><h1>👷 ${L('فريق المواقع', 'Site teams')}</h1><div class="grow"></div><span class="muted">${L('مدير التركيبات بيعيّن مهندس و / أو مشرف (واحد على الأقل) والعمال لكل مشروع', 'The installation manager assigns an engineer and / or a supervisor (at least one) and the workers')}</span></div><div id="it-b"></div>`;
-  await pickProject($('#it-b'), async () => (await instOrderProjects()).map(c => ({ code: c, name: pname(c) })), teamEditor, S._pick);
-}
 async function teamEditor(pno, el) {
   const [team, ppl] = await Promise.all([teamOf(pno), peopleAll(true)]); const act = ppl.filter(p => p.active !== false && !p.terminated_at), ed = instMgr();
   const cur = r => team.find(t => t.role === r), wk = new Set(team.filter(t => t.role === 'worker').map(t => String(t.employee_id)));
@@ -60,64 +48,11 @@ async function teamEditor(pno, el) {
 
 // daily attendance at site — recorded by the engineer / supervisor
 const tdiff = (a, b) => { if (!a || !b) return null; const [h1, m1] = a.split(':').map(Number), [h2, m2] = b.split(':').map(Number); let d = (h2 * 60 + m2) - (h1 * 60 + m1); if (d < 0) d += 1440; return Math.round(d / 6) / 10; };
-async function pageSiteAtt() {
-  const mine = isCEO() ? await instOrderProjects() : await myTeamProjects();
-  $('#page').innerHTML = `<div class="page-head"><h1>🕘 ${L('حضور الموقع اليومي', 'Daily site attendance')}</h1></div><div id="sa-b"></div>`;
-  if (!mine.length) { $('#sa-b').innerHTML = `<div class="empty">${L('إنت مش متعيّن مهندس أو مشرف على أي مشروع', 'You are not assigned as engineer or supervisor on any project')}</div>`; return; }
-  await pickProject($('#sa-b'), async () => mine.map(c => ({ code: c, name: pname(c) })), (c, el) => siteAttDay(c, el, S._saD || today()), S._pick);
-}
-async function siteAttDay(pno, el, day) {
-  S._saD = day;
-  const [team, rows] = await Promise.all([teamOf(pno), fetchAll(() => S.sb.from('site_attendance').select('*').eq('project_no', pno).eq('work_date', day)).catch(() => [])]);
-  const ppl = team.filter(t => t.employee_id), rec = id => rows.find(r => String(r.employee_id) === String(id)), locked = rows.some(r => r.approved), can = await siteCan(pno);
-  el.innerHTML = `<div class="card"><div class="filters"><div><label>${L('اليوم', 'Day')}</label><input type="date" id="sa-d" value="${day}" max="${today()}"></div>
-      <div class="grow"></div>${locked ? `<span class="pill in">✔ ${L('معتمد من مدير التركيبات', 'Approved by the installation manager')}</span>` : rows.length ? `<span class="pill ret">${L('مستني اعتماد مدير التركيبات', 'Waiting for the manager')}</span>` : ''}</div>
-    ${!ppl.length ? `<div class="empty">${L('مفيش فريق متعيّن للمشروع ده — مدير التركيبات يعيّنه من "فريق المواقع"', 'No team assigned yet')}</div>` : `
-    <div class="bulk"><label class="chk"><input type="checkbox" id="sa-all"> ${L('الكل حاضر', 'All present')}</label><span>${L('من', 'In')}</span><input type="time" id="sa-in0" value="07:00"><span>${L('لـ', 'Out')}</span><input type="time" id="sa-out0" value="17:00"><button class="btn ghost sm" id="sa-apply">${L('طبّق على المحدد', 'Apply to ticked')}</button></div>
-    <div class="tbl-wrap"><table class="grid att-t"><thead><tr><th>${L('حاضر', 'Present')}</th><th>${L('الاسم', 'Name')}</th><th>${L('الوظيفة', 'Role')}</th><th>${L('حضور', 'In')}</th><th>${L('انصراف', 'Out')}</th><th>${L('ساعات', 'Hours')}</th><th>${L('ملاحظات', 'Notes')}</th></tr></thead><tbody>
-    ${ppl.map(t => { const r = rec(t.employee_id); return `<tr data-e="${t.employee_id}"><td><input type="checkbox" data-p ${r ? (r.present ? 'checked' : '') : ''}></td><td>${esc(t.name)}</td><td>${esc(TROLE[t.role])}</td>
-      <td><input type="time" data-i value="${esc(String(r?.time_in || '').slice(0, 5))}"></td><td><input type="time" data-o value="${esc(String(r?.time_out || '').slice(0, 5))}"></td><td class="num" data-h>${fmt(r?.hours)}</td><td><input data-n value="${esc(r?.notes || '')}"></td></tr>`; }).join('')}</tbody></table></div>
-    ${can && !locked ? `<button class="btn green" id="sa-ok">✔ ${L('حفظ الحضور وإرساله للاعتماد', 'Save and send for approval')}</button>` : ''}`}</div>`;
-  $('#sa-d', el).onchange = e => siteAttDay(pno, el, e.target.value || today());
-  if (!ppl.length) return;
-  if (locked || !can) { $$('input', el).forEach(x => { if (x.id !== 'sa-d') x.disabled = true; }); return; }
-  const calc = tr => { const h = tdiff($('[data-i]', tr).value, $('[data-o]', tr).value); $('[data-h]', tr).textContent = h == null ? '' : fmt(h, 1); };
-  $$('tr[data-e]', el).forEach(tr => $$('input[type=time]', tr).forEach(x => x.onchange = () => calc(tr)));
-  $('#sa-all', el).onchange = e => $$('[data-p]', el).forEach(c => c.checked = e.target.checked);
-  $('#sa-apply', el).onclick = () => $$('tr[data-e]', el).forEach(tr => { if ($('[data-p]', tr).checked) { $('[data-i]', tr).value = $('#sa-in0', el).value; $('[data-o]', tr).value = $('#sa-out0', el).value; calc(tr); } });
-  $('#sa-ok', el).onclick = async () => {
-    const out = $$('tr[data-e]', el).map(tr => { const p = $('[data-p]', tr).checked, ti = $('[data-i]', tr).value || null, to = $('[data-o]', tr).value || null, id = Number(tr.dataset.e);
-      return { project_no: pno, work_date: day, employee_id: id, name: ppl.find(t => t.employee_id === id)?.name || '', present: p, time_in: p ? ti : null, time_out: p ? to : null, hours: p ? tdiff(ti, to) : 0, notes: $('[data-n]', tr).value.trim() || null, recorded_by_name: myName(), approved: false }; });
-    if (out.some(r => r.present && (!r.time_in || !r.time_out))) return toast(L('اكتب ساعة الحضور والانصراف لكل حد حاضر', 'Enter in and out for everyone present'), true);
-    try { const { error } = await S.sb.from('site_attendance').upsert(out, { onConflict: 'project_no,work_date,employee_id' }); if (error) throw error;
-      await notify(['dept:installation', 'ceo'], `🕘 ${pno} ${pname(pno)} — ${day}: ${out.filter(r => r.present).length}/${out.length} ${L('حاضر — مستني اعتمادك', 'present — waiting for your approval')}`, { project_no: pno, kind: 'inst_att' });
-      toast(L('اتحفظ واتبعت للاعتماد ✔', 'Saved and sent for approval ✔')); siteAttDay(pno, el, day); } catch (e) { fail(e); } };
-}
 // approval by the installation manager
-async function pageSiteAttOk() {
-  const rows = await fetchAll(() => S.sb.from('site_attendance').select('*').order('work_date', { ascending: false }).limit(3000)).catch(() => []);
-  const g = {}; rows.forEach(r => { const k = r.project_no + '|' + r.work_date; (g[k] = g[k] || []).push(r); });
-  const groups = Object.entries(g).map(([k, rs]) => ({ k, pno: rs[0].project_no, day: rs[0].work_date, rs, ok: rs.every(r => r.approved), by: rs[0].recorded_by_name })).sort((a, b) => (a.ok - b.ok) || (b.day > a.day ? 1 : -1));
-  $('#page').innerHTML = `<div class="page-head"><h1>✅ ${L('اعتماد حضور المواقع', 'Approve site attendance')}</h1></div><div id="ao-g"></div>`;
-  grid($('#ao-g'), { rows: groups, footer: false, onRow: x => attApproveModal(x), cols: [{ key: 'day', label: L('اليوم', 'Day'), f: x => `<span class="num">${esc(x.day)}</span>` }, { key: 'pno', label: L('المشروع', 'Project'), f: x => `<b class="ltr">${esc(x.pno)}</b> ${esc(pname(x.pno))}` },
-    { key: 'n', label: L('حاضر', 'Present'), num: true, v: x => x.rs.filter(r => r.present).length }, { key: 't', label: L('من', 'of'), num: true, v: x => x.rs.length }, { key: 'h', label: L('ساعات', 'Hours'), num: true, v: x => x.rs.reduce((a, r) => a + nz(r.hours), 0) },
-    { key: 'by', label: L('سجّله', 'Recorded by') }, { key: 'ok', label: L('الحالة', 'Status'), f: x => x.ok ? `<span class="pill in">✔ ${L('معتمد', 'Approved')}</span>` : `<span class="pill ret">${L('مستني اعتمادك', 'Waiting')}</span>` }] });
-}
-var attApproveModal;   // replaced later — see the newer version
+// replaced later — see the newer version
 Object.assign(PAGES, { inst_team: { t: 'فريق المواقع', ico: '👷', r: () => pageInstTeam(), g: 'inst' }, inst_att: { t: 'حضور الموقع', ico: '🕘', r: () => pageSiteAtt(), g: 'inst' }, inst_att_ok: { t: 'اعتماد حضور المواقع', ico: '✅', r: () => pageSiteAttOk(), g: 'inst' } });
-Object.assign(NOTICE_GO, { inst_site: 'inst_att', inst_att: 'inst_att_ok' }); Object.assign(NOTICE_MOD, { inst_site: 'inst', inst_att: 'inst' });
-
+Object.assign(NOTICE_GO, { inst_site: 'inst_att', inst_att: 'inst_att_ok' }); 
 // who did what: only this project's team, and only people present that day
-{ const baseSet = setStage; setStage = async function (o) { if (o.dept !== 'installation' || o.val !== 'yes' || !o.pno) return baseSet(o);
-    const team = (await teamOf(o.pno)).filter(t => t.employee_id); if (!team.length) { toast(L('مفيش فريق متعيّن للمشروع — مدير التركيبات يعيّنه الأول', 'No site team assigned — the installation manager assigns it first'), true); return false; }
-    const ppl = await peopleAll(), ids = new Set(team.map(t => String(t.employee_id)));
-    const saved = [S._people, S._peopleAt]; S._people = ppl.filter(p => ids.has(String(p.id))); S._peopleAt = Date.now(); S._wmPno = o.pno;
-    try { return await baseSet(o); } finally { [S._people, S._peopleAt] = saved; S._wmPno = null; } }; }
-{ const baseW = workersModal; workersModal = async function (o) { const r = await baseW(o); if (!r || !S._wmPno) return r;
-    const att = await fetchAll(() => S.sb.from('site_attendance').select('employee_id,present').eq('project_no', S._wmPno).eq('work_date', r.date)).catch(() => []);
-    const here = new Set(att.filter(a => a.present).map(a => String(a.employee_id))), bad = r.workers.filter(w => !here.has(String(w.employee_id)));
-    if (bad.length && !(await confirmBox(`${bad.map(w => w.name).join('، ')}: ${L('مش متسجل حضوره في الموقع يوم', 'not marked present at site on')} ${r.date}. ${L('تكمل؟', 'Continue?')}`))) return null;
-    return r; }; }
 // only the assigned engineer / supervisor records erection on his project
 { const baseI = instProject; instProject = async function (pno, el, tab) { await baseI(pno, el, tab); if (await siteCan(pno)) return;
     $$('.bulk', el).forEach(b => b.remove()); $$('input[data-id]', el).forEach(c => c.remove());
@@ -155,61 +90,7 @@ function sigPad(box) {
   c.onpointerup = c.onpointercancel = () => { drawing = false; };
   return { clear: fit, empty: () => !any, data: () => { const o = document.createElement('canvas'), w = 480, h = Math.round(480 * c.height / c.width); o.width = w; o.height = h; const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.drawImage(c, 0, 0, w, h); return o.toDataURL('image/png'); } };
 }
-const VERIF = { biometric: L('✔ تم التأكيد ببصمة / رمز الجهاز', '✔ Confirmed with device biometrics / passcode'), password: L('✔ تم التأكيد بباسورد الحساب', '✔ Confirmed with the account password') };
-receiveDN = async function (d) {
-  if (d.status === 'received') return printDN(d);
-  if (!(await siteCan(d.project_no))) return toast(L('الاستلام للمهندس أو المشرف المتعيّن على المشروع ده بس', 'Only the engineer / supervisor assigned to this project can receive'), true);
-  const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('dn_id', d.id).order('mark').order('piece_no'));
-  const w = items.reduce((a, i) => a + nz(i.weight_kg), 0);
-  const m = modal({ wide: true, title: `📥 ${L('استلام', 'Receive')} ${d.dn_no} — ${d.project_no}`, body: `
-    <div class="card" style="margin:0 0 10px"><b>DELIVERY NOTE — ${esc(d.dn_no)}</b> — ${esc(d.project_no)} ${esc(pname(d.project_no))}<div class="form-grid ro"><div><label>${L('إلى', 'To')}</label>${esc(d.to_place || '')}</div><div><label>${L('العربية', 'Vehicle')}</label>${esc(d.truck_no || '')} ${esc(d.vehicle_desc || '')}</div>
-      <div><label>${L('السواق', 'Driver')}</label>${esc(d.driver_name || '')} — ${esc(d.driver_iqama || '')} ${esc(d.driver_phone || '')}</div><div><label>${L('الكمية', 'Quantity')}</label>${items.length} ${L('قطعة', 'pcs')} — ${fmt(w / 1000, 3)} t</div></div></div>
-    <p class="muted">${L('علّم على كل قطعة وصلت، وشيل العلامة من الناقصة', 'Tick every piece that arrived; untick missing ones')}</p><label class="chk"><input type="checkbox" id="rv-all" checked> ${L('الكل', 'All')}</label>
-    <div class="tbl-wrap" style="max-height:260px"><table class="grid"><thead><tr><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن', 'Weight')}</th><th>${L('وصل', 'Received')}</th></tr></thead><tbody>
-    ${items.map(i => `<tr><td class="ltr"><b>${esc(i.mark)}</b>-${i.piece_no || 1}</td><td class="ltr">${esc(i.profile || '')}</td><td class="num">${fmt(i.length_mm)}</td><td class="num">${fmt(i.weight_kg, 1)}</td><td><label class="chk"><input type="checkbox" data-rv="${i.id}" checked> ✔</label></td></tr>`).join('')}</tbody></table></div>
-    <div class="field"><label>${L('ملاحظات الاستلام (نواقص / تلفيات)', 'Receipt notes (missing / damaged)')}</label><input id="rv-n"></div>
-    <h3 class="sec">✍ ${L('توقيع المستلم', 'Receiver signature')} — ${esc(ME().full_name || '')}</h3><div class="sig-wrap" id="rv-sig"><canvas></canvas><div class="sig-hint">${L('امضي هنا بصباعك', 'Sign here with your finger')}</div></div>
-    <div style="margin-top:6px"><span class="link" id="rv-clr">${L('امسح التوقيع', 'Clear')}</span></div>
-    <p class="muted">${L('بعد التوقيع التليفون هيطلب بصمتك أو Face ID (أو باسورد حسابك)، والبرنامج هيطلب موقعك الجغرافي — لو رفضت الموقع هيكمل عادي.', 'After signing, the phone asks for your fingerprint / Face ID (or your password); location is requested — optional.')}</p>`,
-    foot: `<button class="btn ghost" id="rv-p">🖨 ${L('الدليفري نوت', 'Delivery note')}</button><button class="btn green" id="rv-ok">✔ ${L('تأكيد الاستلام والتوقيع', 'Confirm receipt and sign')}</button>` });
-  const pad = sigPad($('#rv-sig', m.el)); $('#rv-clr', m.el).onclick = () => pad.clear();
-  $('#rv-all', m.el).onchange = e => $$('[data-rv]', m.el).forEach(c => c.checked = e.target.checked);
-  $('#rv-p', m.el).onclick = () => printDN(d, items);
-  $('#rv-ok', m.el).onclick = async () => {
-    if (pad.empty()) return toast(L('امضي الأول في المربع', 'Sign in the box first'), true);
-    const b = $('#rv-ok', m.el); b.disabled = true;
-    try {
-      let how = await deviceVerify(); if (!how) how = await passwordVerify(); if (!how) { b.disabled = false; return toast(L('لازم تأكيد هويتك علشان الاستلام يتسجل', 'Identity confirmation is required'), true); }
-      const gps = await getGPS(), sign = pad.data(), at = new Date().toISOString();
-      const ok = $$('[data-rv]', m.el).filter(c => c.checked).map(c => Number(c.dataset.rv)), miss = $$('[data-rv]', m.el).filter(c => !c.checked).map(c => Number(c.dataset.rv)), note = $('#rv-n', m.el).value.trim();
-      for (let k = 0; k < ok.length; k += 300) { const { error } = await S.sb.from('fab_items').update({ location: 'site', received: 'yes', updated_at: at }).in('id', ok.slice(k, k + 300)); if (error) throw error; }
-      for (let k = 0; k < miss.length; k += 300) { const { error } = await S.sb.from('fab_items').update({ received: 'missing', updated_at: at }).in('id', miss.slice(k, k + 300)); if (error) throw error; }
-      const team = await teamOf(d.project_no), me = team.find(t => t.profile_id === S.user?.id && t.role !== 'worker');
-      const seal = { status: 'received', recv_by: S.user?.id || null, recv_name: ME().full_name || null, recv_role: me ? TROLE[me.role] : (ROLE_AR[ME().role] || ME().role), recv_at: at, recv_sign: sign, recv_verified: how, recv_lat: gps?.lat ?? null, recv_lng: gps?.lng ?? null, recv_acc: gps?.acc ?? null, notes: [d.notes, note].filter(Boolean).join(' — ') || null };
-      const { data: dn2, error: e3 } = await S.sb.from('delivery_notes').update(seal).eq('id', d.id).select().single(); if (e3) throw e3;
-      const { data: o } = await S.sb.from('project_orders').select('*').eq('project_no', d.project_no).eq('stage', 'installation').eq('status', 'issued').limit(1).maybeSingle();
-      if (o) await S.sb.from('project_orders').update({ status: 'started', started_at: at }).eq('id', o.id);
-      if (d.trip_vehicle_id) { const { data: tv } = await S.sb.from('trip_vehicles').select('vehicle_id').eq('id', d.trip_vehicle_id).maybeSingle(); if (tv?.vehicle_id) await S.sb.from('vehicles').update({ status: 'available' }).eq('id', tv.vehicle_id); }
-      if (d.tr_id) { const { data: rest } = await S.sb.from('delivery_notes').select('id').eq('tr_id', d.tr_id).eq('status', 'issued'); if (!(rest || []).length) await S.sb.from('transport_requests').update({ status: 'delivered', delivered_at: at }).eq('id', d.tr_id); }
-      await logEvent({ pcode: d.project_no }, 'order:installation:received', `${d.dn_no}: ${ok.length} ✔${miss.length ? ' / ' + miss.length + ' missing' : ''} — ${seal.recv_name} (${how}${gps ? ', GPS' : ''})${note ? ' — ' + note : ''}`);
-      await notify(['pm', 'storekeeper', 'dept:installation'], `📥 ${d.dn_no} ${d.project_no}: ${L('اتستلمت في الموقع', 'received at site')} — ${seal.recv_name}${miss.length ? ` — ⚠ ${miss.length} ${L('قطعة ناقصة', 'missing')}` : ''}`, { project_no: d.project_no, kind: 'pm' });
-      m.close(); refreshInbox();
-      const m2 = modal({ title: '✔ ' + L('تم الاستلام والتوقيع', 'Received and signed'), body: `<p>${L('الدليفري نوت اتختم باسمك وتوقيعك', 'The delivery note is sealed with your name and signature')}${gps ? '' : ' — ' + L('من غير موقع جغرافي', 'without location')}.</p>`, foot: `<button class="btn green" id="rv-pdf">🖨 ${L('الدليفري نوت الموقّع PDF', 'Signed delivery note PDF')}</button>` });
-      $('#rv-pdf', m2.el).onclick = () => { m2.close(); printDN(dn2 || { ...d, ...seal }); };
-      go(S.page);
-    } catch (e) { b.disabled = false; fail(e); }
-  };
-};
 // the seal on the delivery note
-{ const baseP = printDN; printDN = async function (dn, items) {
-    if (!dn.recv_sign && !dn.recv_name) return baseP(dn, items);
-    const e = v => esc(v ?? ''), at = dn.recv_at ? new Date(dn.recv_at) : null;
-    const seal = `<div class="recv-seal pg-keep" style="margin-top:8px"><b>RECEIVED AT SITE — تم الاستلام في الموقع</b><table class="qt terms" style="margin-top:4px"><tbody>
-      <tr><td rowspan="5" style="width:230px;text-align:center">${dn.recv_sign ? `<img src="${e(dn.recv_sign)}" alt="signature">` : ''}</td><td class="lbl">NAME الاسم</td><td>${e(dn.recv_name)}</td></tr><tr><td class="lbl">POSITION الوظيفة</td><td>${e(dn.recv_role)}</td></tr>
-      <tr><td class="lbl">DATE / TIME</td><td>${at ? e(at.toLocaleDateString('en-GB') + ' ' + at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })) : ''}</td></tr><tr><td class="lbl">VERIFIED</td><td>${e(VERIF[dn.recv_verified] || '')}</td></tr>
-      <tr><td class="lbl">GPS</td><td>${dn.recv_lat != null ? `${fmt(dn.recv_lat, 6)}, ${fmt(dn.recv_lng, 6)} (±${fmt(dn.recv_acc)} m)` : L('لم يتم مشاركة الموقع', 'location not shared')}</td></tr></tbody></table></div>`;
-    const op = printPages; printPages = (inner, name, opt) => { printPages = op; return op(inner.replace('<div class="dn-sign">', seal + '<div class="dn-sign">'), name.replace('.pdf', ' - SIGNED.pdf'), opt); };
-    try { return await baseP(dn, items); } finally { printPages = op; } }; }
 
 // ======================================================================
 //  alerts in the installation module
@@ -233,6 +114,4 @@ MOD_ALERT_HOOKS.push(async (g, out, q) => {
   if (gp.length) out.push({ txt: `✅ ${gp.length} ${L('يوم حضور في المواقع مستني اعتمادك', 'site attendance days waiting for your approval')}`, btn: L('اعتماد', 'Approve'), fn: () => go('inst_att_ok') });
 });
 
-{ const place = (key, after) => { const e = Object.entries(PAGES), it = e.find(x => x[0] === key); if (!it) return; e.splice(e.indexOf(it), 1); const j = e.findIndex(x => x[0] === after); e.splice(j >= 0 ? j + 1 : e.length, 0, it); for (const k of Object.keys(PAGES)) delete PAGES[k]; e.forEach(([k, v]) => { PAGES[k] = v; }); };
-  place('inst_team', 'inst_work'); place('inst_att', 'inst_team'); place('inst_att_ok', 'inst_att'); }
 Object.assign(EN, { 'فريق المواقع': 'Site teams', 'حضور الموقع': 'Site attendance', 'اعتماد حضور المواقع': 'Approve site attendance' });

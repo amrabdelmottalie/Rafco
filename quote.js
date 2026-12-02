@@ -44,23 +44,6 @@ const QT_BLD = {
   wall_panel: 'Sandwich panel', wall_thk: '0.40', wall_ral: '9003', wall_ins: 'PIR', wall_ins_thk: '50', panel_remarks: ''
 };
 // building description table (RAFCO standard) — [key, label, optional]
-const QB_FIELDS = [
-  ['§', '1) Building Parameters'], ['name', 'Building'], ['frame_type', 'Frame Type'], ['width', 'Width (mm)'], ['width_module', 'Width Module (mm)'],
-  ['frames_types', 'No. of diff. type of Rigid Frames'], ['length', 'Length (mm)'], ['bay_spacing', 'Bay Spacing (mm)'], ['eave_height', 'Eave Height (mm)'],
-  ['roof_slope', 'Roof Slope'], ['min_thk', 'Minimum thickness', 0, 1], ['remarks_params', 'Remarks', 1], ['remarks2', 'Remarks (2)', 1],
-  ['§', '2) Building Loads'], ['dead_load', 'Dead Load (kN/m2)'], ['collateral', 'Collateral Load (kN/m2)'], ['live_load', 'Roof Live Load (kN/m2)'],
-  ['seismic', 'Seismic Base Shear'], ['wind', 'Wind Speed (m/sec)'], ['other_loads', 'Other Loads'], ['loads_remarks', 'Remarks', 1, 1],
-  ['§', '3) Side walls & End walls'], ['few_len', 'FEW Length'], ['few_h', 'FEW Height'], ['few_desc', 'FEW Description'],
-  ['bew_len', 'BEW Length'], ['bew_h', 'BEW Height'], ['bew_desc', 'BEW Description'], ['rsw_len', 'RSW Length'], ['rsw_h', 'RSW Height'], ['rsw_desc', 'RSW Description'],
-  ['lsw_len', 'LSW Length'], ['lsw_h', 'LSW Height'], ['lsw_desc', 'LSW Description'],
-  ['§', '4) Panel and Insulation'], ['roof_panel', 'Roof Type'], ['roof_thk', 'Roof Thk (mm)'], ['roof_ral', 'Roof RAL'], ['roof_ins', 'Roof Insulation'], ['roof_ins_thk', 'Roof Ins. Thk (mm)'],
-  ['wall_panel', 'Wall Type'], ['wall_thk', 'Wall Thk (mm)'], ['wall_ral', 'Wall RAL'], ['wall_ins', 'Wall Insulation'], ['wall_ins_thk', 'Wall Ins. Thk (mm)'], ['panel_remarks', 'Remarks', 1]
-];
-const QT_SUB = {
-  mezz: { t: 'Mezzanine', cols: [['dead', 'Dead Load kN/m2'], ['live', 'Live Load kN/m2'], ['area', 'Area m2'], ['height', 'Height (mm)'], ['loc', 'Location'], ['notes', 'Notes', 1]] },
-  ladders: { t: 'Ladder', cols: [['type', 'Type'], ['qty', 'Qty'], ['height', 'Height (mm)'], ['remark', 'Remark', 1]] },
-  fascia: { t: 'Fascia', cols: [['gl', 'Location / GL'], ['height', 'Height (mm)'], ['length', 'Length (mm)'], ['type', 'Panel Type'], ['thk', 'Thk (mm)'], ['ins', 'Insulation'], ['ins_thk', 'Ins. Thk'], ['eave', 'Eave'], ['cant', 'Cantilever']] }
-};
 const n2 = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const mm = m => (m === null || m === undefined || m === '' || isNaN(Number(m))) ? '' : Math.round(Number(m) * 1000).toLocaleString('en-US') + ' O/O';
 const revS = n => String(n).padStart(2, '0');

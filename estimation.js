@@ -92,25 +92,6 @@ PAGES.estim = { t: 'الاستيميشن والكوتيشن', ico: '∑', r: () 
 { const d = PAGES.design, t = PAGES.detailing; delete PAGES.design; delete PAGES.detailing; Object.assign(PAGES, { design: d, detailing: t }); }
 
 // ---------------- Engineering > Estimation: inbox of orders ----------------
-async function pageEstimList() {
-  const rows = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
-  const box = (st, t, cls) => { const rs = rows.filter(r => st.includes(r.status)); return `<div class="kpi ${cls || ''}" data-st="${st.join(',')}" style="cursor:pointer"><div class="v">${rs.length}</div><div class="l">${t}</div></div>`; };
-  $('#page').innerHTML = `<div class="page-head"><h1>الاستيميشن والكوتيشن</h1><div class="grow"></div><span class="muted">${L('الأوردرات الجديدة بتيجي من المبيعات بس', 'New orders come from Sales only')}</span></div>
-    <div class="kpis">${box(['new'], 'أوردرات جديدة محتاجة تسعير', 'hot')}${box(['estimating'], 'جاري التسعير')}${box(['quote_ready'], 'عروض جاهزة عند السيلز')}
-      ${box(['quoted', 'revised'], 'عروض عند العميل')}${box(['client_approved', 'contract_review', 'won'], 'موافقات / مشاريع')}</div>
-    <div class="filters"><div><label>الحالة</label><select id="es-st"><option value="new,estimating">محتاج تسعير</option><option value="open">المفتوحة</option><option value="">الكل</option></select></div><div><label>بحث</label><input type="search" id="es-q"></div></div>
-    <div id="es-grid"></div>`;
-  const cols = [{ key: 'pcode', label: 'رقم المشروع', f: r => `<b class="ltr">${esc(r.pcode || '')}</b>` }, { key: 'created_by_name', label: 'أنشأه (السيلز)', f: r => esc(r.created_by_name || '') },
-    { key: 'client_name', label: 'العميل' }, { key: 'project_name', label: 'المشروع' }, { key: 'scope', label: 'النطاق' },
-    { key: 'due_date', label: 'موعد التسليم', f: r => `<span class="num ${r.due_date && r.due_date < today() && ['new', 'estimating'].includes(r.status) ? 'neg' : ''}">${esc(r.due_date || '')}</span>` },
-    { key: 'status', label: 'الحالة', f: r => stPill(r.status) + (nz(r.est_proposed) ? ' <span class="pill ret">✨ مقترح RAFCO AI</span>' : '') },
-    { key: 'est_count', label: 'مباني مسعّرة', num: true, sum: true }, { key: 'est_tons', label: 'الوزن t', num: true, sum: true }, { key: 'est_grand', label: 'السعر شامل الضريبة', num: true, sum: true }];
-  const g = grid($('#es-grid'), { cols, rows: [], onRow: r => { S.page = 'estim'; openRfq(r.id, 'est'); } });
-  const f = () => { const st = $('#es-st').value, q = $('#es-q').value.trim().toLowerCase();
-    g.set(rows.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : st.split(',').includes(r.status))) && (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name].some(v => String(v ?? '').toLowerCase().includes(q))))); };
-  $('#es-st').onchange = f; $('#es-q').oninput = f; f();
-  $$('.kpi[data-st]').forEach(k => k.onclick = () => { const o = [...$('#es-st').options].find(x => x.value === k.dataset.st); if (o) $('#es-st').value = k.dataset.st; else { $('#es-st').add(new Option(k.querySelector('.l').textContent, k.dataset.st)); $('#es-st').value = k.dataset.st; } f(); });
-}
 
 // ---------------- the estimate as panels (same cells & formulas as the Excel sheet) ----------------
 // field: [cell, Arabic label, English label (also what RAFCO AI reads), kind] — kind: n number, t text, s select (sheet list), o output
