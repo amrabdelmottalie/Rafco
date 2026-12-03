@@ -18,24 +18,35 @@ const mlLS = { get(k) { try { return JSON.parse(localStorage.getItem(ML_KEY(k)) 
     for (let i = 0; i < tries; i++) { try { return await base(a, body); } catch (e) { last = e; if (!/non-2xx|Failed to fetch|NetworkError|timed? ?out|5\d\d|WORKER|FunctionsFetchError|FunctionsRelayError/i.test(String(e.message || e))) throw e; await new Promise(r => setTimeout(r, 700 * (i + 1))); } }
     throw last; }; }
 
+// 2.19: every opened / fetched message is kept on this computer (IndexedDB) — the second open is instant, even offline
+const mlDB = (() => { let p = null; const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('rafco_mail', 1); r.onupgradeneeded = () => r.result.createObjectStore('b'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('b', mode), st = t.objectStore('b'); const q = fn(st); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return { get: k => tx('readonly', st => st.get(k)).catch(() => null), put: (k, v) => tx('readwrite', st => st.put(v, k)).catch(() => null), keys: () => tx('readonly', st => st.getAllKeys()).catch(() => []) }; })();
+const mlKey = (folder, uid) => `${S.user?.id}|${folder}|${uid}`;
+const mlKeep = (folder, uid, b) => { if (b && (b.html || b.text)) mlDB.put(mlKey(folder, uid), { ...b, _at: Date.now() }); };
+{ const base = mlBody; mlBody = async function (m) {
+    const f = m.folder || ML.folder, k = mlKey(f, m.uid), hit = await mlDB.get(k);
+    if (hit) { if (!m.seen) { mailCall('flag', { folder: f, uid: m.uid, flag: 'seen', on: true }).then(() => mlFolders()).catch(() => {}); m.seen = true; } return { ...hit, folder: f, uid: m.uid }; }
+    const b = await base(m); mlKeep(f, m.uid, b); return b; }; }
+
 // fetch the bodies of the top messages ahead (marks nothing as read)
 const ML_PRE = { busy: false, gen: 0 };
 async function mlPrefetch() {
   if (ML_PRE.busy || !ML.items?.length || !S.user) return; const gen = ++ML_PRE.gen, folder = ML.folder; ML_PRE.busy = true;
   try {
-    const top = ML.items.slice(0, 25).map(m => m.uid);
-    const { data } = await S.sb.from('mail_msgs').select('uid').eq('user_id', S.user.id).eq('folder', folder).in('uid', top).not('atts', 'is', null);
-    const have = new Set((data || []).map(x => x.uid)), need = top.filter(u => !have.has(u));
+    const have = new Set(await mlDB.keys()), need = ML.items.slice(0, 30).map(m => m.uid).filter(u => !have.has(mlKey(folder, u)));
     let k = 0; const worker = async () => { while (k < need.length) { if (gen !== ML_PRE.gen || ML.folder !== folder || S.page !== 'mail') return; const uid = need[k++];
-      try { await mailCall('get', { folder, uid, peek: true }); } catch (e) { return; } } };
-    await Promise.all([worker(), worker()]);
+      try { mlKeep(folder, uid, await mailCall('get', { folder, uid, peek: true })); } catch (e) { return; } } };
+    await Promise.all([worker(), worker(), worker()]);
   } finally { ML_PRE.busy = false; }
 }
 { const base = mlList; mlList = async function (...a) { const r = await base(...a); if (S.page === 'mail') setTimeout(() => mlPrefetch().catch(() => {}), 400); return r; }; }
 // hovering a message gets it ready
 document.addEventListener('mouseover', e => { const d = e.target.closest && e.target.closest('.mi2[data-mu]'); if (!d || d._pf) return; d._pf = true;
-  const uid = Number(d.dataset.mu); setTimeout(async () => { if (!d.matches(':hover')) { d._pf = false; return; }
-    const { data } = await S.sb.from('mail_msgs').select('uid').eq('user_id', S.user.id).eq('folder', ML.folder).eq('uid', uid).not('atts', 'is', null).maybeSingle(); if (!data) mailCall('get', { folder: ML.folder, uid, peek: true }).catch(() => {}); }, 250); });
+  const uid = Number(d.dataset.mu), folder = ML.folder; setTimeout(async () => { if (!d.matches(':hover')) { d._pf = false; return; }
+    if (!(await mlDB.get(mlKey(folder, uid)))) mailCall('get', { folder, uid, peek: true }).then(b => mlKeep(folder, uid, b)).catch(() => {}); }, 250); });
+
+// background pull of new mail: the existing loops (every 90 s outside the mail page, every 60 s on it) — the server also moves new messages to the Drive
 
 // instant search over what is already loaded, then the full search
 document.addEventListener('input', e => { if (e.target.id !== 'ml-q') return; const k = e.target.value.trim().toLowerCase(); if (!k) return;

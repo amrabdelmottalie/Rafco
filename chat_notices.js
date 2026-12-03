@@ -127,4 +127,4 @@ async function mentionPopups() {
 Object.assign(NOTICE_MOD, { variation: 'pm' });
 { const base = startInbox; startInbox = function () { base(); clearInterval(S._mlT);
     const bg = async () => { if (S.page === 'mail' || document.hidden) return; try { const { data } = await S.sb.from('mail_fstate').select('folder').eq('user_id', S.user.id).limit(1); if (!(data || []).length) return; await mailCall('sync', { folder: 'INBOX' }); mlBadge(); } catch (e) { /* not linked / offline */ } };
-    S._mlT = setInterval(bg, 180000); setTimeout(bg, 8000); }; }
+    S._mlT = setInterval(bg, 90000); setTimeout(bg, 8000); }; }

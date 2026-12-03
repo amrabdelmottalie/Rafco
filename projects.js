@@ -208,9 +208,9 @@ function issueOrder(p, stage) {
   const m = modal({ title: `${L('أمر', 'Order')} ${L(STAGES[stage].ar, STAGES[stage].en)} — ${p.project_no}`, body: `<div class="form-grid">
       <div class="field span2"><label>${L('الأمر *', 'Order *')}</label><input id="io-t" class="ltr" value="${esc(ORDER_TITLES[stage] + (blds.length ? ' — ' + blds.join(', ') : ''))}"></div>
       ${['design', 'detailing', 'fabrication'].includes(stage) ? `<div class="field"><label>${L('الفيز (Phase)', 'Phase')}</label><input type="number" min="1" id="io-ph" value="1"><div class="muted" id="io-rv" style="font-size:12px"></div></div>` : ''}
-      <div class="field"><label>${L('المسؤول', 'Assignee')}</label><input id="io-a"></div><div class="field"><label>${L('مطلوب في', 'Due date')}</label><input type="date" id="io-d"></div>
+      <div class="field"><label>${L('مطلوب في', 'Due date')}</label><input type="date" id="io-d"></div>
       <div class="field span2"><label>${L('تعليمات', 'Instructions')}</label><textarea id="io-n" rows="3"></textarea></div></div>
-      <p class="muted">${L('الأمر بيوصل أوتوماتيك لقسم ', 'The order goes automatically to ')}${esc(L(STAGES[stage].ar, STAGES[stage].en))} ${L('بنفس رقم المشروع.', 'with the same project number.')}</p>`,
+      `,
     foot: `<button class="btn green" id="io-ok">${L('إصدار الأمر', 'Issue order')}</button>` });
   if ($('#io-ph', m.el)) S.sb.from('project_orders').select('phase').eq('project_no', p.project_no).eq('stage', stage).neq('status', 'cancelled').then(({ data }) => { const mx = Math.max(0, ...(data || []).map(x => nz(x.phase || 1))); $('#io-ph', m.el).value = mx + 1; });
   if ($('#io-ph', m.el) && ['design', 'detailing'].includes(stage)) { const hint = async () => { const ph = Math.max(1, Math.round(nz($('#io-ph', m.el).value) || 1));
@@ -220,7 +220,7 @@ function issueOrder(p, stage) {
   $('#io-ok', m.el).onclick = async () => {
     const t = $('#io-t', m.el).value.trim(); if (!t) return toast(L('اكتب الأمر', 'Write the order'), true);
     const phase = $('#io-ph', m.el) ? Math.max(1, Math.round(nz($('#io-ph', m.el).value) || 1)) : null;
-    const { data: od, error } = await S.sb.from('project_orders').insert({ project_no: p.project_no, stage, title: t, assignee: $('#io-a', m.el).value.trim() || null, due_date: $('#io-d', m.el).value || null,
+    const { data: od, error } = await S.sb.from('project_orders').insert({ project_no: p.project_no, stage, title: t, assignee: null, due_date: $('#io-d', m.el).value || null,
       notes: $('#io-n', m.el).value.trim() || null, issued_name: S.profile.full_name, phase }).select().single();
     if (error) return fail(error);
     if (['design', 'detailing'].includes(stage)) {   // a new order on a phase that already has work = the next revision of that phase (round 3, note 3)

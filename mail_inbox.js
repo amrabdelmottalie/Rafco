@@ -161,7 +161,7 @@ function mlDraw() {
 }
 async function mlBody(m) {
   const { data: c } = await S.sb.from('mail_msgs').select('*').eq('user_id', S.user.id).eq('folder', m.folder || ML.folder).eq('uid', m.uid).maybeSingle();
-  if (c && (c.body_html || c.body_text) && c.atts) { if (!c.seen) { mailCall('flag', { folder: c.folder, uid: c.uid, flag: 'seen', on: true }).then(mlFolders).catch(() => {}); c.seen = true; }
+  if (c && (c.body_html || (c.body_text && !c.body_drive)) && c.atts) {   // 2.19: an archived message (body_drive) comes whole from the Drive via 'get' if (!c.seen) { mailCall('flag', { folder: c.folder, uid: c.uid, flag: 'seen', on: true }).then(mlFolders).catch(() => {}); c.seen = true; }
     return { ...c, html: c.body_html, text: c.body_text, attachments: c.atts || [], from: [{ name: c.from_name, address: c.from_addr }], to: c.to_list || [], cc: c.cc_list || [], references: c.refs }; }
   const g = await mailCall('get', { folder: m.folder || ML.folder, uid: m.uid }); mlFolders(); return { ...g, folder: m.folder || ML.folder, uid: m.uid, subject: g.subject, mid: g.mid };
 }

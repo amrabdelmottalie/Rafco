@@ -295,7 +295,12 @@ const folderInput = (attrs = '') => `<input type="file" webkitdirectory director
       foot.insertAdjacentHTML('afterbegin', `<button class="btn ghost" id="jt-back">↺ ${L('رجّع العداد (لسه مخلصتش)', 'Resume the timer (not finished)')}</button>`);
       // folder pickers for model / drawings / other files
       DET_FOLDER.forEach(k => { const i = $(`[data-up="${k}"]`, bg); if (i) { i.setAttribute('webkitdirectory', ''); i.setAttribute('directory', ''); i.removeAttribute('accept'); const lb = i.closest('.field')?.querySelector('label'); if (lb) lb.textContent = { model: 'Tekla Model (' + L('فولدر', 'folder') + ')', drawings: 'Drawings (' + L('فولدر', 'folder') + ')', reports: 'Other Files — DXF, IFC, reports… (' + L('فولدر', 'folder') + ')' }[k]; } });
-      const sub = $(`[data-up="submission"]`, bg); if (sub) { sub.setAttribute('webkitdirectory', ''); sub.closest('.field')?.querySelector('label')?.insertAdjacentHTML('beforeend', ` (${L('فولدر', 'folder')})`); }
+      // 2.19: design files — a whole folder (sub-folders kept) AND/OR separate files, side by side
+      const sub = $(`[data-up="submission"]`, bg); if (sub) { sub.setAttribute('webkitdirectory', ''); sub.removeAttribute('multiple');
+        const fld = sub.closest('.field'), lb = fld?.querySelector('label'); if (lb) lb.textContent = L('ملفات التصميم (رسومات، Calc note…) — فولدر كامل أو ملفات', 'Design files (drawings, calc note…) — a whole folder or files');
+        sub.insertAdjacentHTML('beforebegin', `<div class="muted" style="font-size:12px">📁 ${L('فولدر', 'Folder')}</div>`);
+        sub.insertAdjacentHTML('afterend', `<div class="muted" style="font-size:12px;margin-top:6px">📄 ${L('ملفات', 'Files')}</div><input type="file" data-up="submission" data-up2="1" multiple>`);
+        const f2 = $('[data-up2]', fld); if (f2) f2.onchange = () => {}; }
       // submit: hours automatic (no typing), weight check first
       const sb = $('#oj-sub', foot); if (sb) { const nb = sb.cloneNode(true); sb.replaceWith(nb);
         nb.onclick = async () => {
