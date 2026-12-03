@@ -76,7 +76,7 @@ PAGES.ceo_revert = { t: 'تراجع وتعديل (CEO)', ico: '⟲', r: () => pa
   openByCode = async function (it) { const [, , , kind, x] = it;
     if (kind === 'notice') { const { data: n } = await S.sb.from('notices').select('*').eq('id', x).maybeSingle();
       await S.sb.from('notices').update({ done: true, done_by_name: myName(), done_at: new Date().toISOString() }).eq('id', x);
-      refreshInbox(); const pg = NOTICE_GO[n?.kind]; if (pg && PAGES[pg]) return go(pg); if (n?.project_no && S.projects.some(p => p.project_no === n.project_no)) return openProject(n.project_no); return go('inbox'); }
+      refreshInbox(); let pg = NOTICE_GO[n?.kind]; if (typeof pg === 'function') pg = pg(n); if (pg && PAGES[pg]) return go(pg); if (n?.project_no && S.projects.some(p => p.project_no === n.project_no)) return openProject(n.project_no); return go('inbox'); }
     if (kind === 'activate') { const { data } = await S.sb.from('profiles').select('*').eq('id', x).maybeSingle(); return data && activateUser(data); }
     if (kind === 'users') return go('users');
     return ob(it); };

@@ -80,7 +80,7 @@ async function pagePartners() {
     const rows = cl.filter(c => !have.has(c.name.toLowerCase())).map(c => ({ name: c.name, kind: 'customer', client_id: c.id, phone: c.phone, email: c.email, address: c.address }))
       .concat(sp.filter(s => !have.has(String(s.name).toLowerCase())).map(s => ({ name: s.name, kind: 'vendor', supplier_id: s.id, vat_no: s.vat_no || null, phone: s.phone || null, address: s.address || null })));
     if (!rows.length) return toast(L('مفيش جديد', 'Nothing new'));
-    const { error } = await S.sb.from('acc_partners').insert(rows); if (error) return fail(error); toast(rows.length + ' ✔'); go('acc_partners');
+    const { error } = await S.sb.from('acc_partners').insert(rows); if (error) return fail(error); toast(rows.length + ' ✔'); go('acc_pdata');
   };
 }
 async function pageAccReports() {
@@ -142,12 +142,12 @@ async function pageCostCentres() {
     fetchAll(() => S.sb.from('work_hours').select('project_no,hours,employee_id,person_id')).catch(() => []), fetchAll(() => S.sb.from('employees').select('id,salary,profile_id')).catch(() => [])]);
   const rate = h => { const e = emps.find(x => (h.employee_id && x.id === h.employee_id) || (h.person_id && x.profile_id === h.person_id)); return e ? nz(e.salary) / HOURS_MONTH : 0; };
   const T = id => ACC.accs.find(a => a.id === id)?.type || '';
-  const codes = [...new Set([...ls.map(l => l.project_no), ...pos.map(p => p.project_no), ...hrs.map(h => h.project_no)].filter(Boolean))].sort();
+  const codes = [...new Set([...ls.map(l => l.project_no), ...pos.map(p => p.project_no), ...hrs.map(h => h.project_no)].filter(Boolean))].filter(c => S.projMap[c] !== undefined).sort();   // 2.16: projects only — RFQ numbers are in "before award"
   const rows = codes.map(c => { const L1 = ls.filter(l => l.project_no === c);
     const rev = L1.filter(l => isIncome(T(l.account_id))).reduce((a, l) => a + nz(l.credit) - nz(l.debit), 0), cost = L1.filter(l => isExpense(T(l.account_id))).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
     const po = pos.filter(p => p.project_no === c && p.status !== 'cancelled'), lab = hrs.filter(h => h.project_no === c).reduce((a, h) => a + nz(h.hours) * rate(h), 0);
     return { c, name: pname(c), rev, cost, po: po.reduce((a, p) => a + nz(p.total), 0), poInv: po.reduce((a, p) => a + nz(p.invoice_amount), 0), nPo: po.length, lab, profit: rev - cost - lab }; });
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('مراكز التكلفة — المشاريع', 'Cost centres — projects')}</h1></div><div id="cc-g"></div>
+  $('#page').innerHTML = `<div class="page-head"><h1>${L('مراكز التكلفة', 'Cost centres')}</h1></div>${ccTabs('proj')}<div id="cc-g"></div>
     <p class="muted">${L('الإيراد والتكلفة من القيود المرحّلة على المشروع، أوامر الشراء وفواتيرها من المشتريات، والعمالة من ساعات البروجكت كنترول × تكلفة الساعة.', 'Revenue and cost from posted entries tagged with the project, POs and their invoices from procurement, labour from Project Control hours × hourly cost.')}</p>`;
   grid($('#cc-g'), { rows, footer: true, onRow: r => ccDetail(r.c), cols: [{ key: 'c', label: L('المشروع', 'Project'), f: r => `<b class="ltr">${esc(r.c)}</b> ${esc(r.name)}` }, { key: 'rev', label: L('الإيراد', 'Revenue'), num: true, sum: true },
     { key: 'cost', label: L('التكاليف المرحّلة', 'Posted costs'), num: true, sum: true }, { key: 'nPo', label: L('أوامر شراء', 'POs'), num: true }, { key: 'po', label: L('قيمة أوامر الشراء', 'PO value'), num: true, sum: true },
@@ -164,7 +164,11 @@ async function ccDetail(code) {
 }
 
 // ── from acc2.js ──
-function editPartner(p) {
+// 2.16: what the tax invoice needs and is still empty
+function partnerMissing(p) { const out = []; if (!p) return out;
+  const need = [['vat_no', L('الرقم الضريبي', 'VAT no.')], ['street', L('الشارع', 'street')], ['district', L('الحي', 'district')], ['city', L('المدينة', 'city')], ['building_no', L('رقم المبنى', 'building no.')], ['postal_code', L('الرمز البريدي', 'postal code')]];
+  need.forEach(([k, t]) => { if (!String(p[k] ?? '').trim()) out.push(t); }); return out; }
+function editPartner(p, after) {
   const f = (k, lb, sp) => `<div class="field ${sp ? 'span2' : ''}"><label>${lb}</label><input id="pp-${k}" value="${esc(p?.[k] ?? '')}"></div>`;
   const m = modal({ wide: true, title: p ? p.name : L('شريك جديد', 'New partner'), body: `<div class="form-grid">${f('name', L('الاسم (English)', 'Name (English)'), 1)}${f('name_ar', L('الاسم بالعربي', 'Name (Arabic)'), 1)}
       <div class="field"><label>${L('النوع', 'Type')}</label><select id="pp-kind"><option value="customer">${L('عميل', 'Customer')}</option><option value="vendor" ${p?.kind === 'vendor' ? 'selected' : ''}>${L('مورد', 'Vendor')}</option><option value="both" ${p?.kind === 'both' ? 'selected' : ''}>${L('الاتنين', 'Both')}</option></select></div>
@@ -177,7 +181,7 @@ function editPartner(p) {
     row.kind = $('#pp-kind', m.el).value; row.payment_days = $('#pp-payment_days', m.el).value ? Number($('#pp-payment_days', m.el).value) : null;
     if (!row.name) return toast(L('الاسم مطلوب', 'Name is required'), true);
     if (row.vat_no && !/^3\d{13}3$/.test(row.vat_no)) toast(L('تنبيه: الرقم الضريبي السعودي 15 رقم يبدأ وينتهي بـ 3', 'Note: a Saudi VAT number is 15 digits starting and ending with 3'), true);
-    const { error } = p ? await S.sb.from('acc_partners').update(row).eq('id', p.id) : await S.sb.from('acc_partners').insert(row); if (error) return fail(error); m.close(); await accLoad(); go(S.page);
+    const { error } = p ? await S.sb.from('acc_partners').update(row).eq('id', p.id) : await S.sb.from('acc_partners').insert(row); if (error) return fail(error); m.close(); await accLoad(); if (after) { after(); toast(L('اتحفظ ✔ — وبقى عند المبيعات كمان', 'Saved ✔ — Sales sees it too')); } else go(S.page);
   };
 }
 async function partnerData() {
@@ -198,19 +202,23 @@ async function pageAccounts(kind) {
     const pp = pos.filter(x => x.supplier_id && x.supplier_id === p.supplier_id), poTot = pp.reduce((a, x) => a + nz(x.total), 0);
     const billed = mvs.filter(m => m.partner_id === p.id && m.move_type === 'in_invoice' && m.po_id).reduce((a, m) => a + nz(m.amount_total), 0);
     return { p, name: p.name, bal, over, soon, inv, ret, poTot, notBilled: Math.max(0, poTot - billed), terms: [...new Set(pp.map(x => x.payment_terms).filter(Boolean))].join(' / ') }; })
-    .filter(r => r.bal || r.inv || r.poTot || r.ret);
+    ;
+  const allRows = rows; S._paOnly = S._paOnly || {};   // 2.16: every customer / vendor is listed; a filter shows only those with a balance
+  const onlyBal = !!S._paOnly[kind]; if (onlyBal) { const keep = allRows.filter(r => Math.abs(r.bal) > 0.009 || r.over); allRows.length = 0; allRows.push(...keep); }
   $('#page').innerHTML = `<div class="page-head"><h1>${sale ? L('حسابات العملاء', 'Customer accounts') : L('حسابات الموردين', 'Vendor accounts')}</h1><div class="grow"></div>
-      <button class="btn ghost" id="pa-all">${L('كل العملاء والموردين', 'All partners')}</button></div>
+      <select id="pa-f" class="btn ghost" style="padding:6px"><option value="all">${sale ? L('كل العملاء', 'All customers') : L('كل الموردين', 'All vendors')} (${parts.length})</option><option value="bal" ${onlyBal ? 'selected' : ''}>${L('بس اللي عليهم رصيد', 'Only with a balance')}</option></select>
+      </div>
     <div class="kpis"><div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.bal, 0))}</div><div class="l">${sale ? L('إجمالي المستحق من العملاء', 'Total receivable') : L('إجمالي المستحق للموردين', 'Total payable')}</div></div>
       <div class="kpi"><div class="v num neg">${money(rows.reduce((a, r) => a + r.over, 0))}</div><div class="l">${L('متأخر عن الاستحقاق', 'Overdue')}</div></div>
       <div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.soon, 0))}</div><div class="l">${L('مستحق خلال 30 يوم', 'Due within 30 days')}</div></div>
       ${sale ? `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.ret, 0))}</div><div class="l">${L('ضمان أعمال محتجز', 'Retention held')}</div></div>` : `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.notBilled, 0))}</div><div class="l">${L('أوامر شراء لسه ما اتفوترتش', 'PO value not yet billed')}</div></div>`}</div>
     <div id="pa-g"></div>`;
-  grid($('#pa-g'), { rows, footer: true, onRow: r => partnerStatement(r.p, kind), cols: [{ key: 'name', label: sale ? L('العميل', 'Customer') : L('المورد', 'Vendor'), f: r => `<b>${esc(r.name)}</b>` },
+  grid($('#pa-g'), { rows, footer: true, onRow: r => partnerStatement(r.p, kind), cols: [{ key: 'name', label: sale ? L('العميل', 'Customer') : L('المورد', 'Vendor'), f: r => `<b>${esc(r.name)}</b>${partnerMissing(r.p).length ? ` <span class="pill warn" data-pfix="${r.p.id}" title="${esc(partnerMissing(r.p).join('، '))}">⚠ ${L('بيانات ناقصة', 'data missing')}</span>` : ''}` },
     { key: 'inv', label: L('إجمالي الفواتير', 'Invoiced'), num: true, sum: true }, ...(sale ? [{ key: 'ret', label: L('ضمان أعمال', 'Retention'), num: true, sum: true }] : [{ key: 'poTot', label: L('أوامر الشراء', 'POs'), num: true, sum: true }, { key: 'terms', label: L('شروط الدفع', 'Terms') }]),
     { key: 'bal', label: L('الرصيد المستحق', 'Balance due'), num: true, sum: true, f: r => `<b class="num">${money(r.bal)}</b>` }, { key: 'over', label: L('متأخر', 'Overdue'), num: true, sum: true, f: r => r.over ? `<b class="num neg">${money(r.over)}</b>` : '' },
     { key: 'soon', label: L('خلال 30 يوم', 'Next 30 days'), num: true, sum: true }] });
-  $('#pa-all').onclick = () => go('acc_partners');
+  $$('[data-pfix]').forEach(x => x.onclick = e => { e.stopPropagation(); editPartner(ACC.partners.find(p => p.id === Number(x.dataset.pfix)), () => pageAccounts(kind)); });
+  $('#pa-f').onchange = e => { S._paOnly[kind] = e.target.value === 'bal'; pageAccounts(kind); };
 }
 const PS_ST = { draft: L('مسودة', 'Draft'), submitted: L('عند المدير للاعتماد', 'With the CEO for approval'), approved: L('معتمد', 'Approved'), partial: L('معتمد جزئياً', 'Partly approved'), rejected: L('مرفوض', 'Rejected'), paid: L('اتصرف', 'Paid') };
 const PS_CLS = { draft: 'gray', submitted: 'ret', approved: 'in', partial: 'ret', rejected: 'out', paid: 'gray' };

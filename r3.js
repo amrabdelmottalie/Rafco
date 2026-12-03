@@ -351,8 +351,8 @@ window.onInvoicePosted = async function (mv) {
     const { data: rf } = pj?.rfq_id ? await S.sb.from('rfqs').select('created_by,created_by_name').eq('id', pj.rfq_id).maybeSingle() : { data: null };
     const d = new Date(mv.move_date || today()), due = new Date(d); due.setDate(due.getDate() + 30);
     const ptn = (window.ACC?.partners || []).find(x => x.id === mv.partner_id)?.name || null;
-    await S.sb.from('collections').insert({ move_id: mv.id, inv_no: mv.name, project_no: mv.project_no, partner_name: ptn, inv_date: d.toISOString().slice(0, 10), amount: Math.round((nz(mv.amount_total) - nz(mv.retention) - nz(mv.advance)) * 100) / 100,
-      due_date: due.toISOString().slice(0, 10), sales_id: rf?.created_by || null, sales_name: rf?.created_by_name || null, owner: rf?.created_by ? 'sales' : 'accounts', status: 'open' });
+    await S.sb.from('collections').insert({ move_id: mv.id, inv_no: mv.name, project_no: mv.project_no, partner_name: ptn, inv_date: d.toYMD(), amount: Math.round((nz(mv.amount_total) - nz(mv.retention) - nz(mv.advance)) * 100) / 100,
+      due_date: due.toYMD(), sales_id: rf?.created_by || null, sales_name: rf?.created_by_name || null, owner: rf?.created_by ? 'sales' : 'accounts', status: 'open' });
   } catch (e) { console.error(e); }
 };
 const daysLeft = c => Math.ceil((new Date(c.due_date).getTime() - new Date(today()).getTime()) / 86400000);
@@ -381,9 +381,9 @@ function barChart(series, labels, { unit = 't', h = 200 } = {}) {   // grouped b
 }
 function hbars(rows, unit = '') { const mx = Math.max(0.0001, ...rows.map(r => r.v));
   return `<div class="hbars">${rows.map((r, i) => `<div class="hb"><span class="hb-l">${esc(r.label)}</span><span class="hb-t"><i style="width:${r.v / mx * 100}%;background:${r.color || DCOL[i % DCOL.length]}"></i></span><b class="num">${fmt(r.v, r.v < 10 ? 2 : 0)} ${unit}</b>${r.note ? ` <span class="muted">${esc(r.note)}</span>` : ''}</div>`).join('')}</div>`; }
-const dayList = (f, t) => { const out = []; for (let d = new Date(f); d <= new Date(t); d.setDate(d.getDate() + 1)) out.push(d.toISOString().slice(0, 10)); return out; };
+const dayList = (f, t) => { const out = []; for (let d = new Date(f); d <= new Date(t); d.setDate(d.getDate() + 1)) out.push(d.toYMD()); return out; };
 async function pageProdDash(dept = 'fabrication') {
-  const F = (S._pd = S._pd || {})[dept] = S._pd[dept] || { from: (d => { d.setDate(d.getDate() - 29); return d.toISOString().slice(0, 10); })(new Date()), to: today(), p: '', role: '' };
+  const F = (S._pd = S._pd || {})[dept] = S._pd[dept] || { from: (d => { d.setDate(d.getDate() - 29); return d.toYMD(); })(new Date()), to: today(), p: '', role: '' };
   const fab = dept === 'fabrication', STG = fab ? [...FAB_ST, ['ready', 'Ready for shipping', 'جاهز للشحن']] : INST_ST;
   const [items, work] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('approved', true).in('kind', fab ? ['assembly'] : ['assembly', 'sheet'])),
     fetchAll(() => S.sb.from('stage_work').select('*').eq('dept', dept).gte('work_date', F.from).lte('work_date', F.to)).catch(() => [])]);
@@ -421,7 +421,7 @@ async function pageProdDash(dept = 'fabrication') {
   if ($('#pd-r')) { $('#pd-r').onchange = drawP; drawP(); }
   const re = () => pageProdDash(dept);
   $('#pd-p').onchange = e => { F.p = e.target.value; re(); }; $('#pd-f').onchange = e => { F.from = e.target.value; re(); }; $('#pd-t').onchange = e => { F.to = e.target.value; re(); };
-  $$('[data-rg]').forEach(b => b.onclick = () => { const d = new Date(); F.to = today(); if (b.dataset.rg === 'm') F.from = today().slice(0, 8) + '01'; else if (b.dataset.rg === 'y') F.from = today().slice(0, 5) + '01-01'; else { d.setDate(d.getDate() - Number(b.dataset.rg) + 1); F.from = d.toISOString().slice(0, 10); } re(); });
+  $$('[data-rg]').forEach(b => b.onclick = () => { const d = new Date(); F.to = today(); if (b.dataset.rg === 'm') F.from = today().slice(0, 8) + '01'; else if (b.dataset.rg === 'y') F.from = today().slice(0, 5) + '01-01'; else { d.setDate(d.getDate() - Number(b.dataset.rg) + 1); F.from = d.toYMD(); } re(); });
 }
 PAGES.fab_dash = { t: 'لوحة التصنيع', ico: '📊', r: () => pageProdDash('fabrication'), g: 'fab' };
 PAGES.inst_dash = { t: 'لوحة التركيب', ico: '📊', r: () => pageProdDash('installation'), g: 'inst' };

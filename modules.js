@@ -34,13 +34,13 @@ function buildNav() {
   let html = item('home', PAGES.home) + (PAGES.inbox ? item('inbox', PAGES.inbox) : '');
   if (MODULES[g]) {
     html += `<div class="nav-group" style="border-inline-start:3px solid ${MODULES[g].color}">${L(MODULES[g].ar, MODULES[g].en)}</div>`;
-    html += Object.entries(PAGES).filter(([, q]) => q.g === g && (!q.admin || can.admin())).map(([k, q]) => item(k, q)).join('');
+    html += Object.entries(PAGES).filter(([, q]) => q.g === g && !q.sub && (!q.admin || can.admin())).map(([k, q]) => item(k, q)).join('');
   }
   if (can.admin()) html += `<div class="nav-group">${L('الإدارة', 'Admin')}</div>` + Object.entries(PAGES).filter(([, q]) => q.g === 'admin').map(([k, q]) => item(k, q)).join('');
   $('#nav-links').innerHTML = html;
   $$('#nav-links a').forEach(a => a.onclick = () => go(a.dataset.p));
   // Order 6: the module's sections as tabs at the top of the main screen
-  const sub = MODULES[g] ? Object.entries(PAGES).filter(([, q]) => q.g === g && (!q.admin || can.admin())) : g === 'admin' ? Object.entries(PAGES).filter(([, q]) => q.g === 'admin') : [];
+  const sub = MODULES[g] ? Object.entries(PAGES).filter(([, q]) => q.g === g && !q.sub && (!q.admin || can.admin())) : g === 'admin' ? Object.entries(PAGES).filter(([, q]) => q.g === 'admin') : [];
   const mt = $('#mtabs');
   if (mt) {
     mt.innerHTML = sub.length > 1 ? `<div class="mtabs" style="--c:${MODULES[g]?.color || '#334155'}"><span class="mt-mod">${MODULES[g] ? MODULES[g].ico + ' ' + L(MODULES[g].ar, MODULES[g].en) : L('الإدارة', 'Admin')}</span>${sub.map(([k, q]) => `<a data-mt="${k}" class="${k === S.page ? 'active' : ''}"><span class="ico">${q.ico}</span> ${q.t}</a>`).join('')}</div>` : '';
@@ -199,7 +199,7 @@ const PATTERNS = [
 ];
 function tr(text) {
   const t = text.trim(); if (!t || !AR_RE.test(t)) return null;
-  const m = t.match(/^([+−↩✔→\s]*)(.*?)(\s*\*)?$/);
+  const m = t.match(/^([^\p{L}\p{N}]*)(.*?)(\s*\*)?$/u);
   const core = m[2].replace(/\s*\((\d+)\)$/, ''), cnt = (m[2].match(/\s*\((\d+)\)$/) || [''])[0];
   for (const [re, rep] of PATTERNS) if (re.test(t)) return text.replace(t, t.replace(re, rep));
   let en = EN[core] || EN[m[2]];

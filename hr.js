@@ -36,7 +36,7 @@ function editVehicle(v) {
     try { const lf = $('#v-lf', m.el).files[0], rf = $('#v-rf', m.el).files[0];
       if (lf) await attachFiles('HR', 'hr', [lf], { job_id: -data.id, kind: 'license' }); if (rf) await attachFiles('HR', 'hr', [rf], { job_id: -data.id, kind: 'registration' }); } catch (x) { fail(x); }
     m.close(); go('hr_vehicles'); };
-  if (v) $('#v-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف المركبة؟', 'Delete vehicle?')))) return; await S.sb.from('vehicles').delete().eq('id', v.id); m.close(); go('hr_vehicles'); };
+  if (v) { const b = $('#v-del', m.el); b.textContent = v.active === false ? L('▶ تشغيل تاني', '▶ Reactivate') : L('⏸ إيقاف', '⏸ Deactivate'); b.onclick = async () => { const on = v.active === false; if (!on && !(await confirmBox(L('إيقاف المركبة؟ تاريخها كله بيفضل.', 'Deactivate the vehicle? Its history stays.')))) return; const { error } = await S.sb.from('vehicles').update({ active: on }).eq('id', v.id); if (error) return fail(error); m.close(); go('hr_vehicles'); }; }
 }
 Object.assign(KIND_AR, { iqama: L('إقامة / جواز', 'Iqama / passport'), license: L('رخصة', 'License'), registration: L('استمارة', 'Registration') });
 Object.assign(PAGES, { hr_emps: { t: 'الموظفين', ico: '👤', r: () => pageEmployees(), g: 'hr' }, hr_housing: { t: 'المساكن', ico: '🏠', r: () => pageHousing(), g: 'hr' }, hr_vehicles: { t: 'المركبات', ico: '🚗', r: () => pageVehicles(), g: 'hr' } });

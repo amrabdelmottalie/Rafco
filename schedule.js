@@ -36,10 +36,10 @@ async function pcActuals(code) {
   return A;
 }
 async function outputChart(el, dept, days = 30, pno = null) {
-  const from = new Date(); from.setDate(from.getDate() - days + 1); const f0 = from.toISOString().slice(0, 10);
+  const from = new Date(); from.setDate(from.getDate() - days + 1); const f0 = from.toYMD();
   let q = S.sb.from('work_logs').select('log_date,project_no,weight_kg,hours').eq('dept', dept).gte('log_date', f0); if (pno) q = q.eq('project_no', pno);
   const logs = await fetchAll(() => q).catch(() => []);
-  const dates = []; for (let d = new Date(f0); d <= new Date(today()); d.setDate(d.getDate() + 1)) dates.push(d.toISOString().slice(0, 10));
+  const dates = []; for (let d = new Date(f0); d <= new Date(today()); d.setDate(d.getDate() + 1)) dates.push(d.toYMD());
   const projs = [...new Set(logs.map(l => l.project_no))].sort(), COL = ['#1f3160', '#c8102e', '#2a9d8f', '#e9a03b', '#6d4c9f', '#3d7ea6', '#8a5a44', '#5b8c3a'];
   const by = {}; logs.forEach(l => { const k = l.log_date + '|' + l.project_no; by[k] = (by[k] || 0) + nz(l.weight_kg) / 1000; });
   const tot = d => projs.reduce((a, p) => a + (by[d + '|' + p] || 0), 0), mx = Math.max(0.5, ...dates.map(tot));

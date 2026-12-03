@@ -6,7 +6,7 @@
 // ── from procurement.js ──
 const PO_ST = { draft: 'مسودة — للاعتماد', approved: 'معتمد', sent: 'مُرسل للمورد', partial: 'استلام جزئي', received: 'تم الاستلام', closed: 'مغلق', cancelled: 'ملغي' };
 const PO_UNITS = ['pcs', 'kg', 't', 'm', 'm2', 'LS', 'set', 'roll'];
-const supplierOptions = sel => '<option value=""></option>' + (S.suppliers || []).map(s => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+const supplierOptions = sel => '<option value=""></option>' + (S.suppliers || []).filter(s => s.active !== false || String(s.id) === String(sel)).map(s => `<option value="${s.id}" ${String(s.id) === String(sel) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
 function poCols() {
   return [
     { key: 'po_no', label: 'رقم أمر الشراء', f: p => `<b class="ltr">${esc(p.po_no)}</b>` },
@@ -47,15 +47,15 @@ async function pagePOs() {
   filter();
 }
 const SUP_FIELDS = [['name', 'اسم المورد (English) *'], ['name_ar', 'اسم المورد بالعربي'], ['category', 'التصنيف (حديد، بويات، مسامير…)'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'],
-  ['city', 'المدينة'], ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['payment_terms', 'شروط الدفع'], ['notes', 'ملاحظات']];
+  ['city', 'المدينة'], ['street', 'الشارع'], ['district', 'الحي'], ['building_no', 'رقم المبنى'], ['postal_code', 'الرمز البريدي'], ['additional_no', 'الرقم الإضافي'], ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['payment_terms', 'شروط الدفع'], ['notes', 'ملاحظات']];
 async function pageSuppliers() {
   await reloadSuppliers();
   const pos = await fetchAll(() => S.sb.from('v_pos').select('supplier_id,status,total'));
   const st = {}; pos.filter(p => !['draft', 'cancelled'].includes(p.status)).forEach(p => { const s = st[p.supplier_id] = st[p.supplier_id] || { n: 0, spend: 0 }; s.n++; s.spend += nz(p.total); });
-  const rows = S.suppliers.map(s => ({ ...s, ...(st[s.id] || { n: 0, spend: 0 }) }));
+  const rows = S.suppliers.map(s => ({ ...s, ...(st[s.id] || { n: 0, spend: 0 }) })).sort((a, b) => (a.active === false) - (b.active === false));
   $('#page').innerHTML = `<div class="page-head"><h1>الموردين</h1><div class="grow"></div>${can.proc() ? '<button class="btn green" id="s-new">+ مورد</button>' : ''}<button class="btn ghost" id="s-xl">تصدير Excel</button></div>
     <div class="filters"><div><label>بحث</label><input type="search" id="s-q"></div></div><div id="s-grid"></div>`;
-  const cols = [{ key: 'name', label: 'المورد' }, { key: 'name_ar', label: 'بالعربي' }, { key: 'category', label: 'التصنيف' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
+  const cols = [{ key: 'name', label: 'المورد', f: r => `${esc(r.name)}${r.active === false ? ` <span class="pill gray">${L('موقوف', 'inactive')}</span>` : ''}` }, { key: 'name_ar', label: 'بالعربي' }, { key: 'category', label: 'التصنيف' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
     { key: 'phone', label: 'الجوال', f: s => `<span class="ltr">${esc(s.phone || '')}</span>` }, { key: 'vat_no', label: 'الرقم الضريبي' }, { key: 'payment_terms', label: 'شروط الدفع' },
     { key: 'n', label: 'أوامر الشراء (عدد)', num: true, sum: true }, { key: 'spend', label: 'قيمة المشتريات', num: true, sum: true }];
   const g = grid($('#s-grid'), { cols, rows, onRow: s => can.proc() && editSupplier(s, () => go('suppliers')), sortKey: 'name' });
@@ -73,11 +73,10 @@ function editSupplier(s, after) {
     const res = s ? await S.sb.from('suppliers').update(d).eq('id', s.id).select().single() : await S.sb.from('suppliers').insert(d).select().single();
     if (res.error) return fail(res.error); m.close(); toast('تم الحفظ'); after && after(res.data);
   };
-  if (s && can.admin()) $('#sp-del', m.el).onclick = async () => {
-    if (!(await confirmBox('حذف المورد؟'))) return;
-    const { error } = await S.sb.from('suppliers').delete().eq('id', s.id); if (error) return fail(error.code === '23503' ? 'لا يمكن الحذف: المورد له أوامر شراء' : error);
-    m.close(); go('suppliers');
-  };
+  // 2.17: a supplier is stopped, not deleted — his POs, bills and history stay; he can be started again
+  if (s && can.admin()) { const b = $('#sp-del', m.el); b.textContent = s.active === false ? L('▶ تشغيل تاني', '▶ Reactivate') : L('⏸ إيقاف', '⏸ Deactivate'); b.className = s.active === false ? 'btn green' : 'btn ghost';
+    b.onclick = async () => { const on = s.active === false; if (!on && !(await confirmBox(L('إيقاف المورد؟ مش هيظهر في الاختيارات، وكل حركاته القديمة بتفضل زي ما هي.', 'Deactivate the supplier? He no longer shows in the pick lists; all his history stays.')))) return;
+      const { error } = await S.sb.from('suppliers').update({ active: on }).eq('id', s.id); if (error) return fail(error); await reloadSuppliers(); m.close(); go('suppliers'); }; }
 }
 
 // ── from purch.js ──

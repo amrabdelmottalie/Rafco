@@ -354,6 +354,7 @@ function dispatchDN(pno, items, after) {
   $('#dn-ok', m.el).onclick = async () => {
     const v = id => $('#' + id, m.el).value.trim() || null;
     if (!v('dn-dr') || !v('dn-tr')) return toast(L('اكتب اسم السواق ورقم التريلا', 'Driver name and truck no. are required'), true);
+    if (!(await mySign())) return;
     const { data: no } = await S.sb.rpc('next_dn_no');
     const { data: dn, error } = await S.sb.from('delivery_notes').insert({ dn_no: no || (Date.now() + ''), project_no: pno, to_place: v('dn-to'), po_ref: v('dn-po'), driver_name: v('dn-dr'), driver_iqama: v('dn-iq'), truck_no: v('dn-tr'), driver_phone: v('dn-ph'), notes: v('dn-n'), status: 'issued' }).select().single();
     if (error) return fail(error);
@@ -616,7 +617,7 @@ async function rentalReceive(p, pr, cat) {
     foot: `<button class="btn green" id="rr-ok">✔ ${L('تأكيد الاستلام', 'Confirm receipt')}</button>` });
   $('#rr-ok', m.el).onclick = async () => { const g = id => $('#' + id, m.el)?.value.trim() || null; if (!g('rr-n')) return toast(L('كمّل البيانات', 'Complete the data'), true);
     try { await S.sb.from('purchase_orders').update({ received_at: new Date().toISOString(), received_by_name: myName() }).eq('id', p.id);
-      if (cat === 'apartment') { const months = { monthly: 1, quarterly: 3, semi: 6, annual: 12 }; let end = g('rr-e'); if (!end && sp.months) { const d = new Date(g('rr-s')); d.setMonth(d.getMonth() + Number(sp.months)); d.setDate(d.getDate() - 1); end = d.toISOString().slice(0, 10); }
+      if (cat === 'apartment') { const months = { monthly: 1, quarterly: 3, semi: 6, annual: 12 }; let end = g('rr-e'); if (!end && sp.months) { const d = new Date(g('rr-s')); d.setMonth(d.getMonth() + Number(sp.months)); d.setDate(d.getDate() - 1); end = d.toYMD(); }
         const { data: h, error } = await S.sb.from('housings').insert({ name: g('rr-n'), kind: 'apartment', address: g('rr-a'), capacity: Number(g('rr-c')) || null, landlord: p.supplier_name || null, rent: nz(p.total) / Math.max(1, nz(sp.months) || 1), pay_every: sp.pay_every || 'monthly', lease_start: g('rr-s'), lease_end: end, po_id: p.id, project_no: p.project_no, active: true }).select().single(); if (error) throw error;
         const f = $('#rr-f', m.el).files[0]; if (f) await attachFiles('HR', 'hr', [f], { kind: 'lease', job_id: -1000000 - h.id });
         await notify('hr', `🏠 ${L('شقة جديدة اتأجرت للمشروع', 'New apartment rented for project')} ${p.project_no}: ${h.name} — ${L('سكّن الناس فيها', 'house the people')}`, { project_no: p.project_no, kind: 'hr' }); }

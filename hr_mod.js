@@ -25,7 +25,7 @@ function editHousing(h, residents) {
   $('#h-ok', m.el).onclick = async () => { const row = { name: $('#h-n', m.el).value.trim(), kind: $('#h-k', m.el).value, capacity: Number($('#h-c', m.el).value) || null, address: $('#h-a', m.el).value.trim() || null, notes: $('#h-x', m.el).value.trim() || null };
     if (!row.name) return toast(L('الاسم مطلوب', 'Name required'), true);
     const { error } = h ? await S.sb.from('housings').update(row).eq('id', h.id) : await S.sb.from('housings').insert(row); if (error) return fail(error); m.close(); go('hr_housing'); };
-  if (h) $('#h-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف المسكن؟', 'Delete housing?')))) return; const { error } = await S.sb.from('housings').delete().eq('id', h.id); if (error) return fail(error); m.close(); go('hr_housing'); };
+  if (h) { const b = $('#h-del', m.el); b.textContent = h.active === false ? L('▶ تشغيل تاني', '▶ Reactivate') : L('⏸ إيقاف', '⏸ Deactivate'); b.onclick = async () => { const on = h.active === false; if (!on && !(await confirmBox(L('إيقاف المسكن؟ تاريخه كله بيفضل.', 'Deactivate the housing? Its history stays.')))) return; const { error } = await S.sb.from('housings').update({ active: on }).eq('id', h.id); if (error) return fail(error); m.close(); go('hr_housing'); }; }
 }
 
 // ── from r3.js ──
@@ -39,7 +39,7 @@ async function pageHrPerf(dept = 'sales') {
       <div><label>&nbsp;</label><div><button class="btn ghost sm" data-hr="m">${L('الشهر ده', 'This month')}</button> <button class="btn ghost sm" data-hr="q">${L('آخر 3 شهور', 'Last 3 months')}</button> <button class="btn ghost sm" data-hr="y">${L('السنة دي', 'This year')}</button></div></div></div><div id="hp-b"><div class="muted">…</div></div>`;
   $$('[data-hp]').forEach(a => a.onclick = () => pageHrPerf(a.dataset.hp));
   $('#hp-f').onchange = e => { F.from = e.target.value; pageHrPerf(dept); }; $('#hp-t').onchange = e => { F.to = e.target.value; pageHrPerf(dept); };
-  $$('[data-hr]').forEach(b => b.onclick = () => { F.to = today(); const d = new Date(); if (b.dataset.hr === 'm') F.from = today().slice(0, 8) + '01'; else if (b.dataset.hr === 'y') F.from = today().slice(0, 5) + '01-01'; else { d.setMonth(d.getMonth() - 3); F.from = d.toISOString().slice(0, 10); } pageHrPerf(dept); });
+  $$('[data-hr]').forEach(b => b.onclick = () => { F.to = today(); const d = new Date(); if (b.dataset.hr === 'm') F.from = today().slice(0, 8) + '01'; else if (b.dataset.hr === 'y') F.from = today().slice(0, 5) + '01-01'; else { d.setMonth(d.getMonth() - 3); F.from = d.toYMD(); } pageHrPerf(dept); });
   const B = $('#hp-b'), inR = v => { const s = String(v || '').slice(0, 10); return s && s >= F.from && s <= F.to; };
   const q = async fn => { try { return await fn(); } catch (e) { return []; } };
   if (dept === 'sales') {
@@ -269,7 +269,7 @@ function tMin(v) {
   const s = String(v).trim(); if (!s) return null; const m = s.match(/^(\d{1,2})[:.](\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 const mm2t = n => n == null ? '' : `${String(Math.floor(n / 60) % 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
-function dateOf(v) { if (typeof v === 'number' && v > 30000) { const d = new Date(Math.round((v - 25569) * 864e5)); return d.toISOString().slice(0, 10); }
+function dateOf(v) { if (typeof v === 'number' && v > 30000) { const d = new Date(Math.round((v - 25569) * 864e5)); return d.toYMD(); }
   const s = String(v || '').trim(), m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; const m2 = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m2 ? m2[0] : null; }
 function parseAttendance(raw) {   // → [{emp_no, name, day, in, out, note}]
   const H = (raw[0] || []).map(x => String(x || '').trim().toLowerCase()); const ix = k => H.findIndex(h => h.startsWith(k));
@@ -359,10 +359,10 @@ async function absenceScan(recs) {
 }
 async function absenceScanDaily() {
   const ppl = (await peopleAll()).filter(p => p.emp_type === 'daily' && p.active !== false && !p.terminated_at); if (!ppl.length) return;
-  const from = new Date(); from.setDate(from.getDate() - 30); const ws = await fetchAll(() => S.sb.from('stage_work').select('employee_id,work_date').gte('work_date', from.toISOString().slice(0, 10))).catch(() => []);
+  const from = new Date(); from.setDate(from.getDate() - 30); const ws = await fetchAll(() => S.sb.from('stage_work').select('employee_id,work_date').gte('work_date', from.toYMD())).catch(() => []);
   const cases = await fetchAll(() => S.sb.from('absence_cases').select('employee_id,from_date,status')).catch(() => []);
   for (const p of ppl) { const last = ws.filter(w => w.employee_id === p.id).map(w => w.work_date).sort().pop(); if (!last) continue; const gap = -daysTo(last);
-    if (gap >= 6 && !cases.some(c => c.employee_id === p.id && c.from_date > last)) { const d = new Date(last); d.setDate(d.getDate() + 1); const fd = d.toISOString().slice(0, 10);
+    if (gap >= 6 && !cases.some(c => c.employee_id === p.id && c.from_date > last)) { const d = new Date(last); d.setDate(d.getDate() + 1); const fd = d.toYMD();
       const { error } = await S.sb.from('absence_cases').insert({ employee_id: p.id, from_date: fd, days: gap - 1, source: 'task_logs', status: 'open' });
       if (!error) await notify('hr', `🚫 ${p.name}: ${L('مش ظاهر في أي شغل من', 'no recorded work since')} ${last} (${gap - 1} ${L('يوم', 'days')})`, { kind: 'hr_abs' }); } }
 }

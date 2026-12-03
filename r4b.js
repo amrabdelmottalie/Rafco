@@ -76,7 +76,7 @@ addProjTab('qa', () => '🧪 QA/QC', (el, code) => qaPanel(el, code));
 const MC_ST = { working: [L('شغالة', 'Working'), 'in'], down: [L('عطلانة', 'Broken down'), 'out'], repair: [L('في الصيانة', 'Under repair'), 'ret'], stopped: [L('متوقفة', 'Stopped'), 'gray'] };
 const MC_LOG = { preventive: L('صيانة دورية', 'Preventive'), repair: L('إصلاح', 'Repair'), breakdown: L('عطل', 'Breakdown'), inspection: L('فحص', 'Inspection') };
 const mntCan = () => ['maintenance', 'admin'].includes(ME().role);
-const addDays = (d, n) => { if (!d || !n) return null; const x = new Date(d); x.setDate(x.getDate() + Number(n)); return x.toISOString().slice(0, 10); };
+const addDays = (d, n) => { if (!d || !n) return null; const x = new Date(d); x.setDate(x.getDate() + Number(n)); return x.toYMD(); };
 const dueCls = d => !d ? 'gray' : d < today() ? 'out' : daysTo(d) <= 7 ? 'ret' : 'in';
 async function nextCode(prefix, table) { let data = null; try { ({ data } = await S.sb.rpc('next_code', { p_prefix: prefix, p_table: table })); } catch (e) { data = null; }
   if (data && /^[A-Z]+-\d+$/.test(data)) return data;

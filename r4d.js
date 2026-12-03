@@ -39,7 +39,7 @@ async function pagePayroll() {
 }
 async function buildPayroll(mon, ex) {
   const [emps, att] = await Promise.all([fetchAll(() => S.sb.from('employees').select('*').in('emp_type', ['staff', 'monthly'])), fetchAll(() => S.sb.from('attendance_days').select('*').eq('month', mon)).catch(() => [])]);
-  const m0 = mon + '-01', m1 = new Date(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)), 0).toISOString().slice(0, 10);
+  const m0 = mon + '-01', m1 = new Date(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)), 0).toYMD();
   const live = emps.filter(e => (e.active || (e.terminated_at && e.terminated_at >= m0)) && (!startOf(e) || startOf(e) <= m1) && (!e.end_date || e.end_date >= m0));
   const lines = live.map(e => { const a = att.filter(r => r.employee_id === e.id), s = startOf(e), t = e.terminated_at || e.end_date;
     const from = s && s > m0 ? s : m0, to = t && t < m1 ? t : m1, days = Math.min(30, Math.round((new Date(to) - new Date(from)) / 864e5) + 1), f = days >= 28 ? 1 : days / 30;

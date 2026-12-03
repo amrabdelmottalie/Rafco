@@ -8,7 +8,7 @@ const EXP_KIND = { vehicle: ['عربية / نقل', 'Vehicle'], machine: ['ما�
 const expKind = k => L((EXP_KIND[k] || [k, k])[0], (EXP_KIND[k] || [k, k])[1]);
 const BASIS = { trips: ['النقلات / الكيلومترات', 'trips / km'], tons: ['الأطنان المصنعة', 'tons fabricated'], hours: ['ساعات العامل', 'worker hours'], value: ['قيمة الشغل', 'value of work'], direct: ['مباشر على المشروع', 'direct to project'] };
 const basisName = k => L((BASIS[k] || [k, k])[0], (BASIS[k] || [k, k])[1]);
-const monthRange = m => { const f = m + '-01', d = new Date(f); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1).toISOString().slice(0, 10); return [f, t]; };
+const monthRange = m => { const f = m + '-01', d = new Date(f); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1).toYMD(); return [f, t]; };
 const hav = (a, b, c, d) => { const R = 6371, r = x => x * Math.PI / 180; const x = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
 
 // the basis for one month: { project_no: qty }
@@ -239,7 +239,7 @@ PAGES.pc_alloc = { t: 'المصروفات غير المباشرة وتوزيعه
 PAGES.pc_ceo = { t: 'ملخص التكاليف للإدارة', ico: '📈', r: () => pageCcSummary(), g: 'pc' };
 PAGES.pc_fuel = { t: 'وقود الدريس', ico: '⛽', r: () => pageFuel(), g: 'pc' };
 PAGES.fleet_fuel = { t: 'وقود الدريس', ico: '⛽', r: () => pageFuel(), g: 'fleet' };
-Object.assign(NOTICE_GO, { cc_sum: 'pc_ceo', cc_alloc: 'pc_alloc', cust: 'cust_my' });
+Object.assign(NOTICE_GO, { cc_new: 'acc_cc', cc_sum: 'pc_ceo', cc_alloc: 'pc_alloc', cust: n => String(n.target || '').startsWith('user:') || !['accountant', 'admin'].includes(S.profile?.role) ? 'cust_my' : 'cust_all' });
 MOD_ALERT_HOOKS.push(async (g, out, q) => {
   if (g !== 'pc') return;
   if (ccAcc()) { const n = await q(() => fetchAll(() => S.sb.from('expense_items').select('id').eq('status', 'proposed'))); if ((n || []).length) out.push({ txt: `🔀 <b>${n.length}</b> ${L('مصروف غير مباشر توزيعه مستني اعتمادك', 'non-project expenses with an allocation awaiting your approval')}`, btn: L('افتح', 'Open'), fn: () => go('pc_alloc') }); }

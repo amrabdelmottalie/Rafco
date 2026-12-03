@@ -8,12 +8,41 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nz = v => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? 0 : Number(v));
+// 2.17: money is kept to the halala (2 decimals) at every step — line, VAT and totals — so the printed figures always add up
+const hal = v => Math.round((Number(v) || 0) * 100 + (Number(v) >= 0 ? 1e-7 : -1e-7)) / 100;
 function fmt(v, d = 2) {
   if (v === null || v === undefined || v === '') return '';
   const n = Number(v); if (!isFinite(n)) return esc(v);
   return n.toLocaleString('en-US', { maximumFractionDigits: d });
 }
-const today = () => new Date().toISOString().slice(0, 10);
+// 2.16: dates are Riyadh local days, not UTC (after 9 PM UTC the day was wrong)
+Object.defineProperty(Date.prototype, 'toYMD', { value: function () { return this.getFullYear() + '-' + String(this.getMonth() + 1).padStart(2, '0') + '-' + String(this.getDate()).padStart(2, '0'); } });
+// 2.16: one-press guard — any button whose click handler goes to the server is locked until it finishes
+(() => {
+  const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick');
+  if (!d || !d.set) return;
+  Object.defineProperty(HTMLElement.prototype, 'onclick', {
+    configurable: true, enumerable: d.enumerable,
+    get() { return this._ocOrig !== undefined ? this._ocOrig : d.get.call(this); },
+    set(fn) {
+      this._ocOrig = fn;
+      if (typeof fn !== 'function' || !(this.tagName === 'BUTTON' || (this.classList && this.classList.contains('btn')))) return d.set.call(this, fn);
+      const el = this;
+      d.set.call(this, function (ev) {
+        if (el._busy) { ev && ev.preventDefault && ev.preventDefault(); return false; }
+        const r = fn.call(this, ev);
+        if (!r || typeof r.then !== 'function') return r;
+        el._busy = true; const wasDis = el.disabled; el.disabled = true;
+        const t = setTimeout(() => el.classList.add('busy'), 300);
+        const safety = setTimeout(done, 60000);
+        function done() { clearTimeout(t); clearTimeout(safety); if (!el._busy) return; el._busy = false; el.classList.remove('busy'); el.disabled = wasDis; }
+        r.then(done, e => { done(); throw e; });
+        return r;
+      });
+    }
+  });
+})();
+const today = () => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch (e) { return new Date().toYMD(); } };
 const ROLE_AR = { admin: 'مدير', sales: 'مبيعات', procurement: 'مشتريات', storekeeper: 'أمين مخزن', engineering: 'هندسة', viewer: 'مشاهد (الإدارة)', pending: 'بانتظار الموافقة' };
 const VOUCHERS = ['اضافه', 'صرف', 'ارتجاع', 'دليفرى', 'رصيد بدايه', 'LAZER', 'جديد'];
 
@@ -33,17 +62,40 @@ function toast(msg, err = false) {
   const t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : ''; clearTimeout(t._h);
   t._h = setTimeout(() => t.classList.add('hidden'), err ? 6000 : 3000);
 }
-function fail(e) { console.error(e); toast('خطأ: ' + (e?.message || e), true); }
+// 2.16: clear error messages instead of raw technical text
+function errText(e) {
+  const m = String(e?.message || e?.error_description || e?.error || e || ''), en = typeof LANG !== 'undefined' && LANG === 'en', T = (a, b) => en ? b : a;
+  if (/Failed to fetch|NetworkError|network request failed|Load failed|ERR_INTERNET|ERR_NETWORK|timeout|timed out/i.test(m)) return T('النت فاصل أو بطيء — اتأكد من الاتصال وجرّب تاني', 'No or slow internet — check the connection and try again');
+  if (/non-2xx|Edge Function/i.test(m)) return T('السيرفر ما ردّش صح — جرّب تاني بعد شوية', 'The server did not answer properly — try again shortly');
+  if (/duplicate key|unique constraint|23505/i.test(m)) return T('الرقم أو البيان ده متسجل قبل كده', 'This number or record already exists');
+  if (/row-level security|permission denied|42501|not allowed/i.test(m)) return T('مالكش صلاحية تعمل الحركة دي', 'You do not have permission for this');
+  if (/JWT expired|invalid JWT|refresh token|not authenticated/i.test(m)) return T('الجلسة خلصت — اقفل البرنامج وافتحه تاني', 'Your session expired — close and reopen the app');
+  if (/violates foreign key|23503/i.test(m)) return T('البيان ده مرتبط بحاجات تانية ومينفعش يتغير/يتمسح', 'This record is linked to other data and cannot be changed/deleted');
+  if (/violates not-null|23502/i.test(m)) return T('فيه خانة مطلوبة فاضية', 'A required field is empty');
+  if (/violates check constraint|23514/i.test(m)) return T('فيه قيمة مش مسموحة في البيانات', 'A value is not allowed');
+  if (/payload too large|413|request entity/i.test(m)) return T('الملف كبير جداً', 'The file is too large');
+  return m;
+}
+// 2.17: two people editing the same thing — before saving, check nobody saved it after I opened it
+async function editGuard(table, id, loadedAt) {
+  if (!id || !loadedAt) return true;
+  try { const { data } = await S.sb.from(table).select('updated_at').eq('id', id).maybeSingle();
+    if (data?.updated_at && new Date(data.updated_at) - new Date(loadedAt) > 1500)
+      return await confirmBox(L(`حد تاني حفظ تعديل على ده الساعة ${new Date(data.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} بعد ما انت فتحته. لو حفظت هتكتب فوق تعديله. تحفظ برضه؟ (أو اقفل وافتح تاني تشوف تعديله)`,
+        `Someone else saved a change to this at ${new Date(data.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}, after you opened it. Saving will overwrite it. Save anyway? (or close and reopen to see it)`));
+  } catch (e) { /* no check possible — save as before */ }
+  return true;
+}
+function fail(e) { console.error(e); toast((typeof LANG !== 'undefined' && LANG === 'en' ? 'Error: ' : 'خطأ: ') + errText(e), true); }
 
 // Supabase returns max 1000 rows per request → page through
+// 2.18: big tables come in pages of 1000 — after the first page the next ones are asked 4 at a time (much faster on large data)
 async function fetchAll(build, page = 1000) {
-  let out = [], from = 0;
-  for (;;) {
-    const { data, error } = await build().range(from, from + page - 1);
-    if (error) throw error;
-    out = out.concat(data);
-    if (data.length < page) return out;
-    from += page;
+  const first = await build().range(0, page - 1); if (first.error) throw first.error;
+  const out = first.data || []; if (out.length < page) return out;
+  for (let from = page; ; from += page * 4) {
+    const rs = await Promise.all([0, 1, 2, 3].map(k => build().range(from + k * page, from + (k + 1) * page - 1)));
+    for (const r of rs) { if (r.error) throw r.error; for (const x of r.data || []) out.push(x); if ((r.data || []).length < page) return out; }
   }
 }
 
@@ -304,7 +356,7 @@ async function pageMoves() {
       ${can.edit() ? `<button class="btn green" id="b-new-in">+ سند إضافة</button><button class="btn red" id="b-new-out">− سند صرف</button><button class="btn ghost" id="b-new-ret">↩ سند ارتجاع</button>` : ''}
       <button class="btn ghost" id="b-xl">تصدير Excel</button></div>
     <div class="filters">
-      <div><label>من تاريخ</label><input type="date" id="m-from" value="${d0.toISOString().slice(0, 10)}"></div>
+      <div><label>من تاريخ</label><input type="date" id="m-from" value="${d0.toYMD()}"></div>
       <div><label>إلى تاريخ</label><input type="date" id="m-to"></div>
       <div><label>المشروع</label><select id="m-proj">${projOptions()}</select></div>
       <div><label>النوع</label><select id="m-type">${typeOptions()}</select></div>

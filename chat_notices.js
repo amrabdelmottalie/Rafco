@@ -16,6 +16,7 @@ const NOTICE_MOD = { qa: 'qa', mnt: 'mnt', fleet: 'fleet', hr_abs: 'hr', hr: 'hr
 Object.assign(NOTICE_MOD, { fab_ship: 'fab', store_ship: 'store', inst_ship: 'inst' });
 async function modAlerts() {
   const g = PAGES[S.page]?.g, page = $('#page'); if (!g || !page) return; $$('.malerts', page).forEach(x => x.remove());
+  const tok = S._maTok = {};   // 2.16: two quick calls showed every banner twice — only the latest call draws
   const q = async fn => { try { return await fn(); } catch (e) { return []; } }, out = [];
   const st = { fab: isProd() ? ['requested'] : [], store: isStore() ? ['prod_ok'] : [], fleet: isFleet() ? ['store_ok', 'fleet'] : [] }[g] || [];
   if (st.length) { const trs = await q(() => fetchAll(() => S.sb.from('transport_requests').select('id,tr_no,project_no,status,item_ids,weight_kg,destination,needed_date,vehicle_plan,vtype').in('status', st).order('id')));
@@ -24,7 +25,8 @@ async function modAlerts() {
   if ((g === 'hr' && (can.hr() || isCEO())) || (g === 'fleet' && isFleet())) { const ex = (await q(() => collectExpiries())).filter(x => (g === 'hr' ? x.area === 'hr' : x.area === 'fleet') && x.days <= 30);
     if (ex.length) out.push({ txt: `🪪 <b>${ex.length}</b> ${L('وثيقة منتهية أو بتنتهي خلال 30 يوم', 'documents expired or expiring within 30 days')} — ${ex.slice(0, 3).map(x => esc(`${x.who}: ${x.doc}`)).join('، ')}${ex.length > 3 ? '…' : ''}`, btn: L('التفاصيل', 'Details'), fn: () => go(g === 'hr' ? 'hr_alerts' : 'fleet_alerts'), cls: 'warn' }); }
   for (const h of MOD_ALERT_HOOKS) { try { await h(g, out, q); } catch (e) { console.warn(e); } }
-  if (!out.length || !$('#page') || PAGES[S.page]?.g !== g) return;
+  if (tok !== S._maTok || !out.length || !$('#page') || PAGES[S.page]?.g !== g) return;
+  $$('.malerts', page).forEach(x => x.remove());
   page.insertAdjacentHTML('afterbegin', `<div class="malerts">${out.map((a, i) => `<div class="malert ${a.cls || ''}"><div>${a.txt}</div><button class="btn sm ${a.cls ? 'ghost' : 'green'}" data-ma="${i}">${a.btn}</button></div>`).join('')}</div>`);
   $$('[data-ma]', page).forEach(b => b.onclick = () => out[Number(b.dataset.ma)].fn());
 }
@@ -77,8 +79,10 @@ Object.assign(NOTICE_MOD, { subcon: 'proc', subcon_pay: 'proc' });
 // ── from r13.js ──
 const ROLE_MOD = { hr: 'hr', accountant: 'acc', procurement: 'proc', storekeeper: 'store', installation: 'inst', fabrication: 'fab', pm: 'pm', sales: 'sales', engineering: 'eng', fleet: 'fleet', maintenance: 'mnt', qa: 'qa' };
 const DEPT_MOD = { design: 'eng', detailing: 'eng', qa: 'qa', fleet: 'fleet', maintenance: 'mnt', procurement: 'proc', store: 'store', installation: 'inst', fabrication: 'fab', accounts: 'acc', hr: 'hr', sales: 'sales', pm: 'pm' };
+const NOTICE_KIND_FIRST = { cc_new: 'acc', cust: 'cust', cc_sum: 'pc', cc_alloc: 'pc', cc_budget: 'pc' };
 function noticeMod(n) {
   const t = String(n.target || '');
+  if (NOTICE_KIND_FIRST[n.kind]) return NOTICE_KIND_FIRST[n.kind];   // 2.16: these always open their own module
   if (t.startsWith('dept:') && DEPT_MOD[t.slice(5)]) return DEPT_MOD[t.slice(5)];
   if (ROLE_MOD[t]) return ROLE_MOD[t];
   return NOTICE_MOD[n.kind] || 'pm';

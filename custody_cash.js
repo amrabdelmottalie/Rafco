@@ -26,13 +26,14 @@ async function custLines(ids) { return ids.length ? fetchAll(() => S.sb.from('ca
 async function custRefs() {
   if (!S._custRefs || Date.now() - S._custRefs.at > 120000) {
     const [veh, mac] = await Promise.all([fetchAll(() => S.sb.from('vehicles').select('id,plate,code,make_model').order('plate')).catch(() => []), fetchAll(() => S.sb.from('machines').select('id,code,name').order('name')).catch(() => [])]);
-    S._custRefs = { veh, mac, at: Date.now() };
+    const [ccs, rfq] = await Promise.all([ccCentres(true).catch(() => []), fetchAll(() => S.sb.from('v_rfqs').select('pcode,project_name,status').not('status', 'in', '(won,lost,cancelled)')).catch(() => [])]);
+    S._custRefs = { veh, mac, ccs: ccs.filter(c => c.status === 'active'), rfq: rfq.filter(r => r.pcode && S.projMap[r.pcode] === undefined), at: Date.now() };
   }
   return S._custRefs;
 }
 const custTarget = (l, R) => l.target_kind === 'project' ? `<b class="ltr">${esc(l.project_no || '')}</b> ${esc(pname(l.project_no))}`
   : l.target_kind === 'vehicle' ? `🚚 ${esc((R.veh.find(v => v.id === l.vehicle_id) || {}).plate || '')}` : l.target_kind === 'machine' ? `⚙ ${esc((R.mac.find(v => v.id === l.machine_id) || {}).name || '')}`
-  : `🏢 ${esc(L((CUST_DEPTS.find(d => d[0] === l.dept) || [, l.dept, l.dept])[1], (CUST_DEPTS.find(d => d[0] === l.dept) || [, , l.dept])[2]))}`;
+  : `🏢 ${esc(ccName((CC_LIST || []).find(c => c.code === l.dept)) || L((CUST_DEPTS.find(d => d[0] === l.dept) || [, l.dept, l.dept])[1], (CUST_DEPTS.find(d => d[0] === l.dept) || [, , l.dept])[2]))}`;
 const custCC = l => l.target_kind === 'vehicle' ? 'vehicle:' + l.vehicle_id : l.target_kind === 'machine' ? 'machine:' + l.machine_id : l.target_kind === 'dept' ? 'dept:' + l.dept : null;
 
 // ---------- holder: my custody ----------
@@ -75,11 +76,12 @@ async function custLineForm(c, l, done) {
     <div class="field"><label>${L('المبلغ SAR (قبل الضريبة)', 'Amount SAR (before VAT)')} *</label><input type="number" step="0.01" id="cl-a" value="${esc(x.amount ?? '')}"></div>
     <div class="field"><label>${L('الضريبة SAR', 'VAT SAR')}</label><input type="number" step="0.01" id="cl-v" value="${esc(x.vat ?? '')}" placeholder="0"></div>
     <div class="field"><label>${L('النوع', 'Type')}</label><select id="cl-t">${Object.keys(CUST_TYPES).map(k => `<option value="${k}" ${x.exp_type === k ? 'selected' : ''}>${esc(custType(k))}</option>`).join('')}</select></div>
-    <div class="field"><label>${L('على حساب', 'Charged to')}</label><select id="cl-k">${[['project', L('مشروع', 'Project')], ['vehicle', L('عربية', 'Vehicle')], ['machine', L('ماكينة', 'Machine')], ['dept', L('قسم (غير مباشر)', 'Department (overhead)')]].map(([k, t]) => `<option value="${k}" ${x.target_kind === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="field span2" data-t="project"><label>${L('المشروع', 'Project')}</label><select id="cl-p">${projOptions(x.project_no || '', false)}</select></div>
+    <div class="field"><label>${L('على حساب', 'Charged to')}</label><select id="cl-k">${[['project', L('مشروع', 'Project')], ['vehicle', L('عربية', 'Vehicle')], ['machine', L('ماكينة', 'Machine')], ['dept', L('مركز تكلفة غير مباشر', 'Indirect cost centre')]].map(([k, t]) => `<option value="${k}" ${x.target_kind === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="field span2" data-t="project"><label>${L('المشروع', 'Project')}</label><select id="cl-p">${projOptions(x.project_no || '', false)}${R.rfq?.length ? `<optgroup label="${L('قبل الترسية — على رقم الطلب', 'Before award — on the RFQ number')}">${R.rfq.map(r => `<option value="${esc(r.pcode)}" ${x.project_no === r.pcode ? 'selected' : ''}>${esc(r.pcode)} — ${esc(r.project_name || '')}</option>`).join('')}</optgroup>` : ''}</select></div>
     <div class="field span2" data-t="vehicle"><label>${L('العربية', 'Vehicle')}</label><select id="cl-veh"><option value=""></option>${R.veh.map(v => `<option value="${v.id}" ${x.vehicle_id === v.id ? 'selected' : ''}>${esc(v.plate || v.code)} ${esc(v.make_model || '')}</option>`).join('')}</select></div>
     <div class="field span2" data-t="machine"><label>${L('الماكينة', 'Machine')}</label><select id="cl-mac"><option value=""></option>${R.mac.map(v => `<option value="${v.id}" ${x.machine_id === v.id ? 'selected' : ''}>${esc(v.code || '')} ${esc(v.name)}</option>`).join('')}</select></div>
-    <div class="field span2" data-t="dept"><label>${L('القسم', 'Department')}</label><select id="cl-dep">${CUST_DEPTS.map(d => `<option value="${d[0]}" ${x.dept === d[0] ? 'selected' : ''}>${L(d[1], d[2])}</option>`).join('')}</select></div>
+    <div class="field span2" data-t="dept"><label>${L('مركز التكلفة', 'Cost centre')}</label><select id="cl-dep">${R.ccs?.length ? Object.entries(CC_TYPES).map(([k, t]) => `<optgroup label="${L(t[0], t[1])}">${R.ccs.filter(c => c.ctype === k).map(c => `<option value="${esc(c.code)}" ${x.dept === c.code ? 'selected' : ''}>${esc(ccName(c))}</option>`).join('')}</optgroup>`).join('')
+      : CUST_DEPTS.map(d => `<option value="${d[0]}" ${x.dept === d[0] ? 'selected' : ''}>${L(d[1], d[2])}</option>`).join('')}</select></div>
     <div class="field"><label>${L('المحل / المورد', 'Shop / vendor')}</label><input id="cl-vn" value="${esc(x.vendor || '')}"></div>
     <div class="field span2"><label>${L('البيان', 'Description')}</label><input id="cl-n" value="${esc(x.descr || '')}"></div>
     <div class="field span2"><label>📷 ${L('صورة الفاتورة', 'Invoice photo')} ${x.photo_path ? '✔' : ''}</label><input type="file" id="cl-f" accept="image/*,application/pdf" capture="environment"><div id="cl-pv" class="qc-thumbs"></div></div></div>`,

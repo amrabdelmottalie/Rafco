@@ -3,7 +3,7 @@
    hours on which piece) → daily progress, tons per day, labour cost against the budget. */
 'use strict';
 // 9 h × 6 days (Friday off)
-const addWorkDays = (a, n) => { const d = new Date(a); let k = 1; while (k < n) { d.setDate(d.getDate() + 1); if (d.getDay() !== 5) k++; } return d.toISOString().slice(0, 10); };
+const addWorkDays = (a, n) => { const d = new Date(a); let k = 1; while (k < n) { d.setDate(d.getDate() + 1); if (d.getDay() !== 5) k++; } return d.toYMD(); };
 const SCH_STAGES = ['design', 'detailing', 'procurement', 'fabrication', 'installation'];
 const stName = s => L(STAGES[s].ar, STAGES[s].en);
 

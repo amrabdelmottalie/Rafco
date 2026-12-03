@@ -14,7 +14,7 @@ async function pageSalesDash() {
   const wonYr = rows.filter(r => r.status === 'won' && String(r.received_date || r.created_at).startsWith(yr));
   const lostYr = rows.filter(r => r.status === 'lost' && String(r.received_date || r.created_at).startsWith(yr));
   const rate = wonYr.length + lostYr.length ? Math.round(wonYr.length * 100 / (wonYr.length + lostYr.length)) : 0;
-  const due = open.filter(r => r.due_date && r.due_date <= new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)).sort((a, b) => a.due_date.localeCompare(b.due_date));
+  const due = open.filter(r => r.due_date && r.due_date <= new Date(Date.now() + 7 * 864e5).toYMD()).sort((a, b) => a.due_date.localeCompare(b.due_date));
   const byEng = {};
   rows.forEach(r => { const k = r.engineer || '—'; const e = byEng[k] = byEng[k] || { engineer: k, total: 0, open: 0, quoted: 0, won: 0, won_val: 0 };
     e.total++; if (OPEN_ST.includes(r.status)) { e.open++; e.quoted += nz(r.last_total); } if (r.status === 'won') { e.won++; e.won_val += nz(r.last_total); } });
@@ -83,16 +83,16 @@ async function pageRfqs() {
   filter();
 }
 async function newRfq() { return editCharter(null); }
-const CLIENT_FIELDS = [['name', 'اسم العميل (English) *'], ['name_ar', 'اسم العميل بالعربي'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'], ['city', 'المدينة'],
+const CLIENT_FIELDS = [['name', 'اسم العميل (English) *'], ['name_ar', 'اسم العميل بالعربي'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'], ['city', 'المدينة'], ['street', 'الشارع'], ['district', 'الحي'], ['building_no', 'رقم المبنى'], ['postal_code', 'الرمز البريدي'], ['additional_no', 'الرقم الإضافي'],
   ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول (Attn)'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['notes', 'ملاحظات']];
 async function pageClients() {
   await reloadClients();
   const rfqs = await fetchAll(() => S.sb.from('v_rfqs').select('client_id,status,last_total'));
   const stats = {}; rfqs.forEach(x => { const s = stats[x.client_id] = stats[x.client_id] || { n: 0, won: 0, won_val: 0 }; s.n++; if (x.status === 'won') { s.won++; s.won_val += nz(x.last_total); } });
-  const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }) }));
+  const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }) })).sort((a, b) => (a.active === false) - (b.active === false));
   $('#page').innerHTML = `<div class="page-head"><h1>العملاء</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="c-new">+ عميل</button>' : ''}<button class="btn ghost" id="c-xl">تصدير Excel</button></div>
     <div class="filters"><div><label>بحث</label><input type="search" id="c-q"></div></div><div id="c-grid"></div>`;
-  const cols = [{ key: 'name', label: 'العميل' }, { key: 'name_ar', label: 'بالعربي' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
+  const cols = [{ key: 'name', label: 'العميل', f: r => `${esc(r.name)}${r.active === false ? ` <span class="pill gray">${L('موقوف', 'inactive')}</span>` : ''}` }, { key: 'name_ar', label: 'بالعربي' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
     { key: 'phone', label: 'الجوال', f: c => `<span class="ltr">${esc(c.phone || '')}</span>` }, { key: 'email', label: 'الإيميل', f: c => `<span class="ltr">${esc(c.email || '')}</span>` },
     { key: 'vat_no', label: 'الرقم الضريبي' }, { key: 'n', label: 'طلبات تسعير', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }];
   const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients')), sortKey: 'name' });
@@ -111,11 +111,10 @@ function editClient(c, after) {
     if (res.error) return fail(res.error);
     m.close(); toast('تم الحفظ'); after && after(res.data);
   };
-  if (c && can.admin()) $('#c-del', m.el).onclick = async () => {
-    if (!(await confirmBox('حذف العميل؟'))) return;
-    const { error } = await S.sb.from('clients').delete().eq('id', c.id); if (error) return fail(error.code === '23503' ? 'لا يمكن الحذف: العميل له طلبات تسعير' : error);
-    m.close(); go('clients');
-  };
+  // 2.17: a client is stopped, not deleted — his RFQs, invoices and history stay; he can be started again
+  if (c && can.admin()) { const b = $('#c-del', m.el); b.textContent = c.active === false ? L('▶ تشغيل تاني', '▶ Reactivate') : L('⏸ إيقاف', '⏸ Deactivate'); b.className = c.active === false ? 'btn green' : 'btn ghost';
+    b.onclick = async () => { const on = c.active === false; if (!on && !(await confirmBox(L('إيقاف العميل؟ مش هيظهر في الاختيارات، وكل طلباته وفواتيره القديمة بتفضل زي ما هي.', 'Deactivate the client? He no longer shows in the pick lists; all his history stays.')))) return;
+      const { error } = await S.sb.from('clients').update({ active: on }).eq('id', c.id); if (error) return fail(error); await reloadClients(); m.close(); go('clients'); }; }
 }
 
 // ── from flow.js ──

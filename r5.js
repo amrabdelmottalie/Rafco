@@ -151,6 +151,7 @@ async function fleetForm(A, t, items, done, m) {
       if (v.driver === 'new') { if (!v.driver_name || !v.iqama_no || !v.licence_no || !v.licence_expiry) return toast(n + L('اكتب اسم السواق ورقم الإقامة ورقم الرخصة وانتهاءها', 'enter the driver name, iqama, licence no. and expiry'), true);
         if (v.licence_expiry < today()) return toast(n + L('رخصة السواق منتهية', 'the licence has expired'), true); if (!up('iqama') || !up('licence')) return toast(n + L('ارفع صورة الإقامة وصورة الرخصة', 'upload the iqama and licence copies'), true); }
       else { if (!hasKind(v._df || [], 'iqama') && !up('iqama')) return toast(n + L('ارفع صورة إقامة السواق', 'upload the driver iqama copy'), true); if (!hasKind(v._df || [], 'licence') && !up('licence')) return toast(n + L('ارفع صورة رخصة السواق', 'upload the driver licence copy'), true); } }
+    if (!(await mySign())) return;
     const btn = $('#fl-ok', A); btn.disabled = true; btn.textContent = L('جاري الإصدار…', 'Issuing…');
     try {
       const dns = [];

@@ -5,7 +5,7 @@
 
 // ── from hr.js ──
 async function pcData(month) {
-  const from = month + '-01', to = new Date(new Date(from).getFullYear(), new Date(from).getMonth() + 1, 1).toISOString().slice(0, 10);
+  const from = month + '-01', to = new Date(new Date(from).getFullYear(), new Date(from).getMonth() + 1, 1).toYMD();
   const [hrs, emps] = await Promise.all([fetchAll(() => S.sb.from('work_hours').select('*').gte('work_date', from).lt('work_date', to).order('work_date')),
     can.hr() || S.profile.role === 'accountant' ? fetchAll(() => S.sb.from('employees').select('id,name,salary,profile_id,work_place')).catch(() => []) : Promise.resolve([])]);
   const rateOf = h => { const e = emps.find(x => (h.employee_id && x.id === h.employee_id) || (h.person_id && x.profile_id === h.person_id)); return e && e.salary ? nz(e.salary) / HOURS_MONTH : null; };

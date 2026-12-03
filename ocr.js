@@ -237,8 +237,8 @@ function hijriToG(y, m, d) {
   const jd = Math.floor((11 * y + 3) / 30) + 354 * y + 30 * m - Math.floor((m - 1) / 2) + d + 1948440 - 385; const g = jdToG(jd);
   try { const f = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone: 'UTC' });
     for (let k = 0; k <= 6; k++) for (const s of k ? [k, -k] : [0]) { const c = new Date(g); c.setUTCDate(c.getUTCDate() + s); const p = Object.fromEntries(f.formatToParts(c).map(x => [x.type, x.value]));
-      if (Number(p.year) === y && Number(p.month) === m && Number(p.day) === d) return c.toISOString().slice(0, 10); } } catch (e) { /* */ }
-  return g.toISOString().slice(0, 10);
+      if (Number(p.year) === y && Number(p.month) === m && Number(p.day) === d) return c.toYMD(); } } catch (e) { /* */ }
+  return g.toYMD();
 }
 function datesOf(t) { const out = []; const s = t.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
   for (const m of s.matchAll(/(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})/g)) out.push([+m[1], +m[2], +m[3]]);

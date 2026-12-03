@@ -31,7 +31,7 @@ const Est = (() => {
     const T = EST_TEMPLATE;
     const sheets = {}; for (const n of ['SUMMARY', 'PRICING']) sheets[n] = T.sheets[n].map(r => r.slice());
     for (const [key, v] of Object.entries(overrides || {})) {
-      const [sh, a1] = key.split('!'); const p = parse(a1); const g = sheets[sh]; if (!g) continue;
+      const [sh, a1] = key.split('!'); const g = sheets[sh]; if (!g || !a1) continue; const p = parse(a1);
       while (g.length <= p.row) g.push([]); while (g[p.row].length <= p.col) g[p.row].push(null); g[p.row][p.col] = v;
     }
     const hf = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
@@ -47,7 +47,7 @@ const Est = (() => {
     }
     const sid = n => hf.getSheetId(n);
     const api = {
-      hf, colL, parse,
+      hf, colL, parse, _over: JSON.parse(JSON.stringify((overrides || {})._over || {})),   // 2.16: final prices edited by hand (results box)
       get(sh, a1) { const p = parse(a1); const v = hf.getCellValue({ sheet: sid(sh), row: p.row, col: p.col }); return v && typeof v === 'object' && 'type' in v ? null : v; },
       raw(sh, a1) { const p = parse(a1); return hf.getCellSerialized({ sheet: sid(sh), row: p.row, col: p.col }); },
       isFormula(sh, a1) { const p = parse(a1); return hf.doesCellHaveFormula({ sheet: sid(sh), row: p.row, col: p.col }); },
@@ -59,7 +59,7 @@ const Est = (() => {
       results() {
         const g = (s, a) => api.get(s, a);
         const line = r => ({ label: g('PRICING', 'B' + r), rate: g('PRICING', 'D' + r), qty: g('PRICING', 'E' + r), total: g('PRICING', 'F' + r) });
-        return {
+        const res0 = {
           weight_m2: g('SUMMARY', 'H9'), weight_type: g('SUMMARY', 'H10'), area: g('SUMMARY', 'B15'),
           width: g('SUMMARY', 'B8'), length: g('SUMMARY', 'B9'), height: g('SUMMARY', 'B10'),
           steel_t: g('SUMMARY', 'F35'), rods_t: g('SUMMARY', 'F42'), purlins_t: g('SUMMARY', 'F59'), bolts_t: g('SUMMARY', 'F65'),
@@ -69,6 +69,33 @@ const Est = (() => {
           tonnage: g('PRICING', 'E51'), roof_type: g('SUMMARY', 'B16'), wall_type: g('SUMMARY', 'B17'),
           costs: api.costs()
         };
+        return api.applyOver(res0);
+      },
+      // 2.16: hand-edited prices. A line price replaces that line; an edited Total (or Grand Total → Total = GT / 1.15)
+      // spreads the difference over the other lines in proportion; VAT follows. The sheet's own figures stay in .auto
+      applyOver(x) {
+        const O = api._over || {}, LN = ['supply', 'roof', 'wall', 'erection', 'deck'], r2 = v => Math.round(v * 100) / 100;
+        x.auto = { total: x.total, vat: x.vat, grand: x.grand }; LN.forEach(k => { x[k] = { ...x[k], auto: x[k].total }; });
+        if (x.total == null) return x;
+        const lo = O.lines || {}; let anyLine = false;
+        LN.forEach(k => { if (lo[k] != null && lo[k] !== '' && isFinite(Number(lo[k]))) { x[k].total = Number(lo[k]); x[k].edited = true; anyLine = true; } });
+        let sum = LN.reduce((a, k) => a + (Number(x[k].total) || 0), 0), total = sum, mode = anyLine ? 'lines' : null;
+        if (O.grand != null && O.grand !== '' && isFinite(Number(O.grand))) { total = r2(Number(O.grand) / 1.15); mode = 'grand'; }
+        else if (O.total != null && O.total !== '' && isFinite(Number(O.total))) { total = Number(O.total); mode = 'total'; }
+        if (mode === 'grand' || mode === 'total') {
+          const diff = total - sum, free = LN.filter(k => !x[k].edited && Number(x[k].total)), pool = (free.length ? free : LN.filter(k => Number(x[k].total)));
+          const base = pool.reduce((a, k) => a + Number(x[k].total), 0);
+          if (base) { let left = diff; pool.forEach((k, i) => { const d = i === pool.length - 1 ? left : r2(diff * Number(x[k].total) / base); left = r2(left - d); x[k].total = r2(Number(x[k].total) + d); x[k].spread = true; }); }
+        }
+        LN.forEach(k => { if (x[k].qty) x[k].rate = Number(x[k].total) / Number(x[k].qty); });
+        if (!mode) { x.over = null; } else {
+          x.total = r2(total); x.grand = mode === 'grand' ? Number(O.grand) : Math.round(x.total * 1.15); x.vat = r2(x.grand - x.total);
+          x.over = { mode, total: mode === 'total', grand: mode === 'grand' };
+        }
+        // effective profit: price minus full cost (incl. overhead) minus the commission
+        const c = x.costs || {}, cost = (c.mat || 0) + (c.fab || 0) + (c.paint || 0) + (c.trans || 0) + (c.erect || 0) + (c.overhead || 0), com = Number(api.get('PRICING', 'D59')) || 0;
+        const comAmt = x.total * com / (1 + com); x.cost_full = cost; x.profit_amt = x.total - cost - comAmt; x.profit_pct = cost ? x.profit_amt / cost : null; x.profit_on_price = x.total ? x.profit_amt / x.total : null;
+        return x;
       },
       // the sheet's cost table (PRICING rows 37–47, totals in row 48) — the project budget is seeded from it (2.15.0)
       costs() {
@@ -183,14 +210,32 @@ async function renderEstimation(B, r, blds) {
     return `<table class="erows"><thead>${head}</thead><tbody>${body}</tbody></table>`;
   }
   function resultsHtml() {
-    const x = eng.results();
-    const lines = [x.supply, x.roof, x.wall, x.erection, x.deck].filter(l => nz(l.total));
+    const x = eng.results(), O = eng._over || {}, LN = ['supply', 'roof', 'wall', 'erection', 'deck'];
+    const lines = LN.filter(k => nz(x[k].auto) || nz(x[k].total));
+    const tag = (on, k) => on ? ` <span class="pill warn" title="${L('السعر الأوتوماتيك', 'Automatic price')}">${L('معدّل', 'edited')}</span>${k ? ` <span class="link" data-rr="${k}" title="${L('رجّع الأوتوماتيك', 'Back to automatic')}">↺</span>` : ''}` : '';
+    const box = (k, v, on) => ed && x.total != null ? `<input class="num ro-in ${on ? 'ed' : ''}" data-ro="${k}" value="${v == null ? '' : Math.round(v * 100) / 100}">` : money(v);
+    const lbl = l => esc(String(l.label || '').replace(/^TOTAL PRICE FOR /i, '').toLowerCase());
     return `<div class="res-card"><div class="res-big"><span>${fmt(x.tonnage, 2)}</span> t</div><div class="muted">${fmt(x.weight_m2, 1)} kg/m² — ${esc(x.weight_type || '')} — ${fmt(x.area, 0)} m²</div>
-      <table class="res">${lines.map(l => `<tr><td>${esc(String(l.label || '').replace('TOTAL PRICE FOR ', '').toLowerCase())}</td><td class="num">${money(l.total)}</td></tr>`).join('')}
+      <table class="res">${lines.map(k => `<tr><td>${lbl(x[k])}${tag(x[k].edited, 'l:' + k)}${x[k].spread && !x[k].edited ? ' <span class="muted" style="font-size:10px">≈</span>' : ''}</td><td class="num">${box('l:' + k, x[k].total, x[k].edited)}</td></tr>`).join('')}
       ${x.total == null ? `<tr><td colspan="2" style="color:#fca5a5">⚠ ${L('السعر مش محسوب — في خانة ناقصة (غالباً نوع التغطية أو الخامة)', 'Price not computed — a choice is missing (usually cladding or material type)')}</td></tr>` : ''}
-      <tr class="t"><td>Total</td><td class="num">${money(x.total)}</td></tr><tr><td>VAT 15%</td><td class="num">${money(x.vat)}</td></tr><tr class="g"><td>Grand Total</td><td class="num">${money(x.grand)}</td></tr></table>
+      <tr class="t"><td>Total${tag(x.over?.total, 'total')}</td><td class="num">${box('total', x.total, x.over?.total)}</td></tr><tr><td>VAT 15%</td><td class="num">${money(x.vat)}</td></tr>
+      <tr class="g"><td>Grand Total${tag(x.over?.grand, 'grand')}</td><td class="num">${box('grand', x.grand, x.over?.grand)}</td></tr></table>
+      ${x.over ? `<div class="muted" style="font-size:11px">${L('الأوتوماتيك', 'Automatic')}: ${money(x.auto.total)} / ${money(x.auto.grand)} <span class="link" data-rr="all">↺ ${L('رجّع الكل', 'reset all')}</span></div>` : ''}
+      ${x.profit_pct != null ? `<div class="res-profit ${x.profit_amt < 0 ? 'neg' : ''}">${L('الربح الفعلي', 'Effective profit')}: <b>${money(x.profit_amt)}</b> — <b>${fmt(x.profit_pct * 100, 1)}%</b> ${L('على التكلفة', 'on cost')} (${fmt(x.profit_on_price * 100, 1)}% ${L('من السعر', 'of price')})</div>` : ''}
       <div class="muted" style="font-size:11px;margin-top:6px">${fmt(x.steel_t, 2)} t ${L('حديد', 'steel')} • ${fmt(x.purlins_t, 2)} t ${L('بيرلين', 'purlins')} • ${fmt(x.rods_t, 2)} t ${L('رودز', 'rods')} • ${fmt(x.roof_m2, 0)} m² ${L('سقف', 'roof')} • ${fmt(x.wall_m2, 0)} m² ${L('حوائط', 'walls')}</div></div>`;
   }
+  // 2.16: the final prices are edited here only (each edited value marked; ↺ back to automatic)
+  function setOver(fn) { const O = JSON.parse(JSON.stringify(eng._over || {})); fn(O); if (O.lines && !Object.keys(O.lines).length) delete O.lines; eng._over = O;
+    cur.inputs = { ...(cur.inputs || {}), _over: Object.keys(O).length ? O : null }; dirty = true; estKeep(); $('#ew-dirty', B).textContent = '● ' + L('تعديلات غير محفوظة', 'Unsaved changes');
+    const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml(); }
+  if (B._estOff) B._estOff();
+  const onRoChange = e => { const t = e.target; if (!t.dataset || !t.dataset.ro || !cur) return; const k = t.dataset.ro, v = t.value.replace(/,/g, '').trim(), n = v === '' ? null : Number(v);
+    if (v !== '' && !isFinite(n)) return toast(L('اكتب رقم', 'Enter a number'), true);
+    setOver(O => { if (k.startsWith('l:')) { O.lines = O.lines || {}; if (n == null) delete O.lines[k.slice(2)]; else O.lines[k.slice(2)] = n; }
+      else if (k === 'total') { delete O.grand; if (n == null) delete O.total; else O.total = n; } else if (k === 'grand') { delete O.total; if (n == null) delete O.grand; else O.grand = n; } }); };
+  const onRoClick = e => { const t = e.target.closest && e.target.closest('[data-rr]'); if (!t || !cur) return; const k = t.dataset.rr;
+    setOver(O => { if (k === 'all') { delete O.lines; delete O.total; delete O.grand; } else if (k.startsWith('l:')) { if (O.lines) delete O.lines[k.slice(2)]; } else delete O[k]; }); };
+  B.addEventListener('change', onRoChange); B.addEventListener('click', onRoClick); B._estOff = () => { B.removeEventListener('change', onRoChange); B.removeEventListener('click', onRoClick); };
   function draw() {
     const prop = cur?.status === 'proposed' ? cur.proposal : null;
     const allApproved = ests.length && ests.every(e => e.status === 'approved');
@@ -198,7 +243,7 @@ async function renderEstimation(B, r, blds) {
         ${ests.map(e => `<button class="btn ${cur && cur.id === e.id ? '' : 'ghost'} sm" data-e="${e.id}">${esc(e.building)} ${e.status === 'approved' ? '✔' : e.status === 'proposed' ? '✨' : ''}</button>`).join('')}
         ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
 
-        ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ موافق — جهّز الكوتيشن</button>` : ''}
+        ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ ${L('موافق — جهّز الكوتيشن', 'Approve — prepare the quotation')}</button>` : ''}
         ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
@@ -213,7 +258,7 @@ async function renderEstimation(B, r, blds) {
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
-    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')], ['inst', L('🏗️ خطة التركيب', '🏗️ Erection plan')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
     if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); } else drawPricing();
     $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
@@ -225,13 +270,64 @@ async function renderEstimation(B, r, blds) {
         ${p.rows ? rowsHtml(p) : ''}<div class="efs">${(p.f || []).map(([c, ar, , k]) => fieldHtml(c, ar, k)).join('')}</div></div>`).join('')}</div>`;
     $$('[data-a]', B).forEach(el => { if (marked.has(el.dataset.a)) el.classList.add('ai-mark'); });
     wireInputs('SUMMARY');
+    cladUI();
+  }
+  // 2.16: cladding areas from the building dimensions (roof with the slope, side walls, end walls gable / mono-slope)
+  //       and the doors / windows table → wall deduction + count. Auto values stay editable ("edited by hand" + ↺).
+  const CLAD = ['C68', 'C73', 'C74', 'C75', 'F80'], CLAD_DEP = ['B8', 'B9', 'B10', 'B11', 'F68', 'H68', 'G69', 'B16', 'B17', 'B74'];
+  const CLAD_TYPE = { C68: 'B16', C73: 'B17', C74: 'B74', C75: 'B17', F80: 'B17' };   // an area is filled only when its cladding type is chosen
+  const man = () => (cur.inputs || {})._man || {};
+  function cladCalc() {
+    const g = a => Number(eng.get('SUMMARY', a)) || 0, W = g('B8'), Lg = g('B9'), He = Math.max(0, g('B10') - g('B11')), rise = g('F68'), run = g('H68') || 1, sl = rise / run;
+    const mono = /MONO/i.test(String(eng.get('SUMMARY', 'G69') || '')), doors = (cur.inputs || {})._doors || [];
+    const r2 = v => Math.round(v * 100) / 100;
+    return { C68: r2(W * Lg * Math.sqrt(1 + sl * sl)), C73: r2(2 * Lg * He), C74: r2(2 * (W * He + (mono ? W * W * sl / 2 : W * W * sl / 4))),
+      C75: r2(doors.reduce((a, d) => a + nz(d.w) * nz(d.h) * nz(d.n), 0)), F80: doors.reduce((a, d) => a + nz(d.n), 0) };
+  }
+  function cladApply() {
+    if (!cur || !(Number(eng.get('SUMMARY', 'B8')) && Number(eng.get('SUMMARY', 'B9')))) return false;
+    const v = cladCalc(), M = man(); let ch = false;
+    for (const c of CLAD) { if (M[c]) continue; if (!String(eng.get('SUMMARY', CLAD_TYPE[c]) ?? '').trim()) continue; if (c === 'C75' || c === 'F80') { if (!((cur.inputs || {})._doors || []).length) continue; }
+      if (Number(eng.get('SUMMARY', c)) !== v[c]) { eng.set('SUMMARY', c, v[c]); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + c]: v[c] }; ch = true; } }
+    return ch;
+  }
+  function cladMarks() {
+    const M = man();
+    CLAD.forEach(c => { const el = $(`[data-a="${c}"]`, B); if (!el) return; const f = el.closest('.ef'); if (!f) return; $('.cl-tag', f)?.remove();
+      f.querySelector('label').insertAdjacentHTML('beforeend', M[c] ? ` <span class="cl-tag pill warn">${L('معدّل يدوي', 'edited by hand')} <span class="link" data-clr="${c}" title="${L('رجّع الأوتوماتيك', 'Back to automatic')}">↺</span></span>` : ` <span class="cl-tag muted" style="font-size:10px">⚙ ${L('أوتوماتيك', 'auto')}</span>`); });
+    $$('[data-clr]', B).forEach(a => a.onclick = () => { const M2 = { ...man() }; delete M2[a.dataset.clr]; cur.inputs = { ...(cur.inputs || {}), _man: M2 }; cladApply(); refreshVals(); cladMarks(); markDirty(); });
+  }
+  function refreshVals() { $$('[data-a]', B).forEach(i => { if (document.activeElement !== i && i.tagName === 'INPUT') { const v = eng.get('SUMMARY', i.dataset.a); if (CLAD.includes(i.dataset.a)) i.value = v ?? ''; } });
+    $$('[data-v]', B).forEach(td => { if (!/^[A-Z]+\d+$/.test(td.dataset.v)) return; td.innerHTML = fmtv(eng.get(view === 'pricing' ? 'PRICING' : 'SUMMARY', td.dataset.v)); });
+    const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml(); }
+  function markDirty() { dirty = true; $('#ew-dirty', B).textContent = '● ' + L('تعديلات غير محفوظة', 'Unsaved changes'); estKeep(); }
+  function cladUI() {
+    const anchor = $('[data-a="C75"]', B)?.closest('.panel'); if (!anchor) return;
+    if (!(cur.inputs || {})._clad) {   // an estimate from before 2.16: the values already typed count as typed by hand
+      const M0 = {}; CLAD.forEach(c => { if (Number(eng.get('SUMMARY', c))) M0[c] = true; }); cur.inputs = { ...(cur.inputs || {}), _clad: 1, _man: { ...M0, ...man() } }; }
+    if (ed && cur.status !== 'approved' && cladApply()) { refreshVals(); markDirty(); }
+    const doors = (cur.inputs || {})._doors || [];
+    anchor.insertAdjacentHTML('beforeend', `<div class="dw-box"><h4>🚪 ${L('الأبواب والشبابيك — الخصم من الحوائط', 'Doors & windows — wall deduction')}</h4>
+      <table class="erows"><thead><tr><th>${L('النوع', 'Type')}</th><th>${L('العرض m', 'Width m')}</th><th>${L('الارتفاع m', 'Height m')}</th><th>${L('العدد', 'Qty')}</th><th>${L('المساحة m²', 'Area m²')}</th><th></th></tr></thead><tbody>
+      ${doors.map((d, i) => `<tr><td><select data-dw="${i}" data-k="t" ${ed ? '' : 'disabled'}>${[['door', L('باب', 'Door')], ['rolling', L('باب رول', 'Rolling door')], ['window', L('شباك', 'Window')], ['louver', L('لوفر', 'Louver')]].map(([k, t]) => `<option value="${k}" ${d.t === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+        ${['w', 'h', 'n'].map(k => `<td><input class="num" data-dw="${i}" data-k="${k}" value="${esc(d[k] ?? '')}" ${ed ? '' : 'disabled'}></td>`).join('')}<td class="num">${fmt(nz(d.w) * nz(d.h) * nz(d.n), 2)}</td><td>${ed ? `<span class="del-line" data-dwx="${i}">✕</span>` : ''}</td></tr>`).join('')
+        || `<tr><td colspan="6" class="muted">${L('مفيش — ضيف الأبواب والشبابيك والخصم والعدد بيتحسبوا لوحدهم', 'None — add doors and windows; the deduction and the count are worked out')}</td></tr>`}</tbody>
+      <tfoot><tr><td colspan="3"></td><td class="num"><b>${fmt(doors.reduce((a, d) => a + nz(d.n), 0))}</b></td><td class="num"><b>${fmt(doors.reduce((a, d) => a + nz(d.w) * nz(d.h) * nz(d.n), 2), 2)}</b></td><td></td></tr></tfoot></table>
+      ${ed ? `<button class="btn ghost sm" id="dw-add">+ ${L('باب / شباك', 'Door / window')}</button>` : ''}</div>`);
+    const setDoors = ds => { cur.inputs = { ...(cur.inputs || {}), _doors: ds }; const M2 = { ...man() }; delete M2.C75; delete M2.F80; cur.inputs._man = M2; cladApply(); markDirty(); drawPanels(cur?.status === 'proposed' ? cur.proposal : null); };
+    $('#dw-add', B)?.addEventListener('click', () => setDoors([...doors, { t: 'door', w: '', h: '', n: 1 }]));
+    $$('[data-dwx]', B).forEach(x => x.onclick = () => setDoors(doors.filter((_, i) => i !== Number(x.dataset.dwx))));
+    $$('[data-dw]', B).forEach(x => x.onchange = () => { const ds = doors.map(d => ({ ...d })), d = ds[Number(x.dataset.dw)], k = x.dataset.k; d[k] = k === 't' ? x.value : (x.value === '' ? '' : Number(x.value)); setDoors(ds); });
+    cladMarks();
   }
   function wireInputs(sh) {
     $$('[data-a]', B).forEach(inp => inp.addEventListener('change', () => {
       const a1 = inp.dataset.a; const v = inp.value.trim(); const num = v !== '' && !isNaN(Number(v)) ? Number(v) : v;
       eng.set(sh, a1, num === '' ? null : num);
       cur.inputs = { ...(cur.inputs || {}), [sh + '!' + a1]: num === '' ? null : num };
-      dirty = true; $('#ew-dirty', B).textContent = '● تعديلات غير محفوظة';
+      if (sh === 'SUMMARY' && CLAD.includes(a1)) { cur.inputs._man = { ...man(), [a1]: true }; cladMarks(); }
+      if (sh === 'SUMMARY' && CLAD_DEP.includes(a1) && cladApply()) refreshVals();
+      dirty = true; $('#ew-dirty', B).textContent = '● تعديلات غير محفوظة'; estKeep();
       $$('[data-v]', B).forEach(td => { td.innerHTML = fmtv(eng.get(sh, td.dataset.v)); });
       const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml();
     }));
@@ -283,10 +379,11 @@ async function renderEstimation(B, r, blds) {
       <label class="chk" style="margin-top:6px"><input type="checkbox" id="pr-all" ${showAll ? 'checked' : ''}> ${L('اظهر كل البنود (حتى اللي كميتها صفر)', 'Show all items (incl. zero quantity)')}</label>`;
     const fire = `<table class="erows mini"><thead><tr><th></th><th>1 hr</th><th>1.5 hr</th><th>2 hr</th></tr></thead><tbody>${[[15, 'تقيل', 'Heavy'], [16, 'متوسط', 'Medium'], [17, 'خفيف', 'Light']].map(([r, ar, en]) =>
       `<tr><td>${L(ar, en)}</td><td>${cell('P' + r)}</td><td>${cell('Q' + r)}</td><td>${cell('R' + r)}</td></tr>`).join('')}</tbody></table>`;
-    $('#ew-body', B).innerHTML = `<div class="msg">${L('💡 الأسعار هنا للمشروع ده بس. اختار الدهان ومكان النقل لكل بند، والنتيجة بتتحسب فوراً.', '💡 Prices here apply to this project only. Pick painting and transport per item; totals update instantly.')}</div>
+    $('#ew-body', B).innerHTML = `<div class="ohp-bar"><b>${L('المصاريف العمومية والربح', 'Overhead & profit')}</b>${fld('Q22', 'المصاريف العمومية', 'Overhead', '0.135 = 13.5%')}${fld('Q23', 'نسبة الربح', 'Profit', '0.15 = 15%')}<span class="muted">${L('السعر النهائي بيتعدل من صندوق النتيجة', 'The final price is edited in the results box')}</span></div>
+      <div class="msg">${L('💡 الأسعار هنا للمشروع ده بس. اختار الدهان ومكان النقل لكل بند، والنتيجة بتتحسب فوراً.', '💡 Prices here apply to this project only. Pick painting and transport per item; totals update instantly.')}</div>
       <div class="panels">
         ${card('📦', 'البنود والأسعار', 'Items & prices', items, true)}
-        ${card('⚙️', 'إعدادات عامة', 'General', `<div class="efs">${fld('B12', 'نسبة الهالك', 'Scrap %', '0.05 = 5%')}${fld('G37', 'سعر ساعة التصنيع', 'Fabrication hour price', 'SAR')}${fld('Q22', 'المصاريف العمومية', 'Overhead', '0.135 = 13.5%')}${fld('Q23', 'نسبة الربح', 'Profit', '0.15 = 15%')}${fld('D59', 'العمولة', 'Commission', 'SAR')}</div>`)}
+        ${card('⚙️', 'إعدادات عامة', 'General', `<div class="efs">${fld('B12', 'نسبة الهالك', 'Scrap %', '0.05 = 5%')}${fld('G37', 'سعر ساعة التصنيع', 'Fabrication hour price', 'SAR')}${fld('D59', 'العمولة', 'Commission', '0.02 = 2%')}</div>`)}
         ${card('🎨', 'أسعار الدهان', 'Painting prices', `<div class="efs">${fld('J11', 'البرايمر / لتر', 'Primer / litre', 'SAR')}${fld('K11', 'تنر البرايمر', 'Primer thinner', 'SAR')}${fld('J12', 'الطبقة الوسطى / لتر', 'Intermediate / litre', 'SAR')}${fld('K12', 'تنر الوسطى', 'Intermediate thinner', 'SAR')}${fld('J13', 'الطبقة النهائية / لتر', 'Top coat / litre', 'SAR')}${fld('K13', 'تنر النهائية', 'Top coat thinner', 'SAR')}${fld('I16', 'مقاومة الحريق المطلوبة', 'Fire rating required')}</div>
           <div class="muted" style="margin:8px 0 4px">${L('سعر دهان الحريق / طن', 'Fire-rated paint price / t')}</div>${fire}`)}
         ${card('🚚', 'النقل', 'Transport', `<div class="efs">${fld('J21', 'نقلة حوالين الرياض', 'Trip around Riyadh', 'SAR')}${fld('J22', 'نقلة حوالين البحر الأحمر', 'Trip around Red Sea', 'SAR')}${fld('J23', 'نقلة حوالين الدمام', 'Trip around Dammam', 'SAR')}${fld('L21', 'أقصى حمولة للعربية', 'Max load per truck', 't')}</div>`)}
@@ -298,7 +395,17 @@ async function renderEstimation(B, r, blds) {
     $('#pr-all', B).onchange = e => { S._prAll = e.target.checked; drawPricing(); const rs = $('.est-sum', B); if (!rs) $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`); };
     wireInputs(sh);
   }
-  function open(e) { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); dirty = false; draw(); }
+  // 2.17: changes not saved yet are kept on this computer, so a closed window or a cut connection loses nothing
+  const estKey = id => 'est_draft_' + id;
+  let keepT = null;
+  function estKeep() { if (!cur?.id) return; clearTimeout(keepT); keepT = setTimeout(() => { try { localStorage.setItem(estKey(cur.id), JSON.stringify({ inputs: cur.inputs, at: new Date().toISOString() })); } catch (e) { /* */ } }, 800); }
+  function estDrop(id) { clearTimeout(keepT); try { localStorage.removeItem(estKey(id)); } catch (e) { /* */ } }
+  function open(e) { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); dirty = false; draw();
+    let k = null; try { k = JSON.parse(localStorage.getItem(estKey(e.id)) || 'null'); } catch (x) { /* */ }
+    if (k && ed && (!e.updated_at || new Date(k.at) > new Date(e.updated_at)) && JSON.stringify(k.inputs) !== JSON.stringify(e.inputs)) {
+      $('.est-top', B)?.insertAdjacentHTML('afterend', `<div class="msg wait" id="ew-kept">📝 ${L('فيه تعديلات على المبنى ده ما اتحفظتش', 'There are unsaved changes on this building')} (${esc(new Date(k.at).toLocaleString('en-GB'))}) — <span class="link" id="ew-kept-y">${L('رجّعها', 'Restore')}</span> · <span class="link" id="ew-kept-n">${L('امسحها', 'Discard')}</span></div>`);
+      $('#ew-kept-y', B).onclick = () => { cur.inputs = k.inputs; eng = Est.create({ ...defaults, ...(k.inputs || {}) }); draw(); markDirty(); };
+      $('#ew-kept-n', B).onclick = () => { estDrop(e.id); $('#ew-kept', B)?.remove(); }; } }
   async function ensureEstimating() { if (r.status === 'new') { await S.sb.from('rfqs').update({ status: 'estimating' }).eq('id', r.id); r.status = 'estimating'; refreshInbox(); } }
   async function addBuilding(name) {
     const names = ests.map(e => e.building); let n = 1; while (names.includes('B' + String(n).padStart(2, '0'))) n++;
@@ -311,8 +418,10 @@ async function renderEstimation(B, r, blds) {
   }
   async function save(quiet) {
     const res = eng.results();
-    const { error } = await S.sb.from('estimations').update({ inputs: cur.inputs, results: res, updated_at: new Date().toISOString() }).eq('id', cur.id);
-    if (error) { fail(error); return false; } cur.results = res; dirty = false; if (!quiet) { toast('تم حفظ الاستيميشن'); draw(); } return true;
+    if (!(await editGuard('estimations', cur.id, cur.updated_at))) return false;
+    const now = new Date().toISOString();
+    const { error } = await S.sb.from('estimations').update({ inputs: cur.inputs, results: res, updated_at: now }).eq('id', cur.id);
+    if (error) { fail(error); return false; } cur.results = res; cur.updated_at = now; estDrop(cur.id); dirty = false; if (!quiet) { toast('تم حفظ الاستيميشن'); draw(); } return true;
   }
   async function duplicate() {
     const bname = await prompt2('اسم النسخة', cur.building + '-R'); if (!bname) return;
@@ -481,4 +590,13 @@ function prompt2(label, value = '') {
     const ok = () => { const v = $('#p2', m.el).value.trim(); m.el.remove(); res(v || null); };
     $('#p2ok', m.el).onclick = ok; $('#p2', m.el).addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
   });
+}
+
+// 2.16: English UI for the estimate panels (the English labels are the sheet's own)
+if (typeof EN !== 'undefined') {
+  EST_PANELS.forEach(p => { (p.f || []).forEach(f => { if (!EN[f[1]]) EN[f[1]] = f[2]; }); (p.rows?.c || []).forEach(c => { if (!EN[c[1]]) EN[c[1]] = c[2][0].toUpperCase() + c[2].slice(1); }); });
+  Object.assign(EN, { 'بيانات المشروع': 'Project data', 'أبعاد المبنى': 'Building dimensions', 'الحديد الرئيسي': 'Main steel', 'الرودز والتربيط': 'Rods & bracing', 'البيرلين والجيرت': 'Purlins & girts',
+    'المسامير والأنكور': 'Bolts & anchors', 'التغطية': 'Cladding', 'الميزانين': 'Mezzanine', 'سلالم ودرابزين': 'Stairs & handrails', 'بيرلين السقف (45–51)': 'Roof purlins (45–51)', 'جيرت الحوائط (52–58)': 'Wall girts (52–58)',
+    'أوردر': 'Order', 'تسعير': 'Estimating', 'اعتماد المدير': 'CEO approval', 'العرض جاهز': 'Quotation ready', 'اتبعت للعميل': 'Sent to client', 'موافقة العميل': 'Client approval', 'اعتماد العقد': 'Contract approval', 'مشروع': 'Project',
+    'الاستيميشن معتمد — العرض في تاب "عروض الأسعار".': 'Estimate approved — the quotation is in the "Quotations" tab.' });
 }

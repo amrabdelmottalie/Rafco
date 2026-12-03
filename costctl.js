@@ -47,11 +47,11 @@ async function ccEstimateBudget(code) {
   const use = ests.some(e => e.status === 'approved') ? ests.filter(e => e.status === 'approved') : ests;
   if (!use.length) throw new Error(L('مفيش استيميشن للمشروع ده', 'No estimate for this project'));
   await needEstLibs();
-  const lines = []; let sell = 0, sort = 0;
+  const lines = []; let sell = 0, sort = 0, erectTot = 0; const oldPlans = [];
   const add = (o) => { const k = o.cat + '|' + o.label + '|' + (o.fab_kind || ''); const x = lines.find(l => l._k === k);
     if (x) { for (const f of ['amount', 'weight_t', 'hours', 'man_days', 'equip_days']) if (o[f] != null) x[f] = nz(x[f]) + nz(o[f]); } else lines.push({ _k: k, sort: sort++, source: 'estimate', ...o }); };
   for (const e of use) {
-    const c = Est.create(e.inputs || {}).results().costs; sell += nz(c.supply) + nz(c.erection);
+    const R = Est.create(e.inputs || {}).results(), c = R.costs; sell += R.total != null ? nz(R.total) : nz(c.supply) + nz(c.erection);
     for (const r of c.rows) {
       const kind = ccKindOfLabel(r.label), lbl = r.label.replace(/\s+/g, ' ').trim();
       if (r.mat) add({ cat: 'material', label: lbl, weight_t: r.w + r.scrap, amount: r.mat, est_id: e.id });
@@ -59,12 +59,15 @@ async function ccEstimateBudget(code) {
       if (r.paint) add({ cat: 'painting', label: lbl, weight_t: r.w, amount: r.paint, est_id: e.id });
     }
     if (c.trans) add({ cat: 'transport', label: L('نقل للموقع', 'Transport to site'), amount: c.trans, est_id: e.id });
-    const plan = e.install_plan || [];
-    const labour = plan.filter(p => p.kind === 'labour'), equip = plan.filter(p => p.kind === 'equip');
-    if (labour.length) { const md = labour.reduce((a, p) => a + nz(p.man_days), 0); labour.forEach(p => add({ cat: 'erection', label: p.item || L('تركيب', 'Erection'), man_days: nz(p.man_days), amount: md ? nz(c.erect) * nz(p.man_days) / md : 0, est_id: e.id })); }
-    else if (c.erect) add({ cat: 'erection', label: L('تركيب', 'Erection'), amount: c.erect, est_id: e.id });
-    equip.forEach(p => add({ cat: 'equipment', label: p.name || L('معدة', 'Equipment'), equip_days: nz(p.days), amount: p.own ? 0 : nz(p.monthly_rent) / 30 * nz(p.days), note: p.own ? L('معدة RAFCO', 'RAFCO equipment') : (p.monthly_rent ? `${money(p.monthly_rent)} / ${L('شهر', 'month')}` : null), est_id: e.id }));
+    erectTot += nz(c.erect); oldPlans.push(...(e.install_plan || []));
     if (c.overhead) add({ cat: 'overhead', label: L('مصروفات غير مباشرة (نسبة الاستيميشن)', 'Overheads (estimate %)'), amount: c.overhead, est_id: e.id });
+  }
+  { const e = use[0];
+    const plan = (pj.install_plan && pj.install_plan.length) ? pj.install_plan : oldPlans;   // 2.16: the erection plan lives in Cost Control (per project)
+    const labour = plan.filter(p => p.kind === 'labour'), equip = plan.filter(p => p.kind === 'equip');
+    if (labour.length) { const md = labour.reduce((a, p) => a + nz(p.man_days), 0); labour.forEach(p => add({ cat: 'erection', label: p.item || L('تركيب', 'Erection'), man_days: nz(p.man_days), amount: md ? erectTot * nz(p.man_days) / md : 0, est_id: null })); }
+    else if (erectTot) add({ cat: 'erection', label: L('تركيب', 'Erection'), amount: erectTot, est_id: null });
+    equip.forEach(p => add({ cat: 'equipment', label: p.name || L('معدة', 'Equipment'), equip_days: nz(p.days), amount: p.own ? 0 : nz(p.monthly_rent) / 30 * nz(p.days), note: p.own ? L('معدة RAFCO', 'RAFCO equipment') : (p.monthly_rent ? `${money(p.monthly_rent)} / ${L('شهر', 'month')}` : null), est_id: null }));
   }
   return { lines: lines.map(({ _k, ...l }) => l), sell };
 }
@@ -199,7 +202,7 @@ async function ccProjectView(el, code) {
           return `<tr><td>${esc(KL[k] || k)}</td><td class="num">${fmt(r)}</td><td class="num">${fmt(b.w, 2)}</td><td class="num">${fmt(b.w * r, 0)}</td><td class="num">${fmt(earned, 0)}</td><td class="num ${b.h > earned + 0.5 ? 'neg' : ''}">${fmt(b.h, 0)}</td></tr>`; }).join('') || `<tr><td colspan="6" class="muted">${L('لسه مفيش قطع تصنيع', 'No fabrication items yet')}</td></tr>`}</tbody></table>
         ${ed && snap && JSON.stringify(snap.rates) !== JSON.stringify(current) ? `<button class="btn ghost sm" id="cc-rerate">⟳ ${L('طبّق المعدلات الحالية على المشروع', 'Re-apply current rates to this project')}</button>` : ''}
         <p class="muted">${L('المكتسبة = وزن اللي اتعمل × المعدل حسب المراحل اللي خلصت. لو الفعلي أكبر من المكتسب يبقى أحمر.', 'Earned = weight done × rate, by completed stages. Red when actual is above earned.')}</p></div>
-      <div class="card"><h4 style="margin-top:0">🏗️ ${L('التركيب: يوميات ومعدات', 'Erection: man-days & equipment')}</h4><table class="grid">
+      <div class="card"><h4 style="margin-top:0">🏗️ ${L('التركيب: يوميات ومعدات', 'Erection: man-days & equipment')} ${ed ? `<button class="btn ghost sm" id="cc-iplan" style="float:inline-end">✎ ${L('خطة التركيب', 'Erection plan')}</button>` : ''}</h4><table class="grid">
         <tr><td>${L('يوميات مستهدفة', 'Target man-days')}</td><td class="num">${fmt(mdB, 0)}</td></tr><tr><td>${L('مكتسبة (حسب اللي اتركب)', 'Earned (by erected weight)')} ${fmt(erProg * 100, 0)}%</td><td class="num">${fmt(mdB * erProg, 0)}</td></tr>
         <tr><td>${L('يوميات فعلية', 'Actual man-days')}</td><td class="num ${A.MD.erection > mdB * erProg + 0.5 && mdB ? 'neg' : ''}">${fmt(A.MD.erection, 1)}</td></tr>
         ${bud.filter(l => l.cat === 'equipment').map(l => { const act = Object.entries(A.ED).filter(([n]) => n.toLowerCase().includes(String(l.label).toLowerCase().split(/\s/)[0]) || String(l.label).toLowerCase().includes(n.toLowerCase().split(/\s/)[0])).reduce((a, [, d]) => a + d, 0);
@@ -216,6 +219,12 @@ async function ccProjectView(el, code) {
   const on = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { fail(e); } b.disabled = false; }; };
   on('cc-seed', async () => { if (await ccSeedBudget(code)) { toast(L('البادجت اتبنى ✔', 'Budget built ✔')); ccProjectView(el, code); } });
   on('cc-add', () => ccEditLine(code, null, () => ccProjectView(el, code)));
+  // 2.16: the erection plan (man-days per item, equipment days + monthly rent) is set here per project, not in the estimate
+  on('cc-iplan', async () => { const pj = (S.projects || []).find(p => p.project_no === code) || {};
+    let plan = pj.install_plan; if (!plan || !plan.length) { const ests = pj.rfq_id ? await fetchAll(() => S.sb.from('estimations').select('install_plan,status').eq('rfq_id', pj.rfq_id)).catch(() => []) : []; plan = ests.flatMap(e => e.install_plan || []); }
+    const m = modal({ wide: true, title: `🏗️ ${L('خطة التركيب', 'Erection plan')} — ${code} — ${pname(code)}`, body: '<div id="ip-b"></div>' });
+    instPlanTab($('#ip-b', m.el), { install_plan: plan }, true, async clean => { const r = await S.sb.from('projects').update({ install_plan: clean }).eq('project_no', code); if (!r.error) { pj.install_plan = clean;
+      if (await confirmBox(L('تحدّث سطور التركيب والمعدات في البادجت من الخطة دي؟', 'Update the erection and equipment budget lines from this plan?'))) { try { await ccSeedBudget(code); } catch (e) { fail(e); } } m.close(); ccProjectView(el, code); } return r; }); });
   on('cc-rerate', async () => { if (!(await confirmBox(L('هتطبق معدلات ساعات التصنيع الحالية بدل معدلات يوم فتح المشروع. تكمل؟', 'Apply the current fabrication rates instead of the ones from project opening?')))) return;
     const { error } = await S.sb.from('project_rates').upsert({ project_no: code, rates: current, taken_at: new Date().toISOString(), by_name: myName() }); if (error) throw error; ccProjectView(el, code); });
   on('cc-close', () => ccCloseout(code, { bud, A, tB, tDirect, tFull, sell, steelB, mdB }, () => ccProjectView(el, code)));
@@ -327,7 +336,7 @@ async function pageCcRates() {
 }
 
 // ---------- erection plan on the estimate (man-days per item + equipment days) ----------
-function instPlanTab(el, cur, ed) {
+function instPlanTab(el, cur, ed, saver) {
   let plan = (cur.install_plan || []).map(x => ({ ...x }));
   const draw = () => {
     const lab = plan.filter(p => p.kind === 'labour'), eq = plan.filter(p => p.kind === 'equip');
@@ -350,7 +359,7 @@ function instPlanTab(el, cur, ed) {
     $('#ip-al', el).onclick = () => { plan.push({ kind: 'labour', item: '', man_days: null }); draw(); };
     $('#ip-ae', el).onclick = () => { plan.push({ kind: 'equip', name: '', days: null, own: false, monthly_rent: null }); draw(); };
     $('#ip-save', el).onclick = async () => { const clean = plan.filter(p => (p.kind === 'labour' && (p.item || p.man_days)) || (p.kind === 'equip' && p.name));
-      const { error } = await S.sb.from('estimations').update({ install_plan: clean, updated_at: new Date().toISOString() }).eq('id', cur.id); if (error) return fail(error); cur.install_plan = clean; plan = clean.map(x => ({ ...x })); toast(L('اتحفظ ✔', 'Saved ✔')); draw(); };
+      const { error } = saver ? await saver(clean) : await S.sb.from('estimations').update({ install_plan: clean, updated_at: new Date().toISOString() }).eq('id', cur.id); if (error) return fail(error); cur.install_plan = clean; plan = clean.map(x => ({ ...x })); toast(L('اتحفظ ✔', 'Saved ✔')); draw(); };
   };
   draw();
 }

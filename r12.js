@@ -148,7 +148,7 @@ reviewVendorInvoice = async function (poId, invId) {
       const D = { move_type: 'in_invoice', partner_id: pt.id, project_no: p.project_no || null, ref: `${p.po_no} / ${v.inv_no}`, move_date: v.inv_date || today(),
         lines: [{ label: `${p.po_no}${t ? ' — ' + fmt(t.pct, 2) + '% ' + (t.text || '') : ''}`, account_id: acc, qty: 1, price: Math.round(nz(v.amount) / (1 + vat / 100) * 1e6) / 1e6, tax: vat }] };
       const u = r2(D.lines[0].price), tx = r2(nz(v.amount) - u);
-      const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toISOString().slice(0, 10);
+      const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toYMD();
       const jl = journalLines(D, false);
       const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
       const { data: mv, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
@@ -492,8 +492,8 @@ async function irContext(r) {   // project, client partner, contract PO, the sch
 }
 async function issueTaxFromRequest(r, pf) {
   const X = await irContext(r), due = new Date(); due.setDate(due.getDate() + 30);
-  const { data: mv, error } = await S.sb.from('acc_moves').insert({ move_type: 'out_invoice', journal_id: ACC.jrn.find(j => j.type === 'sale')?.id || null, move_date: today(), due_date: due.toISOString().slice(0, 10), partner_id: X.pt.id, project_no: r.project_no,
-    ref: (pf ? pf.pi_no + ' → ' : '') + L('طلب فاتورة', 'Invoice request') + ' #' + r.id, lines: pf?.lines || X.lines, amount_untaxed: nz(r.amount), amount_tax: nz(r.amount) * 0.15, amount_total: nz(r.amount) * 1.15, state: 'draft', po_ref: X.po, supply_ref: X.supply }).select().single(); if (error) throw error;
+  const { data: mv, error } = await S.sb.from('acc_moves').insert({ move_type: 'out_invoice', journal_id: ACC.jrn.find(j => j.type === 'sale')?.id || null, move_date: today(), due_date: due.toYMD(), partner_id: X.pt.id, project_no: r.project_no,
+    ref: (pf ? pf.pi_no + ' → ' : '') + L('طلب فاتورة', 'Invoice request') + ' #' + r.id, lines: pf?.lines || X.lines, amount_untaxed: hal(r.amount), amount_tax: hal(nz(r.amount) * 0.15), amount_total: hal(hal(r.amount) + hal(nz(r.amount) * 0.15)), state: 'draft', po_ref: X.po, supply_ref: X.supply }).select().single(); if (error) throw error;
   await S.sb.from('invoice_requests').update({ move_id: mv.id }).eq('id', r.id);
   if (pf) await S.sb.from('proformas').update({ move_id: mv.id, converted_at: new Date().toISOString(), converted_by_name: myName() }).eq('id', pf.id);
   toast(L('اتعملت مسودة الفاتورة الضريبية — راجع ورحّلها', 'Draft tax invoice created — check and post it')); editMove(mv, 'out_invoice');
@@ -510,7 +510,7 @@ openInvReq = async function (r) {
     await S.sb.from('invoice_requests').update({ status: 'rejected', reject_reason: n, decided_by_name: myName(), decided_at: new Date().toISOString() }).eq('id', r.id); m.close(); refreshInbox(); go(S.page); };
   $('#iq-ok', m.el).onclick = async () => { try { m.close(); await issueTaxFromRequest(r, pf); } catch (e) { fail(e); } };
   $('#iq-pf', m.el)?.addEventListener('click', async () => { try { const X = await irContext(r); const { data: no } = await S.sb.rpc('next_pi_no');
-      const { data: p, error } = await S.sb.from('proformas').insert({ pi_no: no, ir_id: r.id, project_no: r.project_no, partner_id: X.pt.id, pi_date: today(), lines: X.lines, amount_untaxed: nz(r.amount), amount_tax: nz(r.amount) * 0.15, amount_total: nz(r.amount) * 1.15, po_ref: X.po, supply_ref: X.supply, by_name: myName() }).select().single(); if (error) throw error;
+      const { data: p, error } = await S.sb.from('proformas').insert({ pi_no: no, ir_id: r.id, project_no: r.project_no, partner_id: X.pt.id, pi_date: today(), lines: X.lines, amount_untaxed: hal(r.amount), amount_tax: hal(nz(r.amount) * 0.15), amount_total: hal(hal(r.amount) + hal(nz(r.amount) * 0.15)), po_ref: X.po, supply_ref: X.supply, by_name: myName() }).select().single(); if (error) throw error;
       await S.sb.from('invoice_requests').update({ status: 'proforma' }).eq('id', r.id);
       await logEvent({ pcode: r.project_no }, 'note', `Proforma ${no} — ${money(nz(r.amount) * 1.15)}`); await notify(['pm'], `📄 ${r.project_no}: Proforma ${no} ${L('اتصدرت', 'issued')} — ${money(nz(r.amount) * 1.15)}`, { project_no: r.project_no, kind: 'pm' });
       m.close(); toast('Proforma ' + no + ' ✔'); printProforma(p); refreshInbox(); go(S.page); } catch (e) { fail(e); } });
@@ -791,6 +791,8 @@ Object.assign(EN, { 'صندوق الوارد': 'Inbox', 'الاعتمادات': 
 //  E1. RAFCO Mail (under Inbox): the company mailbox inside the ERP — folders, read, reply / reply all / forward, new mail (To/CC/BCC),
 //      attachments, search, read / unread, flag, move, delete, signature, link a mail to a project
 // ======================================================================
+// 2.16/2.17: a file counts as "inside the text" only if it is a picture the text uses — PDFs sent "inline" by Outlook were hidden
+const mlInline = a => !!(a && a.inline && a.cid && /^image\//i.test(a.type || ''));
 async function mailCall(a, body = {}) { const { data, error } = await S.sb.functions.invoke('mail', { body: { a, ...body } });
   if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); } if (data?.error) throw new Error(data.error); return data; }
 const MB = { folder: 'INBOX', page: 0, q: '', sel: null, folders: [] };

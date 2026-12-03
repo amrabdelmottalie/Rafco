@@ -26,7 +26,7 @@ async function editMove(mv, type) {
   if (!D.lines) D.lines = [];
   const kindP = sale ? ['customer', 'both'] : ['vendor', 'both'];
   const m = modal({ wide: true, title: `${MT[type]} ${D.name || ''}`, body: `<div class="form-grid">
-      ${type !== 'entry' ? `<div class="field span2"><label>${sale ? L('العميل', 'Customer') : L('المورد', 'Vendor')}</label><div style="display:flex;gap:6px"><select id="mv-pt" style="flex:1" ${ro ? 'disabled' : ''}><option value=""></option>${ACC.partners.filter(p => kindP.includes(p.kind)).map(p => `<option value="${p.id}" ${p.id === D.partner_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${ro ? '' : `<button class="btn ghost sm" id="mv-np" type="button">+</button>`}</div></div>` : ''}
+      ${type !== 'entry' ? `<div class="field span2"><label>${sale ? L('العميل', 'Customer') : L('المورد', 'Vendor')}</label><div style="display:flex;gap:6px"><select id="mv-pt" style="flex:1" ${ro ? 'disabled' : ''}><option value=""></option>${ACC.partners.filter(p => kindP.includes(p.kind)).map(p => `<option value="${p.id}" ${p.id === D.partner_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${ro ? '' : `<button class="btn ghost sm" id="mv-np" type="button">+</button>`}</div><div id="mv-pmiss"></div></div>` : ''}
       <div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="mv-d" value="${esc(D.move_date)}" ${ro ? 'disabled' : ''}></div>
       ${inv ? `<div class="field"><label>${L('تاريخ الاستحقاق', 'Due date')}</label><input type="date" id="mv-dd" value="${esc(D.due_date || '')}" ${ro ? 'disabled' : ''}></div>` : ''}
       <div class="field"><label>${L('المشروع (مركز التكلفة)', 'Project (cost centre)')}</label><select id="mv-pr" ${ro ? 'disabled' : ''}>${projOptions(D.project_no || '', false)}</select></div>
@@ -34,7 +34,7 @@ async function editMove(mv, type) {
       ${type === 'in_invoice' && !ro ? `<div class="field span2"><label>${L('من أمر شراء (يملا البنود والديو)', 'From a purchase order (fills lines and due date)')}</label><select id="mv-po"><option value=""></option></select></div>` : ''}
       ${type === 'out_invoice' ? `<div class="field"><label>${L('رقم أمر الشراء (العميل)', 'Customer PO')}</label><input id="mv-por" value="${esc(D.po_ref || '')}" ${ro ? 'disabled' : ''}></div>
         <div class="field"><label>${L('فاتورة توريد', 'Supply ref.')}</label><input id="mv-sup" value="${esc(D.supply_ref || '')}" ${ro ? 'disabled' : ''}></div>
-        <div class="field"><label>${L('ضمان الأعمال (محتجز)', 'Retention')}</label><input type="number" id="mv-ret" value="${esc(D.retention || 0)}" ${ro ? 'disabled' : ''}></div>
+        <div class="field"><label>${L('ضمان الأعمال %', 'Retention %')} <span class="muted" id="mv-retv"></span></label><input type="number" step="0.01" min="0" max="100" id="mv-ret" value="${esc(D.retention_pct != null ? D.retention_pct : (D.retention && D.amount_untaxed ? Math.round(D.retention / D.amount_untaxed * 1000000) / 10000 : 0))}" ${ro ? 'disabled' : ''}></div>
         <div class="field"><label>${L('خصم دفعات مقدمة', 'Advance deduction')}</label><input type="number" id="mv-adv" value="${esc(D.advance || 0)}" ${ro ? 'disabled' : ''}></div>
         <div class="field"><label>${L('دفعات مؤجلة', 'Deferred payments')}</label><input type="number" id="mv-def" value="${esc(D.deferred || 0)}" ${ro ? 'disabled' : ''}></div>` : ''}
       ${pay ? `<div class="field"><label>${L('الدفتر', 'Journal')}</label><select id="mv-j" ${ro ? 'disabled' : ''}>${ACC.jrn.filter(j => ['bank', 'cash'].includes(j.type)).map(j => `<option value="${j.id}" ${j.id === D.journal_id ? 'selected' : ''}>${esc(j.name)}</option>`).join('')}</select></div>
@@ -45,14 +45,15 @@ async function editMove(mv, type) {
     <div class="field"><label>${L('مرفق (الفاتورة الأصلية…)', 'Attachment (original invoice…)')} ${D.attachment ? `<span class="link" id="mv-att">✔ ${L('فتح', 'open')}</span>` : ''}</label>${ro ? '' : '<input type="file" id="mv-f">'}</div>
     ${mv?.state === 'posted' && inv ? `<p>${L('المدفوع', 'Paid')}: <b class="num">${money(D.amount_paid)}</b> — ${L('المتبقي', 'Residual')}: <b class="num">${money(resid(D))}</b></p>` : ''}`,
     foot: `${!mv || D.state === 'draft' ? `<button class="btn ghost" id="mv-save">${L('حفظ مسودة', 'Save draft')}</button><button class="btn green" id="mv-post">${L('ترحيل', 'Post')}</button>` : ''}
-      ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
+      ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && type !== 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
+      ${mv && D.state === 'posted' && type === 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-coll">💰 ${L('التحصيل (السيلز يبلّغ والحسابات تأكد)', 'Collection (Sales report, Accounts confirm)')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' ? `<button class="btn ghost" id="mv-print">🖨 ${L('طباعة الفاتورة الضريبية', 'Print tax invoice')}</button>` : ''}
       ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
   if (D.attachment) $('#mv-att', m.el).onclick = () => downloadPath(D.attachment);
   const tb = $('#mv-l tbody', m.el);
   const totals = () => { if (!inv) { const d = D.lines.reduce((a, l) => a + nz(l.debit), 0), c = D.lines.reduce((a, l) => a + nz(l.credit), 0); return { d, c }; }
-    const u = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price), 0), t = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * nz(l.tax) / 100, 0); return { u, t, g: u + t }; };
-  const drawTot = () => { const T = totals(); if (!$('#mv-tot', m.el)) return;
+    const u = hal(D.lines.reduce((a, l) => a + hal(nz(l.qty) * nz(l.price)), 0)), t = hal(D.lines.reduce((a, l) => a + hal(hal(nz(l.qty) * nz(l.price)) * nz(l.tax) / 100), 0)); return { u, t, g: hal(u + t) }; };
+  const drawTot = () => { const T = totals(); { const rv = $('#mv-retv', m.el); if (rv) rv.textContent = '= ' + money(ro ? nz(D.retention) : Math.round(nz($('#mv-ret', m.el).value) * T.u) / 100) + ' SAR'; } if (!$('#mv-tot', m.el)) return;
     $('#mv-tot', m.el).innerHTML = inv ? `${L('قبل الضريبة', 'Untaxed')}: <b class="num">${money(T.u)}</b> — ${L('الضريبة', 'VAT')}: <b class="num">${money(T.t)}</b> — ${L('الإجمالي', 'Total')}: <b class="num">${money(T.g)}</b>`
       : `${L('مدين', 'Debit')}: <b class="num">${money(T.d)}</b> — ${L('دائن', 'Credit')}: <b class="num">${money(T.c)}</b> ${Math.abs(T.d - T.c) > 0.005 ? `<span class="pill out">${L('غير متوازن', 'Unbalanced')}</span>` : '<span class="pill in">✔</span>'}`; };
   const draw = () => { if (!tb) return;
@@ -65,15 +66,22 @@ async function editMove(mv, type) {
     $$('[data-x]', tb).forEach(x => x.onclick = () => { D.lines.splice(Number(x.dataset.x), 1); draw(); });
     drawTot(); };
   draw();
+  $('#mv-ret', m.el)?.addEventListener('input', drawTot);
+  // 2.16: the customer's / vendor's data missing for the tax invoice → the accountant completes it here (saved for Sales too)
+  const pMiss = () => { const box = $('#mv-pmiss', m.el); if (!box) return; const p = ACC.partners.find(x => x.id === Number($('#mv-pt', m.el)?.value)); if (!p) return box.innerHTML = '';
+    const miss = partnerMissing(p); box.innerHTML = miss.length ? `<div class="msg wait" style="margin-top:4px;padding:4px 8px">⚠ ${L('بيانات ناقصة', 'Missing data')}: ${miss.join('، ')} <span class="link" id="mv-pfix">✎ ${L('كمّلها', 'Complete it')}</span></div>` : '';
+    const fx = $('#mv-pfix', m.el); if (fx) fx.onclick = () => editPartner(p, () => pMiss()); };
+  $('#mv-pt', m.el)?.addEventListener('change', pMiss); pMiss();
   if ($('#mv-add', m.el)) $('#mv-add', m.el).onclick = () => { D.lines.push(inv ? { label: '', account_id: (accBy(sale ? '401000' : '501000') || {}).id, qty: 1, price: 0, tax: 15 } : { account_id: null, label: '', debit: 0, credit: 0 }); draw(); };
   if ($('#mv-np', m.el)) $('#mv-np', m.el).onclick = async () => { const n = await prompt2(sale ? L('اسم العميل', 'Customer name') : L('اسم المورد', 'Vendor name')); if (!n) return;
     const { data, error } = await S.sb.from('acc_partners').insert({ name: n, kind: sale ? 'customer' : 'vendor' }).select().single(); if (error) return fail(error); ACC.partners.push(data);
     $('#mv-pt', m.el).insertAdjacentHTML('beforeend', `<option value="${data.id}" selected>${esc(n)}</option>`); };
   const collect = () => { D.partner_id = $('#mv-pt', m.el)?.value ? Number($('#mv-pt', m.el).value) : null; D.move_date = $('#mv-d', m.el).value; D.due_date = $('#mv-dd', m.el)?.value || null;
     D.project_no = $('#mv-pr', m.el).value || null; D.ref = $('#mv-rf', m.el).value.trim() || null;
-    if (type === 'out_invoice') { D.po_ref = $('#mv-por', m.el).value.trim() || null; D.supply_ref = $('#mv-sup', m.el).value.trim() || null; D.retention = nz($('#mv-ret', m.el).value); D.advance = nz($('#mv-adv', m.el).value); D.deferred = nz($('#mv-def', m.el).value); }
+    if (type === 'out_invoice') { D.po_ref = $('#mv-por', m.el).value.trim() || null; D.supply_ref = $('#mv-sup', m.el).value.trim() || null; D.retention_pct = Math.min(100, Math.max(0, nz($('#mv-ret', m.el).value))); D.advance = nz($('#mv-adv', m.el).value); D.deferred = nz($('#mv-def', m.el).value); }
     if (pay) { D.journal_id = Number($('#mv-j', m.el).value); D.amount_total = Number($('#mv-am', m.el).value) || 0; D.amount_untaxed = D.amount_total; D.amount_tax = 0; }
-    else if (inv) { const T = totals(); D.amount_untaxed = T.u; D.amount_tax = T.t; D.amount_total = T.g; D.journal_id = ACC.jrn.find(j => j.type === (sale ? 'sale' : 'purchase'))?.id; }
+    else if (inv) { const T = totals(); D.amount_untaxed = T.u; D.amount_tax = T.t; D.amount_total = T.g; D.journal_id = ACC.jrn.find(j => j.type === (sale ? 'sale' : 'purchase'))?.id;
+      if (type === 'out_invoice') D.retention = Math.round(nz(D.retention_pct) * T.u) / 100; }   // 2.16: retention is a % of the invoice before VAT
     else { const T = totals(); D.amount_total = T.d; D.amount_untaxed = T.d; D.journal_id = ACC.jrn.find(j => j.type === 'general')?.id; } };
   const save = async (post) => {
     collect();
@@ -85,7 +93,7 @@ async function editMove(mv, type) {
       const f = $('#mv-f', m.el)?.files?.[0]; if (f) D.attachment = (await attachFiles(D.project_no || 'ACC', 'accounts', [f], { kind: 'invoice' }))[0];
       const row = { move_type: type, ...(type === 'entry' && !mv ? { manual: true, created_by_name: ME().full_name || null } : {}), journal_id: D.journal_id || null, move_date: D.move_date, due_date: D.due_date, partner_id: D.partner_id, project_no: D.project_no, ref: D.ref, lines: D.lines,
         amount_untaxed: D.amount_untaxed || 0, amount_tax: D.amount_tax || 0, amount_total: D.amount_total || 0, attachment: D.attachment || null, po_id: D.po_id || null,
-        retention: D.retention || 0, advance: D.advance || 0, deferred: D.deferred || 0, po_ref: D.po_ref || null, supply_ref: D.supply_ref || null };
+        retention: D.retention || 0, retention_pct: D.retention_pct ?? null, advance: D.advance || 0, deferred: D.deferred || 0, po_ref: D.po_ref || null, supply_ref: D.supply_ref || null };
       if (post && type === 'out_invoice') { row.issued_at = new Date().toISOString(); row.inv_uuid = row.inv_uuid || (crypto.randomUUID ? crypto.randomUUID() : null); row.qr = zatcaQr(row, await companyInfo()); }
       if (post) { row.state = 'posted'; if (!D.name) { const { data } = await S.sb.rpc('next_move_name', { p_type: type }); row.name = data; } }
       const { data: saved, error } = mv ? await S.sb.from('acc_moves').update(row).eq('id', mv.id).select().single() : await S.sb.from('acc_moves').insert(row).select().single(); if (error) throw error;
@@ -105,6 +113,8 @@ async function editMove(mv, type) {
     await S.sb.from('acc_lines').insert(ls.map(l => ({ move_id: rv.id, account_id: l.account_id, label: 'Reversal: ' + (l.label || ''), partner_id: l.partner_id, project_no: l.project_no, debit: l.credit, credit: l.debit, line_date: today() })));
     await S.sb.from('acc_moves').update({ state: 'cancelled' }).eq('id', mv.id); m.close(); go(S.page); };
   if ($('#mv-pay', m.el)) $('#mv-pay', m.el).onclick = () => { m.close(); registerPayment(mv); };
+  // 2.16: a customer's payment goes one way only — Sales report it, Accounts confirm it in Collections
+  if ($('#mv-coll', m.el)) $('#mv-coll', m.el).onclick = () => { m.close(); go('acc_collect'); };
   if ($('#mv-print', m.el)) $('#mv-print', m.el).onclick = () => printTaxInvoice(mv);
   if ($('#mv-po', m.el)) { fetchAll(() => S.sb.from('v_pos').select('*').in('status', ['approved', 'sent', 'closed']).order('id', { ascending: false })).then(pos => {
       $('#mv-po', m.el).insertAdjacentHTML('beforeend', pos.map(p => `<option value="${p.id}">${esc(p.po_no)} — ${esc(p.supplier_name || '')} — ${money(p.total)}</option>`).join(''));
@@ -114,7 +124,7 @@ async function editMove(mv, type) {
         if (!pt) { const { data } = await S.sb.from('acc_partners').insert({ name: p.supplier_name || 'Supplier', kind: 'vendor', supplier_id: p.supplier_id }).select().single(); if (data) { ACC.partners.push(data); pt = data; $('#mv-pt', m.el).insertAdjacentHTML('beforeend', `<option value="${data.id}">${esc(data.name)}</option>`); } }
         if (pt) $('#mv-pt', m.el).value = pt.id; $('#mv-pr', m.el).value = p.project_no || ''; $('#mv-rf', m.el).value = p.po_no; D.po_id = p.id;
         const acc = (accBy('501000') || {}).id; D.lines = ls.map(l => ({ label: l.descr || l.code || '', account_id: acc, qty: nz(l.qty), price: nz(l.unit_price), tax: nz(p.vat_pct) }));
-        if (p.due_days != null) { const d = new Date($('#mv-d', m.el).value || today()); d.setDate(d.getDate() + nz(p.due_days)); $('#mv-dd', m.el).value = d.toISOString().slice(0, 10); }
+        if (p.due_days != null) { const d = new Date($('#mv-d', m.el).value || today()); d.setDate(d.getDate() + nz(p.due_days)); $('#mv-dd', m.el).value = d.toYMD(); }
         draw(); toast(L('اتملت من أمر الشراء — الديو', 'Filled from the PO — due') + ' ' + (p.payment_terms || '')); }; }).catch(() => {}); }
 }
 // accounting lines for a document (Odoo logic)

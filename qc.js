@@ -45,6 +45,7 @@ async function qcProject(pno, el, kind = 'assembly') {
     if (notDone.length) return toast(`${notDone.length} ${L('قطعة المرحلة دي لسه ماتعملتش في الإنتاج', 'pieces have not done this stage in production yet')}`, true);
     // the check form: note (required on reject) + photos of the problem; date and time are set automatically
     const form = await qcCheckForm(b.dataset.qv, sel, k); if (!form) return; const note = form.note || null;
+    if (k === 'ship' && b.dataset.qv === 'ok' && !(await mySign())) return;   // 2.16: QC signs the delivery note electronically
     const rec = { st: b.dataset.qv, by: myName(), at: new Date().toISOString(), note };
     let photos = []; try { for (const f of form.files) photos.push(await putFile(pno, 'qa', `QC_${k}_${today()}_${f.name}`, f)); } catch (e) { return fail(e); }
     if (photos.length) rec.photos = photos.length;

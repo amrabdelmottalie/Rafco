@@ -4,7 +4,7 @@
 'use strict';
 
 // ── from sales.js ──
-const clientOptions = (sel) => '<option value=""></option>' + (S.clients || []).map(c => `<option value="${c.id}" ${String(c.id) === String(sel) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+const clientOptions = (sel) => '<option value=""></option>' + (S.clients || []).filter(c => c.active !== false || String(c.id) === String(sel)).map(c => `<option value="${c.id}" ${String(c.id) === String(sel) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 
 // ── from quote.js ──
 const QB_FIELDS = [
@@ -94,8 +94,8 @@ function quotePreviewHtml(D) {
     ${Object.entries(QT_SUB).filter(([k]) => (D[k] || []).length).map(([k, s]) => `<h3>${s.t}</h3><table class="qt"><thead><tr><th>#</th>${s.cols.map(c => `<th>${e(c[1])}</th>`).join('')}</tr></thead><tbody>${D[k].map((x, i) => `<tr><td>${i + 1}</td>${s.cols.map(c => `<td>${e(x[c[0]])}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}
     <h3>11) Prices</h3><table class="qt"><thead><tr><th>#</th><th>Description</th><th>Unit</th><th>Qty</th><th>Price / Unit</th><th>Total Price (SAR)</th></tr></thead><tbody>
       ${(D.items || []).map((it, i) => `<tr><td class="c">${i + 1}</td><td>${br(it.desc)}</td><td class="c">${e(it.unit)}</td><td class="r">${e(it.qty)}</td><td class="r">${nz(it.unit_price) ? n2(it.unit_price) : ''}</td><td class="r">${n2(it.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="5" class="r">TOTAL (SAR)</td><td class="r">${n2(t)}</td></tr><tr><td colspan="5" class="r">VAT 15% (SAR)</td><td class="r">${n2(t * 0.15)}</td></tr><tr class="tot"><td colspan="5" class="r">Total with VAT 15% (SAR)</td><td class="r"><b>${n2(t * 1.15)}</b></td></tr></tfoot></table>
-    <p><i>Only / ${e(numWords(t * 1.15))} SAR</i></p>
+      <tfoot><tr><td colspan="5" class="r">TOTAL (SAR)</td><td class="r">${n2(t)}</td></tr><tr><td colspan="5" class="r">VAT 15% (SAR)</td><td class="r">${n2(hal(hal(t) * 0.15))}</td></tr><tr class="tot"><td colspan="5" class="r">Total with VAT 15% (SAR)</td><td class="r"><b>${n2(hal(hal(t) + hal(hal(t) * 0.15)))}</b></td></tr></tfoot></table>
+    <p><i>Only / ${e(numWords(hal(hal(t) + hal(hal(t) * 0.15))))} SAR</i></p>
     <h3>Notes</h3><ol>${(D.notes || []).map(x => `<li>${e(x)}</li>`).join('')}</ol><h3>Payment terms</h3><ol>${(D.payment || []).map(x => `<li>${e(x)}</li>`).join('')}</ol></div>`;
 }
 function quotePreview(D, r, extra = '') { modal({ wide: true, title: `👁 RAFCO_Quotation_${D.ref || r?.pcode || ''} — Rev${D.rev}`, body: quotePreviewHtml(D) + extra, foot: '' }); }

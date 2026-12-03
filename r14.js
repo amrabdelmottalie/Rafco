@@ -30,7 +30,7 @@ if (typeof EN === 'object') EN['التتبع المباشر'] = 'Live tracking';
 // =====================================================================================
 // Supplier dues (from the PO payment terms), procurement payment requests, supplier payment alerts
 // =====================================================================================
-const supAddDays = (d, n) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); x.setDate(x.getDate() + (Number(n) || 0)); return x.toISOString().slice(0, 10); };
+const supAddDays = (d, n) => { const x = new Date(String(d).slice(0, 10) + 'T00:00:00'); x.setDate(x.getDate() + (Number(n) || 0)); return x.toYMD(); };
 const dayDiff = d => Math.round((new Date(String(d).slice(0, 10) + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
 async function supplierDues() {
   const q = async fn => { try { return await fn(); } catch (e) { return []; } };
@@ -207,9 +207,9 @@ if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_d
         setTimeout(() => window.desktop.applyUpdate(), 1500);
       } else {
         st.innerHTML = `<div class="upd-msg bad">⚠ ${L('التحميل ما كملش', 'The download did not finish')}${err ? ' — ' + esc(err) : ''} — ${L('غالباً النت', 'probably the connection')}</div>
-          <button class="btn green" id="upd-retry">🔁 ${L('حاول تاني', 'Try again')}</button> <button class="btn ghost" id="upd-skip">${L('كمّل على النسخة الحالية', 'Continue on the current version')}</button>`;
+          <button class="btn green" id="upd-retry">🔁 ${L('حاول تاني', 'Try again')}</button> ${m.force ? `<div class="muted">${L('التحديث ده إجباري — لازم ينزل قبل ما تكمل شغل', 'This update is required — it must be installed before you continue')}</div>` : `<button class="btn ghost" id="upd-skip">${L('كمّل على النسخة الحالية', 'Continue on the current version')}</button>`}`;
         $('#upd-retry').onclick = () => { started = false; go1(); };
-        $('#upd-skip').onclick = () => { o.remove(); shown = false; };
+        if ($('#upd-skip')) $('#upd-skip').onclick = () => { o.remove(); shown = false; };
       }
     }
   }
@@ -313,16 +313,29 @@ async function composeToClient({ pno, dept, subject, html, files = [], fileChoic
     foot: `<button class="btn green" id="ct-go">${L('جهّز الإيميل ›', 'Prepare the e-mail ›')}</button>` });
   let th = [];
   const pickNow = () => { const to = [], cc = []; $$('[data-rc]', m.el).forEach(s => { const c = all[Number(s.dataset.rc)]; if (s.value === 'to') to.push(c.email); if (s.value === 'cc') cc.push(c.email); }); return { to, cc }; };
+  // 2.16: Reply → pick the person → pick which of his e-mails to answer (from the saved mail, fast)
+  const mailsOf = async a => { a = String(a || '').toLowerCase(); if (!a) return [];
+    const cols = 'folder,uid,subject,date,from_name,from_addr,to_list';
+    const [f1, f2] = await Promise.all([S.sb.from('mail_msgs').select(cols).eq('user_id', S.user.id).ilike('from_addr', a).order('date', { ascending: false }).limit(25),
+      S.sb.from('mail_msgs').select(cols).eq('user_id', S.user.id).contains('to_list', [{ address: a }]).order('date', { ascending: false }).limit(25)]);
+    let it = [...(f1.data || []), ...(f2.data || [])].map(x => ({ folder: x.folder, uid: x.uid, subject: x.subject, date: x.date, from: [{ name: x.from_name, address: x.from_addr }], to: x.to_list || [] }));
+    if (!it.length) { try { it = (await mailCall('thread', { address: a })).items || []; } catch (e) { /* */ } }
+    const seen = new Set(); return it.filter(x => { const k = x.folder + ':' + x.uid; if (seen.has(k)) return false; seen.add(k); return true; }).sort((x, y) => new Date(y.date) - new Date(x.date)).slice(0, 25); };
   const loadTh = async () => { const box = $('#ct-th', m.el); if ($('[name="ctm"]:checked', m.el).value !== 'reply') return box.innerHTML = '';
-    box.innerHTML = '<div class="loading">…</div>'; th = [];
-    const addrs = [...new Set([...pickNow().to, ...pickNow().cc, ...all.map(c => c.email)])].slice(0, 6);
-    for (const a of addrs) { try { th.push(...((await mailCall('thread', { address: a, words })).items || [])); } catch (e) { /* */ } }
-    const seen = new Set(); th = th.filter(x => { const k = x.folder + ':' + x.uid; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 12);
-    box.innerHTML = th.length ? th.map((x, i) => `<label class="chk"><input type="radio" name="ct-t" value="${i}" ${i ? '' : 'checked'}> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span></label>`).join('<br>')
-      : `<div class="muted">${L('مفيش إيميلات قديمة مع العميل عن المشروع — هيتعمل إيميل جديد', 'No earlier mails with the client about the project — a new e-mail will be made')}</div>`; };
+    const ppl = [...new Map([...pickNow().to, ...pickNow().cc, ...all.map(c => c.email)].filter(Boolean).map(a => [a, all.find(c => c.email === a)])).entries()];
+    box.innerHTML = `<div class="rp-box"><div><b>1. ${L('هترد على مين؟', 'Reply to whom?')}</b><div class="rp-ppl">${ppl.map(([a, c], i) => `<label class="chk"><input type="radio" name="rp-p" value="${esc(a)}" ${i ? '' : 'checked'}> <b>${esc(c?.name || a)}</b> <span class="ltr muted">${esc(a)}</span></label>`).join('')
+        || `<div class="muted">${L('مفيش جهات اتصال — اكتب الإيميل', 'No contacts — type the address')}</div>`}<input id="rp-a" class="ltr" placeholder="${L('أو اكتب إيميل تاني…', 'or type another address…')}" style="margin-top:4px"></div></div>
+      <div><b>2. ${L('على أنهي إيميل؟', 'On which e-mail?')}</b><div id="rp-l"></div></div></div>`;
+    const list = async a => { const l = $('#rp-l', m.el); l.innerHTML = '<div class="loading">…</div>'; th = await mailsOf(a);
+      l.innerHTML = th.length ? th.map((x, i) => `<label class="chk rp-m"><input type="radio" name="ct-t" value="${i}" ${i ? '' : 'checked'}> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span></label>`).join('')
+        : `<div class="msg wait">${L('مفيش إيميلات مع الشخص ده — اختار شخص تاني، أو اختار "إيميل جديد"', 'No e-mails with this person — pick someone else, or choose "New e-mail"')}</div>`; };
+    $$('[name="rp-p"]', m.el).forEach(x => x.onchange = () => list(x.value));
+    $('#rp-a', m.el).onchange = e => { const v = e.target.value.trim(); if (v) { $$('[name="rp-p"]', m.el).forEach(x => { x.checked = false; }); list(v); } };
+    if (ppl.length) list(ppl[0][0]); else $('#rp-l', m.el).innerHTML = ''; };
   $$('[name="ctm"]', m.el).forEach(x => x.onchange = loadTh); if (preferReply) loadTh();
   $('#ct-go', m.el).onclick = async () => {
     const { to, cc } = pickNow(), mode = $('[name="ctm"]:checked', m.el).value, ti = Number($('[name="ct-t"]:checked', m.el)?.value);
+    if (mode === 'reply' && !th[ti]) return toast(L('اختار الإيميل اللي هترد عليه — أو اختار "إيميل جديد"', 'Choose the e-mail to reply to — or choose "New e-mail"'), true);
     const b = $('#ct-go', m.el); b.disabled = true; b.textContent = L('بيجهز…', 'Preparing…');
     let F = [...files];
     try { if (fileChoices) for (const [i, f] of fileChoices.entries()) { if (!$(`[data-fc="${i}"]`, m.el)?.checked) continue; const { blob } = await getBlob(f.path); F.push(new File([blob], f.name, { type: blob.type || '' })); } }

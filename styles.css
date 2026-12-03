@@ -721,3 +721,31 @@ td.ltr b{cursor:pointer}
 .ct-pick select.sm{padding:2px 4px;margin-inline-end:6px}
 .q-files{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .q-files>.muted{flex-basis:100%}
+
+/* 2.16 one-press guard */
+.btn.busy, button.busy { opacity: .75; cursor: progress; }
+.btn.busy::after, button.busy::after { content: ' — جاري…'; font-size: .9em; }
+html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' — working…'; }
+/* 2.16 delivery note signature boxes */
+.dn-sign2 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 18px; }
+.dn-sign2 .dnb { border: 1px solid #333; padding: 4px; text-align: center; font-size: 10px; display: flex; flex-direction: column; min-height: 120px; }
+.dn-sign2 .dnb-s { height: 58px; display: flex; align-items: center; justify-content: center; }
+.dn-sign2 .dnb-s img { max-height: 56px; max-width: 100%; }
+.dn-sign2 .dnb-n { font-weight: bold; min-height: 13px; }
+.dn-sign2 .dnb-t, .dn-sign2 .dnb-x { color: #444; min-height: 12px; }
+.dn-sign2 .dnb-h { margin-top: auto; border-top: 1px solid #333; padding-top: 3px; font-weight: bold; }
+/* 2.16 estimate: overhead/profit bar + editable final prices */
+.ohp-bar { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 10px; border: 2px solid #0f3d7a; border-radius: 10px; background: #eef4ff; }
+.ohp-bar .ef { min-width: 170px; }
+.res .ro-in { width: 120px; text-align: end; padding: 2px 6px; background: rgba(255,255,255,.92); color: #111; border: 1px solid #94a3b8; border-radius: 4px; }
+.res .ro-in.ed { border-color: #d97706; background: #fffbeb; }
+.res-profit { margin-top: 6px; font-size: 12px; color: #16a34a; }
+.res-profit.neg { color: #dc2626; }
+.dw-box { margin-top: 10px; border-top: 1px dashed #cbd5e1; padding-top: 8px; }
+.dw-box h4 { margin: 0 0 6px; }
+.rp-box { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; margin-top: 8px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; }
+.rp-box .chk { display: block; padding: 3px 0; }
+#rp-l { max-height: 260px; overflow: auto; }
+.res-card .link { color: #93c5fd; } .res-card .muted { color: #cbd5e1; }
+/* 2.18 offline outbox bar */
+#ob-bar { position: fixed; inset-inline-start: 12px; bottom: 12px; z-index: 9999; background: #92400e; color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }

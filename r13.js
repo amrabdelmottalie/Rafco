@@ -270,7 +270,7 @@ mailCompose = function ({ mode, src, to = '', subject = '', html = '', files = [
       // pictures inside the text go as inline attachments (cid:) so every mail program shows them
       const tmp = document.createElement('div'); tmp.innerHTML = ed.innerHTML; let k = 0;
       $$('img[src^="data:"]', tmp).forEach(im => { const mt = /^data:([^;]+);base64,(.*)$/.exec(im.getAttribute('src')); if (!mt) return; const cid = `img${Date.now()}${k++}@rafco`; atts.push({ name: `image${k}.${mt[1].split('/')[1] || 'png'}`, type: mt[1], data: mt[2], cid }); im.setAttribute('src', 'cid:' + cid); });
-      if (mode === 'fwd') for (const a of (src.attachments || []).filter(x => !x.inline)) { const x = await mailCall('att', { folder: src.folder || ML.folder, uid: src.uid, i: a.i }); atts.push({ name: x.name, type: x.type, data: x.data }); }
+      if (mode === 'fwd') for (const a of (src.attachments || []).filter(x => !mlInline(x))) { const x = await mailCall('att', { folder: src.folder || ML.folder, uid: src.uid, i: a.i }); atts.push({ name: x.name, type: x.type, data: x.data }); }
       const p2 = $('#mc-pj', m.el).value || null;
       const r = await mailCall('send', { to: to2, cc: split($('#mc-cc', m.el).value), bcc: split($('#mc-bcc', m.el).value), subject: $('#mc-s', m.el).value, html: `<div style="font-family:Segoe UI,Tahoma,Arial;font-size:14px">${tmp.innerHTML}</div>`,
         in_reply_to: src && mode !== 'fwd' ? src.mid : undefined, references: src && mode !== 'fwd' ? [].concat(src.references || [], src.mid || []).filter(Boolean) : undefined, attachments: atts, project_no: p2 || undefined });

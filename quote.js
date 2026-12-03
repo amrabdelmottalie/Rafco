@@ -150,7 +150,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
   const H = [['ref', 'Ref (Job No.)'], ['rev', 'Rev'], ['date', 'Date'], ['client', 'Client'], ['attn', 'Attn', 1], ['project_title', 'Project', 1], ['location', 'Location'],
     ['scope_title', 'Scope title'], ['scope_subtitle', 'Scope subtitle'], ['finish_cold', 'Finishing — cold formed'], ['finish_main', 'Finishing — main members'],
     ['supply_days', 'Supply period (Section 4)'], ['supply_period', 'Fabrication & Supply time'], ['erection_period', 'Erection time'], ['validity', 'Validity']];
-  function totals() { const t = D.items.reduce((a, i) => a + nz(i.amount), 0); return { t, v: t * 0.15, g: t * 1.15 }; }
+  function totals() { const t = hal(D.items.reduce((a, i) => a + nz(i.amount), 0)), v = hal(t * 0.15); return { t, v, g: hal(t + v) }; }
   function draw() {
     const T = totals(), b = D.buildings[bi];
     B.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
@@ -234,7 +234,8 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
   }
   async function save() {
     const row = { rfq_id: r.id, rev: theRev, data: D, total: totals().t, updated_at: new Date().toISOString() };
-    if (doc) { const { error } = await S.sb.from('quote_docs').update(row).eq('id', doc.id); if (error) { fail(error); return false; } }
+    if (doc) { if (!(await editGuard('quote_docs', doc.id, doc.updated_at))) return false;
+      const { error } = await S.sb.from('quote_docs').update(row).eq('id', doc.id); if (error) { fail(error); return false; } doc.updated_at = row.updated_at; }
     else { const { data, error } = await S.sb.from('quote_docs').insert({ ...row, status: 'draft' }).select().single(); if (error) { fail(error); return false; } doc = data;
       await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']); }
     return true;
@@ -247,6 +248,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     const base = qName();
     const st = toast ? toast('جاري إصدار العرض…') : null;
     try {
+      { const { data: now } = await S.sb.from('quote_docs').select('released_at').eq('id', doc.id).maybeSingle(); if (now?.released_at) { toast(L('العرض ده اتصدر قبل كده ✔', 'This quotation was already released ✔')); return; } }
       await needQuoteLibs();
       const blob = renderQuoteDocx(D);
       const docxPath = await putFile(r.pcode, 'quotation', base + '.docx', new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
@@ -257,7 +259,8 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
         pdfPath = await putFile(r.pcode, 'quotation', base + '.pdf', new Blob([res.pdf], { type: 'application/pdf' }));
       }
       // record the release and move the order FIRST — on a phone, opening the file can stop the page
-      ({ error } = await S.sb.from('quote_docs').update({ docx_path: docxPath, pdf_path: pdfPath, released_at: new Date().toISOString() }).eq('id', doc.id)); if (error) throw error;
+      let rel; ({ data: rel, error } = await S.sb.from('quote_docs').update({ docx_path: docxPath, pdf_path: pdfPath, released_at: new Date().toISOString() }).eq('id', doc.id).is('released_at', null).select('id')); if (error) throw error;
+      if (!(rel || []).length) { toast(L('العرض ده اتصدر قبل كده ✔', 'This quotation was already released ✔')); return; }   // 2.16: released once only
       await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', theRev).in('status', ['draft', 'sent']);
       // the CEO approves every released quotation before Sales gets it (round 8 note 3); his own release is approved at once
       const ceo = S.profile?.role === 'admin';
@@ -277,6 +280,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     if (miss.length && !(await confirmBox(`تيست: في ${miss.length} خانة ناقصة في العرض. تكمل الإصدار برضه؟`))) return;
     if (ed && !(await save())) return;
     try {
+      { const { data: now } = await S.sb.from('quote_docs').select('released_at').eq('id', doc.id).maybeSingle(); if (now?.released_at) { toast(L('العرض ده اتصدر قبل كده ✔', 'This quotation was already released ✔')); return; } }
       await needQuoteLibs();
       const blob = renderQuoteDocx(D);
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -300,7 +304,7 @@ function renderQuoteDocx(D) {
     ...D, buildings: D.buildings,
     has_mezz: D.mezz.length > 0, mezz: sn(D.mezz), has_ladder: D.ladders.length > 0, ladders: sn(D.ladders), has_fascia: D.fascia.length > 0, fascia: D.fascia,
     items: D.items.map((it, i) => ({ sn: i + 1, desc: it.desc, unit: it.unit, qty: it.qty, unit_price: nz(it.unit_price) ? Number(it.unit_price).toLocaleString('en-US', { maximumFractionDigits: 4, minimumFractionDigits: 2 }) : '', amount: n2(it.amount) })),
-    total: n2(t), vat: n2(t * 0.15), grand: n2(t * 1.15), words: numWords(t * 1.15) + ' SAR'
+    total: n2(hal(t)), vat: n2(hal(hal(t) * 0.15)), grand: n2(hal(hal(t) + hal(hal(t) * 0.15))), words: numWords(hal(hal(t) + hal(hal(t) * 0.15))) + ' SAR'
   });
   // round 10: repeated template sections duplicate the bookmarks (same w:id, unpaired start/end) → Word says "unreadable content". Drop them all.
   const z = doc.getZip();

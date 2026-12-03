@@ -171,7 +171,7 @@ async function openTrip(id, after) {
     m.close(); refreshInbox(); after ? after() : go(S.page); };
   // 1. production
   if (t.status === 'requested' && isProd() && inMod('fab')) { A.innerHTML = `<div class="act-box"><b>${L('مطلوب موافقتك على شحن الكمية دي', 'Your approval is needed to ship this load')}</b><div><button class="btn green" id="tp-p">✔ ${L('موافقة الإنتاج', 'Production OK')}</button> <button class="btn red" id="tp-px">✖ ${L('رفض', 'Reject')}</button></div></div>`;
-    $('#tp-p', A).onclick = () => done({ status: 'prod_ok', prod_by_name: myName(), prod_at: nowIso() }, 'prod_ok', L('الإنتاج وافق — مطلوب مراجعة التحميلة وتحديد العربيات', 'production OK — review the load and choose the vehicles'), 'storekeeper', 'store_ship');
+    $('#tp-p', A).onclick = async () => (await mySign()) && done({ status: 'prod_ok', prod_by: S.user?.id || null, prod_by_name: myName(), prod_at: nowIso() }, 'prod_ok', L('الإنتاج وافق — مطلوب مراجعة التحميلة وتحديد العربيات', 'production OK — review the load and choose the vehicles'), 'storekeeper', 'store_ship');
     $('#tp-px', A).onclick = async () => { const n = await prompt2(L('سبب الرفض', 'Reason'), ''); if (n) done({ status: 'cancelled', notes: (t.notes ? t.notes + ' — ' : '') + n }, 'cancelled', L('الإنتاج رفض', 'production rejected') + ': ' + n, 'pm', 'pm'); }; }
   // 2. store: vehicle types + numbers
   if (t.status === 'prod_ok' && isStore() && inMod('store')) {
@@ -255,7 +255,7 @@ function storeLoad(A, t, items, tvs, loadedTo, m, after) {
     const setIds = async ids => { v.item_ids = ids; const { error } = await S.sb.from('trip_vehicles').update({ item_ids: ids }).eq('id', v.id); if (error) fail(error); draw(); };
     $$('[data-off]', A).forEach(x => x.onclick = () => setIds((v.item_ids || []).filter(i => i !== Number(x.dataset.off))));
     $('#ld-on', A)?.addEventListener('click', () => { const ids = $$('[data-id]:checked', A).map(x => Number(x.dataset.id)); if (!ids.length) return toast(L('حدد قطع', 'Select pieces'), true); setIds([...(v.item_ids || []), ...ids]); });
-    $('#ld-dn', A)?.addEventListener('click', async () => { if (!(await confirmBox(`${L('إصدار الدليفري نوت لـ', 'Issue the delivery note for')} ${v.plate} — ${on.length} ${L('بند', 'items')}؟`))) return;
+    $('#ld-dn', A)?.addEventListener('click', async () => { if (!(await mySign())) return; if (!(await confirmBox(`${L('إصدار الدليفري نوت لـ', 'Issue the delivery note for')} ${v.plate} — ${on.length} ${L('بند', 'items')}؟`))) return;
       try { const { data: no } = await S.sb.rpc('next_dn_no');
         const { data: dn, error } = await S.sb.from('delivery_notes').insert({ dn_no: no || ('DN-' + Date.now()), project_no: t.project_no, to_place: t.destination, driver_name: v.driver_name, driver_iqama: v.iqama_no || null, truck_no: v.plate, driver_phone: v.phone || null,
           vehicle_desc: [VTYPES[v.vtype], v.make_model].filter(Boolean).join(' — '), reg_no: v.reg_no, licence_no: v.licence_no || null, eta: t.eta || null, tr_id: t.id, trip_vehicle_id: v.id, notes: t.tr_no, status: 'issued', location_url: t.location_url || null }).select().single(); if (error) throw error;
