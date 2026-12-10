@@ -5,7 +5,7 @@
 
 // ── from r3.js ──
 async function pageInstWork() {
-  const dns = (await fetchAll(() => S.sb.from('delivery_notes').select('*').eq('status', 'issued').order('id'))).filter(Boolean);
+  const dns = (await fetchAll(() => S.sb.from('delivery_notes').select('*').eq('status', 'issued').eq('approval', 'approved').order('id'))).filter(Boolean);
   $('#page').innerHTML = `<div class="page-head"><h1>${L('التركيب', 'Installation')}</h1><div class="grow"></div><button class="btn ghost" id="iw-pr">🛒 ${L('طلب شراء للموقع', 'Purchase request for site')}</button></div>
     ${dns.length ? `<div class="card"><h3 class="sec" style="margin-top:0">📥 ${L('شحنات وصلتك — سجّل الاستلام', 'Shipments to receive')} (${dns.length})</h3>${dns.map((d, i) => `<div class="dn-in"><b class="ltr">${esc(d.dn_no)}</b> — ${esc(d.project_no)} ${esc(pname(d.project_no))} — ${esc(d.driver_name || '')} ${esc(d.truck_no || '')} <button class="btn green sm" data-rc="${i}">${L('استلام', 'Receive')}</button></div>`).join('')}</div>` : ''}
     <div id="iw"></div>`;

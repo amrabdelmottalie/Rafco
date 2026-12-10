@@ -32,10 +32,11 @@ async function dnSignBoxes(dn) {
   const { data: crt } = dn.created_by ? await S.sb.from('profiles').select('full_name').eq('id', dn.created_by).maybeSingle() : { data: null };
   let qc = null; try { const ids = (await fetchAll(() => S.sb.from('fab_items').select('id').eq('dn_id', dn.id))).map(x => x.id);
     if (ids.length) { const { data } = await S.sb.from('qc_checks').select('checked_by,checked_by_name,checked_at').in('item_id', ids.slice(0, 300)).eq('stage', 'ship').eq('result', 'ok').order('checked_at', { ascending: false }).limit(1); qc = data?.[0] || null; } } catch (x) { /* */ }
-  const prodId = tr?.prod_by || await profIdByName(tr?.prod_by_name).catch(() => null);
+  const prodId = dn.prod_ok_by || tr?.prod_by || await profIdByName(tr?.prod_by_name).catch(() => null);
+  if (dn.qc_ok_at) qc = { checked_by: dn.qc_ok_by, checked_by_name: dn.qc_ok_name, checked_at: dn.qc_ok_at };   // 2.20: the QC manager's approval of this note
   const [sStore, sProd, sQc] = await Promise.all([signOf(dn.created_by), signOf(prodId), signOf(qc?.checked_by)].map(p => p.catch(() => null)));
   const box = (title, sign, name, at, extra) => `<div class="dnb"><div class="dnb-s">${sign ? `<img src="${e(sign)}" alt="">` : ''}</div><div class="dnb-n">${e(name || '')}</div>${extra ? `<div class="dnb-x">${extra}</div>` : ''}<div class="dnb-t">${e(dtSign(at))}</div><div class="dnb-h">${title}</div></div>`;
-  return `<div class="dn-sign2 pg-keep">${box('Inventory Management', sStore?.sign, crt?.full_name || sStore?.full_name, dn.created_at)}${box('Production Management', sProd?.sign, tr?.prod_by_name || sProd?.full_name, tr?.prod_at)}
+  return `<div class="dn-sign2 pg-keep">${box('Inventory Management', sStore?.sign, crt?.full_name || sStore?.full_name, dn.created_at)}${box('Production Management', sProd?.sign, dn.prod_ok_name || tr?.prod_by_name || sProd?.full_name, dn.prod_ok_at || tr?.prod_at)}
     ${box('QC Department', sQc?.sign, qc?.checked_by_name || sQc?.full_name, qc?.checked_at)}${box('Received by', '', dn.driver_name, '', dn.driver_iqama ? 'Iqama: ' + e(dn.driver_iqama) : '')}
     ${box('Received at site', dn.recv_sign, dn.recv_name, dn.recv_at)}</div>`;
 }

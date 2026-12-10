@@ -749,3 +749,32 @@ html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' â€
 .res-card .link { color: #93c5fd; } .res-card .muted { color: #cbd5e1; }
 /* 2.18 offline outbox bar */
 #ob-bar { position: fixed; inset-inline-start: 12px; bottom: 12px; z-index: 9999; background: #92400e; color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }
+/* 2.20 â€” phone buttons next to numbers, calls, company directory, delivery-note approval */
+.ph-act { display: inline-flex; gap: 2px; margin-inline-start: 4px; vertical-align: middle; }
+.ph-act a { cursor: pointer; font-size: 12px; text-decoration: none; padding: 0 2px; border-radius: 4px; }
+.ph-act a:hover { background: var(--in, #e8f5ee); }
+@media print { .ph-act, #call-ov { display: none !important; } }
+#call-ov { position: fixed; inset: 0; z-index: 9999; background: rgba(8, 18, 38, .78); display: flex; align-items: center; justify-content: center; }
+#call-ov .co-card { background: #fff; border-radius: 16px; padding: 24px 28px; text-align: center; min-width: 280px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+#call-ov .co-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; justify-content: center; }
+#call-ov .co-av { width: 72px; height: 72px; border-radius: 50%; background: #dbeafe; color: #1e3a8a; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 600; }
+#call-ov .co-av.big { position: absolute; width: 120px; height: 120px; font-size: 42px; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+#call-ov .co-av.hide { display: none; }
+#call-ov .co-call { position: relative; width: min(960px, 96vw); height: min(620px, 90vh); background: #0b1220; border-radius: 16px; overflow: hidden; }
+#call-ov #co-rv { width: 100%; height: 100%; object-fit: contain; background: #0b1220; }
+#call-ov #co-lv { position: absolute; width: 180px; max-width: 32%; bottom: 72px; inset-inline-end: 12px; border-radius: 10px; background: #111; }
+#call-ov .co-top { position: absolute; top: 10px; inset-inline-start: 14px; color: #fff; }
+#call-ov .co-top .muted { color: #cbd5e1; }
+#call-ov .co-bar { position: absolute; bottom: 12px; left: 0; right: 0; display: flex; gap: 8px; justify-content: center; }
+#call-ov .co-bar .btn.ghost { background: #fff; }
+#call-ov .co-bar .btn.off { background: #fecaca; }
+#call-ov .co-bar .btn.on { background: #bbf7d0; }
+.btn.red { background: #c8102e; color: #fff; border-color: #c8102e; }
+.cd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.cd-card { background: #fff; border: 1px solid var(--line, #e5e7eb); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cd-h { display: flex; gap: 10px; align-items: center; }
+.cd-av { position: relative; width: 44px; height: 44px; border-radius: 50%; background: #e0f2fe; color: #0369a1; display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
+.cd-av i { position: absolute; bottom: 0; inset-inline-end: 0; width: 11px; height: 11px; border-radius: 50%; background: #cbd5e1; border: 2px solid #fff; }
+.cd-av i.on { background: #16a34a; }
+.cd-b { display: flex; gap: 6px; flex-wrap: wrap; }
+.dn-wait { border: 2px solid #c8102e; color: #c8102e; font-weight: 700; text-align: center; padding: 6px; margin: 6px 0; }
