@@ -8,8 +8,11 @@ async function accLoad() {
   [ACC.accs, ACC.jrn, ACC.partners] = await Promise.all([fetchAll(() => S.sb.from('acc_accounts').select('*').order('code')), fetchAll(() => S.sb.from('acc_journals').select('*').order('id')),
     fetchAll(() => S.sb.from('acc_partners').select('*').order('name'))]);
 }
-const accBy = code => ACC.accs.find(a => a.code === code);
-const accOpts = (sel, filter = () => true) => ACC.accs.filter(a => a.active && filter(a)).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.code)} — ${esc(L(a.name_ar || a.name, a.name))}</option>`).join('');
+const accBy = code => ACC.accs.find(a => a.code === code) || ACC.accs.find(a => a.active !== false && (a.legacy || []).includes(code));   // old starter codes live on as aliases
+const accLeg = (a, map) => a && (map[a.code] !== undefined ? map[a.code] : ((a.legacy || []).map(k => map[k]).find(v => v !== undefined)));
+const ctlIds = sale => new Set(ACC.accs.filter(a => a.type === (sale ? 'asset_receivable' : 'liability_payable')).map(a => a.id));   // every customer / supplier account
+const partnerAcc = (pid, code) => ACC.partners.find(p => p.id === pid)?.account_id || accBy(code)?.id;
+const accOpts = (sel, filter = () => true) => ACC.accs.filter(a => a.active && !a.is_group && filter(a)).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.code)} — ${esc(L(a.name_ar || a.name, a.name))}</option>`).join('');
 const balSign = t => (t.startsWith('asset') || t.startsWith('expense')) ? 1 : -1;
 
 // ---------------- dashboard ----------------

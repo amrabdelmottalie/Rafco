@@ -130,11 +130,19 @@ function confirmBox(text) {
 
 // ---------- generic sortable / paged table ----------
 // cols: [{key,label,f:(row)=>html, num:bool, sum:bool, x:(row)=>exportValue}]
-function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc = false, footer = true }) {
+function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc = false, footer = true, filters }) {
   let sk = sortKey, sd = sortDesc, page = 0;
   const val = (r, c) => (c.v ? c.v(r) : r[c.key]);
+  // per-column filter row (on by default in the accounting screens): text = contains, numbers accept > < = and a range a..b
+  const fOn = filters ?? String(S.page || '').startsWith('acc'), fv = {};
+  const txt = (r, c) => { const v = val(r, c); if (c.num) return String(v ?? ''); const h = c.f ? String(c.f(r) ?? '') : ''; return (String(v ?? '') + ' ' + h.replace(/<[^>]*>/g, ' ')).toLowerCase(); };
+  const numOk = (x, q) => { x = nz(x); let m;
+    if ((m = q.match(/^(-?[\d.,]+)\s*\.\.\s*(-?[\d.,]+)$/))) return x >= nz(m[1].replace(/,/g, '')) && x <= nz(m[2].replace(/,/g, ''));
+    if ((m = q.match(/^(>=|<=|>|<|=)\s*(-?[\d.,]+)$/))) { const y = nz(m[2].replace(/,/g, '')); return { '>': x > y, '<': x < y, '>=': x >= y, '<=': x <= y, '=': Math.abs(x - y) < 0.005 }[m[1]]; }
+    return String(Math.round(x * 100) / 100).includes(q.replace(/,/g, '')); };
+  const pass = r => cols.every(c => { const q = (fv[c.key] || '').trim().toLowerCase(); if (!q) return true; return c.num ? numOk(val(r, c), q) : q.split(/\s+/).every(w => txt(r, c).includes(w)); });
   function draw() {
-    let rs = rows.slice();
+    let rs = fOn ? rows.filter(pass) : rows.slice();
     if (sk) {
       const c = cols.find(c => c.key === sk);
       rs.sort((a, b) => {
@@ -148,7 +156,7 @@ function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc 
     const view = rs.slice(page * pageSize, page * pageSize + pageSize);
     const sums = footer && cols.some(c => c.sum) ? cols.map(c => c.sum ? rs.reduce((a, r) => a + nz(val(r, c)), 0) : null) : null;
     container.innerHTML = `<div class="tbl-wrap"><table class="grid"><thead><tr>${cols.map(c =>
-      `<th data-k="${esc(c.key)}" class="${c.key === sk ? 'sorted' + (sd ? ' desc' : '') : ''}">${esc(c.label)}</th>`).join('')}</tr></thead>
+      `<th data-k="${esc(c.key)}" class="${c.key === sk ? 'sorted' + (sd ? ' desc' : '') : ''}">${esc(c.label)}</th>`).join('')}</tr>${fOn ? `<tr class="gf-row">${cols.map(c => `<th><input class="gf" data-fk="${esc(c.key)}" value="${esc(fv[c.key] || '')}" placeholder="${c.num ? '> < ..' : '🔍'}"></th>`).join('')}</tr>` : ''}</thead>
       <tbody>${view.length ? view.map((r, i) => `<tr data-i="${i}">${cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.f ? c.f(r) : c.num ? fmt(val(r, c)) : esc(val(r, c) ?? '')}</td>`).join('')}</tr>`).join('')
         : `<tr><td colspan="${cols.length}" class="empty">لا توجد بيانات</td></tr>`}</tbody>
       ${sums ? `<tfoot><tr>${sums.map((s, i) => `<td class="${s !== null ? 'num' : ''}">${s !== null ? fmt(s) : i === 0 ? 'الإجمالي (' + rs.length + ')' : ''}</td>`).join('')}</tr></tfoot>` : ''}
@@ -156,7 +164,9 @@ function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc 
       ${pages > 1 ? `<div class="pager"><button class="btn ghost sm" data-p="-1" ${page ? '' : 'disabled'}>السابق</button>
         صفحة ${page + 1} من ${pages} — ${rs.length} سجل
         <button class="btn ghost sm" data-p="1" ${page < pages - 1 ? '' : 'disabled'}>التالي</button></div>` : ''}`;
-    $$('th', container).forEach(th => th.onclick = () => { const k = th.dataset.k; if (sk === k) sd = !sd; else { sk = k; sd = false; } draw(); });
+    $$('input.gf', container).forEach(inp => { inp.onclick = e => e.stopPropagation();
+      inp.oninput = () => { fv[inp.dataset.fk] = inp.value; page = 0; const k = inp.dataset.fk, p = inp.selectionStart; draw(); const n = $(`input.gf[data-fk="${CSS.escape(k)}"]`, container); if (n) { n.focus(); try { n.setSelectionRange(p, p); } catch (e) { } } }; });
+    $$('th[data-k]', container).forEach(th => th.onclick = () => { const k = th.dataset.k; if (sk === k) sd = !sd; else { sk = k; sd = false; } draw(); });
     $$('[data-p]', container).forEach(b => b.onclick = () => { page += Number(b.dataset.p); draw(); });
     if (onRow) $$('tbody tr[data-i]', container).forEach(tr => tr.onclick = () => onRow(view[Number(tr.dataset.i)]));
   }

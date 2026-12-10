@@ -111,7 +111,7 @@ async function ccActuals(code, budgetLines) {
     q(() => S.sb.from('transport_requests').select('id,vehicle_id,rent,status').eq('project_no', code))]);
   const days = eq.length ? await q(() => S.sb.from('equipment_days').select('*').in('equipment_id', eq.map(e => e.id))) : [];
   let moves = [], accs = [], exps = [];
-  if (jl.length) [moves, accs] = await Promise.all([q(() => S.sb.from('acc_moves').select('id,name,move_type,state,po_id,move_date').in('id', [...new Set(jl.map(l => l.move_id))])), q(() => S.sb.from('acc_accounts').select('id,code,type,name,name_ar'))]);
+  if (jl.length) [moves, accs] = await Promise.all([q(() => S.sb.from('acc_moves').select('id,name,move_type,state,po_id,move_date').in('id', [...new Set(jl.map(l => l.move_id))])), q(() => S.sb.from('acc_accounts').select('id,code,type,name,name_ar,legacy'))]);
   if (al.length) exps = await q(() => S.sb.from('expense_items').select('*').in('id', [...new Set(al.map(a => a.expense_id))]));
   const L_ = []; const push = (cat, src, label, amount, o = {}) => { if (!nz(amount) && !o.keep) return; L_.push({ cat, src, label, amount: nz(amount), ...o }); };
   // 1) purchase orders (committed, excl. VAT) — drafts and cancelled don't count
@@ -142,7 +142,7 @@ async function ccActuals(code, budgetLines) {
   // 6) journal lines tagged to the project (manual entries, bills without a PO, custody expenses) on cost accounts
   const mvBy = Object.fromEntries(moves.map(m => [m.id, m])), acBy = Object.fromEntries(accs.map(a => [a.id, a]));
   jl.forEach(l => { const m = mvBy[l.move_id], a = acBy[l.account_id]; if (!m || !a || m.state !== 'posted' || m.po_id || !['entry', 'in_invoice', 'in_refund'].includes(m.move_type) || !String(a.type).startsWith('expense')) return;
-    push(ACC_CAT[a.code] || 'other', 'journal', `${m.name || ''} — ${a.code} ${L(a.name_ar || a.name, a.name)}${l.label ? ' — ' + l.label : ''}`, nz(l.debit) - nz(l.credit), { date: l.line_date || m.move_date, ref: m.id }); });
+    push(accLeg(a, ACC_CAT) || 'other', 'journal', `${m.name || ''} — ${a.code} ${L(a.name_ar || a.name, a.name)}${l.label ? ' — ' + l.label : ''}`, nz(l.debit) - nz(l.credit), { date: l.line_date || m.move_date, ref: m.id }); });
   // 7) approved allocations (management only — the journal stays as it is)
   const exBy = Object.fromEntries(exps.map(x => [x.id, x]));
   al.forEach(a => { const x = exBy[a.expense_id] || {}; push(ALLOC_CAT[x.kind] || 'overhead', 'alloc', `${L('توزيع', 'Allocation')}: ${x.descr || x.kind || ''} (${a.basis || ''})`, a.amount, { date: x.exp_date, alloc: true }); });

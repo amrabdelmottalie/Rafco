@@ -778,3 +778,22 @@ html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' â€
 .cd-av i.on { background: #16a34a; }
 .cd-b { display: flex; gap: 6px; flex-wrap: wrap; }
 .dn-wait { border: 2px solid #c8102e; color: #c8102e; font-weight: 700; text-align: center; padding: 6px; margin: 6px 0; }
+
+/* 2.21 chart of accounts (tree + account card) */
+.coa { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.1fr); gap: 12px; align-items: start; }
+.coa-tree, .coa-card { background: var(--card, #fff); border: 1px solid var(--line, #dfe3ea); border-radius: 10px; padding: 10px; }
+.coa-tools { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.coa-tools input { flex: 1; min-width: 160px; }
+.coa-lv { display: flex; gap: 2px; } .coa-lv .btn { min-width: 30px; padding: 3px 6px; }
+.coa-list { height: calc(100vh - 230px); min-height: 360px; overflow: auto; font-size: 13px; }
+.coa-n { padding: 3px 4px; cursor: pointer; white-space: nowrap; border-radius: 4px; }
+.coa-n:hover { background: #f1f4f9; } .coa-n.sel { background: #1f4e9b; color: #fff; }
+.coa-n.grp { font-weight: 600; } .coa-n.off { opacity: .5; text-decoration: line-through; }
+.coa-n b { margin-inline-end: 6px; font-weight: 600; } .coa-n .tg { display: inline-block; width: 16px; text-align: center; color: #7a8599; }
+.coa-n.sel .tg { color: #fff; }
+.coa-nav { display: flex; gap: 4px; align-items: center; justify-content: center; margin-bottom: 6px; }
+.coa-nav span { min-width: 110px; text-align: center; font-weight: 600; background: #eef2f8; border-radius: 6px; padding: 3px 8px; }
+.coa-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--line, #dfe3ea); padding-top: 8px; }
+.coa-form .radios { display: flex; gap: 14px; }
+.grid .gf-row th { padding: 2px 3px; background: #f7f9fc; } .grid input.gf { width: 100%; min-width: 50px; font-size: 12px; padding: 2px 5px; height: 24px; border: 1px solid #d5dbe5; border-radius: 4px; }
+@media (max-width: 900px) { .coa { grid-template-columns: 1fr; } .coa-list { height: 45vh; } }

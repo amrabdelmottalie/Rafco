@@ -65,15 +65,15 @@ async function allocPropose(xs) {
 const ACC_KIND = { '602200': 'vehicle', '602300': 'machine', '602600': 'fine', '602700': 'injury', '602800': 'factory' };
 async function allocPullJournals(month) {
   const [f, t] = monthRange(month);
-  const accs = await fetchAll(() => S.sb.from('acc_accounts').select('id,code,type,name,name_ar'));
-  const exp = accs.filter(a => String(a.type).startsWith('expense') && !['602900', '603000', '604000'].includes(a.code) && !String(a.type).includes('depreciation'));
+  const accs = await fetchAll(() => S.sb.from('acc_accounts').select('id,code,type,name,name_ar,legacy,is_group'));
+  const exp = accs.filter(a => String(a.type).startsWith('expense') && !['602900', '603000', '604000'].some(k => a.code === k || (a.legacy || []).includes(k)) && !a.is_group && !String(a.type).includes('depreciation'));
   const ls = await fetchAll(() => S.sb.from('acc_lines').select('id,move_id,account_id,label,debit,credit,line_date,project_no,cost_center').is('project_no', null).in('account_id', exp.map(a => a.id)).gte('line_date', f).lt('line_date', t));
   if (!ls.length) return 0;
   const [mvs, cust, have] = await Promise.all([fetchAll(() => S.sb.from('acc_moves').select('id,name,state,po_id').in('id', [...new Set(ls.map(l => l.move_id))])),
     fetchAll(() => S.sb.from('cash_custody_lines').select('move_id').not('move_id', 'is', null)).catch(() => []), fetchAll(() => S.sb.from('expense_items').select('src_id').eq('src', 'journal')).catch(() => [])]);
   const mvBy = Object.fromEntries(mvs.map(m => [m.id, m])), cm = new Set(cust.map(c => c.move_id)), hv = new Set(have.map(h => h.src_id)), acBy = Object.fromEntries(accs.map(a => [a.id, a]));
   const recs = ls.filter(l => mvBy[l.move_id]?.state === 'posted' && !cm.has(l.move_id) && !hv.has(l.id) && nz(l.debit) - nz(l.credit) > 0).map(l => { const a = acBy[l.account_id], cc = String(l.cost_center || '');
-    return { src: 'journal', src_id: l.id, exp_date: l.line_date || f, amount: nz(l.debit) - nz(l.credit), kind: cc.startsWith('vehicle:') ? 'vehicle' : cc.startsWith('machine:') ? 'machine' : ACC_KIND[a.code] || 'admin',
+    return { src: 'journal', src_id: l.id, exp_date: l.line_date || f, amount: nz(l.debit) - nz(l.credit), kind: cc.startsWith('vehicle:') ? 'vehicle' : cc.startsWith('machine:') ? 'machine' : accLeg(a, ACC_KIND) || 'admin',
       vehicle_id: cc.startsWith('vehicle:') ? Number(cc.slice(8)) : null, machine_id: cc.startsWith('machine:') ? Number(cc.slice(8)) : null, dept: cc.startsWith('dept:') ? cc.slice(5) : null,
       descr: `${mvBy[l.move_id].name || ''} — ${a.code} ${L(a.name_ar || a.name, a.name)}${l.label ? ' — ' + l.label : ''}`, by_name: myName() }; });
   for (let i = 0; i < recs.length; i += 300) { const { error } = await S.sb.from('expense_items').insert(recs.slice(i, i + 300)); if (error) throw error; }

@@ -65,9 +65,9 @@ async function printTaxInvoice(mv) {
 
 // ---------------- customer & vendor accounts + statements ----------------
 async function partnerStatement(p, kind) {
-  const sale = kind === 'customer', { ls, mvs } = await partnerData(), acc = accBy(sale ? '102100' : '201100')?.id;
+  const sale = kind === 'customer', { ls, mvs } = await partnerData(), accSet = ctlIds(sale);
   const mvName = Object.fromEntries(mvs.map(m => [m.id, m])); let run = 0;
-  const L1 = ls.filter(l => l.partner_id === p.id && l.account_id === acc).sort((a, b) => String(a.line_date).localeCompare(b.line_date) || a.id - b.id)
+  const L1 = ls.filter(l => l.partner_id === p.id && accSet.has(l.account_id)).sort((a, b) => String(a.line_date).localeCompare(b.line_date) || a.id - b.id)
     .map(l => { const v = (sale ? 1 : -1) * (nz(l.debit) - nz(l.credit)); run += v; const m = mvName[l.move_id] || {}; return { ...l, doc: m.name || '', type: MT[m.move_type] || '', ref: m.ref || l.label || '', due: m.due_date || '', dr: sale ? nz(l.debit) : nz(l.credit), cr: sale ? nz(l.credit) : nz(l.debit), run }; });
   const open = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice') && resid(m) > 0.01);
   let pos = []; if (!sale && p.supplier_id) pos = await fetchAll(() => S.sb.from('v_pos').select('*').eq('supplier_id', p.supplier_id).neq('status', 'cancelled').order('id', { ascending: false })).catch(() => []);
@@ -88,8 +88,8 @@ async function partnerStatement(p, kind) {
 
 // ---------------- payment sheets: accountant → CEO approves / rejects each line → payments ----------------
 async function vendorPicture(pid) {
-  const { ls, mvs } = await partnerData(), p = ACC.partners.find(x => x.id === pid) || {}, ap = accBy('201100')?.id;
-  const bal = -ls.filter(l => l.partner_id === pid && l.account_id === ap).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
+  const { ls, mvs } = await partnerData(), p = ACC.partners.find(x => x.id === pid) || {}, apSet = ctlIds(false);
+  const bal = -ls.filter(l => l.partner_id === pid && apSet.has(l.account_id)).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
   const open = mvs.filter(m => m.partner_id === pid && m.move_type === 'in_invoice' && resid(m) > 0.01);
   const pos = p.supplier_id ? await fetchAll(() => S.sb.from('v_pos').select('*').eq('supplier_id', p.supplier_id).in('status', ['approved', 'sent', 'closed'])).catch(() => []) : [];
   return { p, bal, open, pos, over: open.filter(m => m.due_date && m.due_date < today()).reduce((a, m) => a + resid(m), 0) };

@@ -107,8 +107,8 @@ function journalLines(D, sale) {
   const t = D.move_type, base = { partner_id: D.partner_id || null, project_no: D.project_no || null }, A = c => (accBy(c) || {}).id;
   if (t === 'entry') return D.lines.filter(l => nz(l.debit) || nz(l.credit)).map(l => ({ ...base, account_id: l.account_id, label: l.label || D.ref || '', debit: nz(l.debit), credit: nz(l.credit) }));
   if (['in_payment', 'out_payment'].includes(t)) { const j = ACC.jrn.find(x => x.id === D.journal_id), cash = j?.default_account_id || A('101200'), amt = nz(D.amount_total);
-    return t === 'in_payment' ? [{ ...base, account_id: cash, label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: A('102100'), label: D.ref || 'Payment', debit: 0, credit: amt }]
-      : [{ ...base, account_id: A('201100'), label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: cash, label: D.ref || 'Payment', debit: 0, credit: amt }]; }
+    return t === 'in_payment' ? [{ ...base, account_id: cash, label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: partnerAcc(D.partner_id, '102100'), label: D.ref || 'Payment', debit: 0, credit: amt }]
+      : [{ ...base, account_id: partnerAcc(D.partner_id, '201100'), label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: cash, label: D.ref || 'Payment', debit: 0, credit: amt }]; }
   const refund = t.endsWith('refund'), out = [], sgn = (refund ? -1 : 1) * (sale ? 1 : -1);   // +1: credit income / debit receivable
   const put = (acc, label, amt) => { if (!amt) return; const v = amt * sgn; out.push({ ...base, account_id: acc, label, debit: v < 0 ? -v : 0, credit: v > 0 ? v : 0 }); };
   D.lines.forEach(l => put(l.account_id, l.label || '', nz(l.qty) * nz(l.price)));
@@ -116,7 +116,7 @@ function journalLines(D, sale) {
   if (tax) put(A(sale ? '201300' : '104400'), 'VAT 15%', tax);
   const tot = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * (1 + nz(l.tax) / 100), 0);
   const ret = sale && t === 'out_invoice' ? nz(D.retention) : 0, adv = sale && t === 'out_invoice' ? nz(D.advance) : 0;
-  put(A(sale ? '102100' : '201100'), D.ref || D.name || '', -(tot - ret - adv));
+  put(partnerAcc(D.partner_id, sale ? '102100' : '201100'), D.ref || D.name || '', -(tot - ret - adv));
   if (ret) put(A('102200'), L('ضمان أعمال محتجز', 'Retention'), -ret);
   if (adv) put(A('201200'), L('خصم دفعات مقدمة', 'Advance deduction'), -adv);
   return out;

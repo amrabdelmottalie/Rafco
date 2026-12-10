@@ -25,7 +25,7 @@ async function pageAccDash() {
     <div class="kpis"><div class="kpi"><div class="v num">${money(sumType('asset_cash'))}</div><div class="l">${L('البنك والصندوق', 'Bank & cash')}</div></div>
       <div class="kpi"><div class="v num">${money(sumType('asset_receivable'))}</div><div class="l">${L('مستحق من العملاء', 'Receivables')}</div></div>
       <div class="kpi"><div class="v num">${money(-sumType('liability_payable'))}</div><div class="l">${L('مستحق للموردين', 'Payables')}</div></div>
-      <div class="kpi"><div class="v num">${money(vm(vatOut, 1) - vm(vatIn, -1))}</div><div class="l">${L('ضريبة الشهر المستحقة', 'VAT due this month')}</div></div></div>
+      <div class="kpi"><div class="v num">${money(vatOut && vatIn && vatOut.id === vatIn.id ? vm(vatOut, 1) : vm(vatOut, 1) - vm(vatIn, -1))}</div><div class="l">${L('ضريبة الشهر المستحقة', 'VAT due this month')}</div></div></div>
     <h3 class="sec">${L('فواتير متأخرة', 'Overdue invoices')} (${overdue.length})</h3><div id="ad-od"></div>`;
   const pn = id => ACC.partners.find(p => p.id === id)?.name || '';
   grid($('#ad-od'), { rows: overdue, footer: true, onRow: m => editMove(m), cols: [{ key: 'name', label: L('الرقم', 'Number') }, { key: 'p', label: L('العميل', 'Customer'), f: m => esc(pn(m.partner_id)) },
@@ -88,18 +88,24 @@ async function pageAccReports() {
   const from0 = S._af || today().slice(0, 4) + '-01-01', to0 = S._at || today();
   $('#page').innerHTML = `<div class="page-head"><h1>${L('التقارير المالية', 'Financial reports')}</h1></div>
     <div class="filters"><div><label>${L('من', 'From')}</label><input type="date" id="ar-f" value="${from0}"></div><div><label>${L('إلى', 'To')}</label><input type="date" id="ar-t" value="${to0}"></div>
-      <div><label>${L('المشروع', 'Project')}</label><select id="ar-p">${projOptions('')}</select></div></div>
+      <div><label>${L('المشروع', 'Project')}</label><select id="ar-p">${projOptions('')}</select></div>
+      <div><label>${L('الحساب (وكل اللي تحته)', 'Account (and below)')}</label><select id="ar-a"><option value="">${L('الكل', 'All')}</option>${coaOpts(S._aa || '', true)}</select></div>
+      <div><label>${L('المستوى', 'Level')}</label><select id="ar-lv"><option value="">${L('تفصيلي', 'Detail')}</option>${[1, 2, 3, 4].map(n => `<option value="${n}" ${String(S._alv || '') === String(n) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label>${L('الشريك', 'Partner')}</label><select id="ar-pt"><option value="">${L('الكل', 'All')}</option>${ACC.partners.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div></div>
     <div class="tabs"><a data-r="tb" class="active">${L('ميزان المراجعة', 'Trial balance')}</a><a data-r="pl">${L('قائمة الدخل', 'Profit & loss')}</a><a data-r="bs">${L('الميزانية العمومية', 'Balance sheet')}</a>
-      <a data-r="gl">${L('الأستاذ العام', 'General ledger')}</a><a data-r="vat">${L('إقرار الضريبة', 'VAT return')}</a><a data-r="age">${L('أعمار الديون', 'Aged balances')}</a></div><div id="ar-b"></div>`;
+      <a data-r="vat">${L('إقرار الضريبة', 'VAT return')}</a><a data-r="age">${L('أعمار الديون', 'Aged balances')}</a></div><div id="ar-b"></div>`;
   let rep = 'tb';
   const run = async () => {
-    S._af = $('#ar-f').value; S._at = $('#ar-t').value; const pj = $('#ar-p').value;
-    let ls = await fetchAll(() => S.sb.from('acc_lines').select('*').lte('line_date', S._at)); if (pj) ls = ls.filter(l => l.project_no === pj);
+    S._af = $('#ar-f').value; S._at = $('#ar-t').value; S._aa = $('#ar-a').value; S._alv = $('#ar-lv').value; const pj = $('#ar-p').value, pt = Number($('#ar-pt').value) || 0;
+    let ls = await fetchAll(() => S.sb.from('acc_lines').select('*').lte('line_date', S._at)); if (pj) ls = ls.filter(l => l.project_no === pj); if (pt) ls = ls.filter(l => l.partner_id === pt);
+    if (S._aa) { const ids = coaSubtree(Number(S._aa)); ls = ls.filter(l => ids.has(l.account_id)); }
     const inP = l => l.line_date >= S._af, B = $('#ar-b');
     const per = id => ls.filter(l => l.account_id === id && inP(l)), sum = (arr) => arr.reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
     const row = a => ({ code: a.code, name: L(a.name_ar || a.name, a.name), type: a.type, open: sum(ls.filter(l => l.account_id === a.id && !inP(l))), d: per(a.id).reduce((x, l) => x + nz(l.debit), 0), c: per(a.id).reduce((x, l) => x + nz(l.credit), 0) });
     const rows = ACC.accs.map(row).map(r => ({ ...r, end: r.open + r.d - r.c })).filter(r => r.open || r.d || r.c);
-    if (rep === 'tb') { B.innerHTML = '<div id="g"></div>'; grid($('#g', B), { rows, footer: true, cols: [{ key: 'code', label: L('الكود', 'Code') }, { key: 'name', label: L('الحساب', 'Account') }, { key: 'open', label: L('أول المدة', 'Opening'), num: true, sum: true },
+    if (rep === 'tb') { B.innerHTML = '<div id="g"></div>'; const lv = Number(S._alv) || 0; let tr = rows;
+      if (lv) { const by = {}; rows.forEach(r => { const a = coaAt(ACC.accs.find(x => x.code === r.code), lv); const k = a.code; const o = by[k] = by[k] || { code: a.code, name: L(a.name_ar || a.name, a.name), type: a.type, open: 0, d: 0, c: 0, end: 0 }; o.open += r.open; o.d += r.d; o.c += r.c; o.end += r.end; }); tr = Object.values(by).sort((a, b) => a.code.localeCompare(b.code)); }
+      grid($('#g', B), { rows: tr, footer: true, cols: [{ key: 'code', label: L('الكود', 'Code') }, { key: 'name', label: L('الحساب', 'Account') }, { key: 'open', label: L('أول المدة', 'Opening'), num: true, sum: true },
       { key: 'd', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'c', label: L('دائن', 'Credit'), num: true, sum: true }, { key: 'end', label: L('الرصيد', 'Balance'), num: true, sum: true }] }); }
     if (rep === 'pl') { const pl = rows.filter(r => isIncome(r.type) || isExpense(r.type)).map(r => ({ ...r, v: -(r.d - r.c) }));
       const inc = pl.filter(r => isIncome(r.type)), cogs = pl.filter(r => r.type === 'expense_direct_cost'), exp = pl.filter(r => isExpense(r.type) && r.type !== 'expense_direct_cost');
@@ -118,7 +124,7 @@ async function pageAccReports() {
       const L2 = ls.filter(inP).sort((a, b) => String(a.line_date).localeCompare(b.line_date)).map(l => ({ ...l, acc: accName(l.account_id), mv: mv[l.move_id] }));
       B.innerHTML = '<div id="g"></div>'; grid($('#g', B), { rows: L2, footer: true, cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'mv', label: L('المستند', 'Document') }, { key: 'acc', label: L('الحساب', 'Account') },
         { key: 'label', label: L('البيان', 'Label') }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }] }); }
-    if (rep === 'vat') { const o = accBy('201300'), i = accBy('104400'), ov = o ? -sum(per(o.id)) : 0, iv = i ? sum(per(i.id)) : 0;
+    if (rep === 'vat') { const o = accBy('201300'), i = accBy('104400'), one = o && i && o.id === i.id, ov = one ? per(o.id).reduce((a, l) => a + nz(l.credit), 0) : o ? -sum(per(o.id)) : 0, iv = one ? per(i.id).reduce((a, l) => a + nz(l.debit), 0) : i ? sum(per(i.id)) : 0;
       const inc = rows.filter(r => isIncome(r.type)).reduce((a, r) => a + r.c - r.d, 0), pur = rows.filter(r => isExpense(r.type) || r.type === 'asset_fixed').reduce((a, r) => a + r.d - r.c, 0);
       B.innerHTML = `<table class="grid rep"><tr class="hd"><td colspan="3"><b>${L('إقرار ضريبة القيمة المضافة', 'VAT return')} (${S._af} → ${S._at})</b></td></tr>
         <tr><td>${L('المبيعات الخاضعة للنسبة الأساسية 15%', 'Standard rated sales 15%')}</td><td class="num">${money(inc)}</td><td class="num">${money(ov)}</td></tr>
@@ -133,7 +139,7 @@ async function pageAccReports() {
       B.innerHTML = tbl(L('العملاء', 'Receivables'), agg('out_invoice')) + tbl(L('الموردين', 'Payables'), agg('in_invoice')); }
   };
   $$('.tabs a[data-r]').forEach(a => a.onclick = () => { rep = a.dataset.r; $$('.tabs a[data-r]').forEach(x => x.classList.toggle('active', x === a)); run().catch(fail); });
-  ['ar-f', 'ar-t', 'ar-p'].forEach(id => $('#' + id).onchange = () => run().catch(fail));
+  ['ar-f', 'ar-t', 'ar-p', 'ar-a', 'ar-lv', 'ar-pt'].forEach(id => $('#' + id).onchange = () => run().catch(fail));
   run().catch(fail);
 }
 async function pageCostCentres() {
@@ -191,10 +197,10 @@ async function partnerData() {
 }
 async function pageAccounts(kind) {
   const sale = kind === 'customer', { ls, mvs } = await partnerData();
-  const arAcc = accBy(sale ? '102100' : '201100')?.id, retAcc = accBy('102200')?.id;
+  const arSet = ctlIds(sale), retAcc = accBy('102200')?.id;
   let pos = []; if (!sale) pos = await fetchAll(() => S.sb.from('v_pos').select('*').in('status', ['approved', 'sent', 'closed'])).catch(() => []);
   const parts = ACC.partners.filter(p => p.kind === kind || p.kind === 'both');
-  const rows = parts.map(p => { const L1 = ls.filter(l => l.partner_id === p.id), bal = L1.filter(l => l.account_id === arAcc).reduce((a, l) => a + (sale ? 1 : -1) * (nz(l.debit) - nz(l.credit)), 0);
+  const rows = parts.map(p => { const L1 = ls.filter(l => l.partner_id === p.id), bal = L1.filter(l => arSet.has(l.account_id)).reduce((a, l) => a + (sale ? 1 : -1) * (nz(l.debit) - nz(l.credit)), 0);
     const open = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice') && resid(m) > 0.01);
     const over = open.filter(m => m.due_date && m.due_date < today()).reduce((a, m) => a + resid(m), 0), soon = open.filter(m => m.due_date && m.due_date >= today() && daysTo(m.due_date) <= 30).reduce((a, m) => a + resid(m), 0);
     const inv = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice')).reduce((a, m) => a + nz(m.amount_total), 0);
