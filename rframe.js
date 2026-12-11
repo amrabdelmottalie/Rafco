@@ -17,6 +17,13 @@ async function rfTab(el, ctx) {
   let health = null;
   try { health = await rfGet('/health'); if (!RF_FIELDS) RF_FIELDS = await rfGet('/fields'); } catch (e) { health = null; }
   const engBox = $('#rf-eng', el);
+  if (!health && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {   // 2.22.1: a phone has no engine of its own
+    engBox.className = 'ai-box';
+    engBox.innerHTML = `<b>📱 ${L('التصميم من الموبايل هيشتغل عن طريق محرك جهاز المكتب', 'Designing from a phone runs through the office PC engine')}</b>
+      <div style="margin-top:4px">${L('المحرك بيشتغل على الكمبيوتر بس. لحد ما يتسطب محرك جهاز المكتب، صمّم من الكمبيوتر، وتقدر تشوف هنا آخر تصميم محفوظ مع الاستيميشن.', 'The engine runs on a computer. Until the office PC engine is installed, design from a computer; the last design saved with this estimate shows here.')}</div>`;
+    if (R.summary) rfShowSaved(el, ctx, R);
+    return;
+  }
   if (!health) {
     engBox.className = 'ai-box';
     engBox.innerHTML = `<b>⚠ ${L('محرك RAFCO-Frame مش شغال على الجهاز ده', 'The RAFCO-Frame Engine is not running on this PC')}</b>

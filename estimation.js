@@ -258,7 +258,9 @@ async function renderEstimation(B, r, blds) {
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
-    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ...(typeof rfTab === 'function' ? [['design', L('🏗 تصميم RAFCO-Frame', '🏗 RAFCO-Frame design')]] : []), ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    const evTabs = `${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ...(typeof rfTab === 'function' ? [['design', L('🏗 تصميم RAFCO-Frame', '🏗 RAFCO-Frame design')]] : []), ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}`;
+    $('.est-wrap', B).insertAdjacentHTML('beforebegin', `<div class="est-tabs top">${evTabs}</div>`);   // 2.22.1: phones also get the tabs above the sheet
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${evTabs}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
     if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); }
     else if (view === 'design') rfTab($('#ew-body', B), { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty,
