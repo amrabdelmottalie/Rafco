@@ -1,4 +1,7 @@
 // 2.22.0: RAFCO-Frame design inside Estimation (beside Data / Pricing / BOQ). No AI.
+// 2.23.0: when this device has no engine (any phone, or a PC without start_engine.bat), the design goes to the office PC:
+// the tab writes a request in rf_jobs, the RAFCO-Frame Office Engine on that PC designs it, uploads the files to the
+// project folder (estimation) and writes the result back. The office PC only calls out; nothing in the office is opened.
 // The design runs in the RAFCO-Frame Engine on the estimator's own PC (http://127.0.0.1:8765), started from start_engine.bat.
 // It designs the frames and connections, fills the estimation cells (weights → pricing), and issues the proposal drawings
 // (full with sections + client copy without sections, PDF + DXF) and the calculation note on RAFCO letterhead.
@@ -6,6 +9,18 @@ const RF_URL = () => (localStorage.getItem('rf_engine') || 'http://127.0.0.1:876
 let RF_FIELDS = null;
 async function rfGet(p) { const r = await fetch(RF_URL() + p, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('Engine ' + r.status)); return j; }
 async function rfPost(p, body) { const r = await fetch(RF_URL() + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('Engine ' + r.status)); return j; }
+const RF_PHONE = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+async function rfLocalHealth() {
+  if (RF_PHONE() && !localStorage.getItem('rf_engine')) return null;          // a phone has no engine of its own
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 2500);
+  try { const r = await fetch(RF_URL() + '/health', { cache: 'no-store', signal: ac.signal }); return r.ok ? await r.json() : null; } catch (e) { return null; } finally { clearTimeout(t); }
+}
+async function rfOffice() {
+  try { const { data, error } = await S.sb.from('rf_engines').select('*').order('last_seen', { ascending: false }).limit(1); if (error) return { missing: true }; return { eng: (data || [])[0] || null }; }
+  catch (e) { return { missing: true }; }
+}
+const rfOnline = e => !!e && Date.now() - new Date(e.last_seen).getTime() < 120000;
+async function rfQRow(id) { const { data, error } = await S.sb.from('rf_jobs').select('id,status,log,error,result,engine,created_at,started_at').eq('id', id).maybeSingle(); if (error) throw error; return data; }
 async function rfBlob(job, name) { const r = await fetch(RF_URL() + `/jobs/${job}/files/${encodeURIComponent(name)}`, { cache: 'no-store' }); if (!r.ok) throw new Error(name + ': ' + r.status); return r.blob(); }
 const RF_KIND = { drawings_client: L('رسومات البروبوزال — نسخة العميل (من غير سيكشنز)', 'Proposal drawings — client copy (no sections)'), drawings_full: L('رسومات البروبوزال — كاملة بالسيكشنز والتفاصيل (داخلي)', 'Proposal drawings — full, with sections and details (internal)'), calcnote: L('الكالكوليشن نوت', 'Calculation note'), results: L('ملف النتايج Excel', 'Results workbook') };
 
@@ -13,30 +28,33 @@ const RF_KIND = { drawings_client: L('رسومات البروبوزال — نس
 async function rfTab(el, ctx) {
   const est = ctx.est(), R = (est.inputs || {})._rframe || {}, ro = !ctx.ed || est.status === 'approved';
   el.innerHTML = `<div class="rf"><div id="rf-eng" class="muted">${L('بيدوّر على محرك RAFCO-Frame على الجهاز…', 'Looking for the RAFCO-Frame Engine on this PC…')}</div><div id="rf-form"></div><div id="rf-run"></div><div id="rf-out"></div></div>`;
-  let health = null;
-  try { health = await rfGet('/health'); if (!RF_FIELDS) RF_FIELDS = await rfGet('/fields'); } catch (e) { health = null; }
+  let health = await rfLocalHealth(), mode = null, off = null;
+  if (health) { try { RF_FIELDS = RF_FIELDS || await rfGet('/fields'); mode = 'local'; } catch (e) { health = null; } }
+  if (!health) { off = await rfOffice(); if (off.eng && (off.eng.info || {}).fields) { mode = 'office'; RF_FIELDS = off.eng.info.fields; } }
   const engBox = $('#rf-eng', el);
-  if (!health && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {   // 2.22.1: a phone has no engine of its own
+  if (!mode) {
     engBox.className = 'ai-box';
-    engBox.innerHTML = `<b>📱 ${L('التصميم من الموبايل هيشتغل عن طريق محرك جهاز المكتب', 'Designing from a phone runs through the office PC engine')}</b>
-      <div style="margin-top:4px">${L('المحرك بيشتغل على الكمبيوتر بس. لحد ما يتسطب محرك جهاز المكتب، صمّم من الكمبيوتر، وتقدر تشوف هنا آخر تصميم محفوظ مع الاستيميشن.', 'The engine runs on a computer. Until the office PC engine is installed, design from a computer; the last design saved with this estimate shows here.')}</div>`;
-    if (R.summary) rfShowSaved(el, ctx, R);
-    return;
-  }
-  if (!health) {
-    engBox.className = 'ai-box';
-    engBox.innerHTML = `<b>⚠ ${L('محرك RAFCO-Frame مش شغال على الجهاز ده', 'The RAFCO-Frame Engine is not running on this PC')}</b>
-      <div style="margin-top:4px">${L('شغّل start_engine.bat من فولدر RAFCO-Frame Engine وسيب الشباك مفتوح، وبعدين اضغط "حاول تاني". التصميم بيشتغل على جهازك من غير إنترنت ومن غير AI.', 'Run start_engine.bat from the RAFCO-Frame Engine folder, keep its window open, then press Retry. The design runs on your PC, offline, with no AI.')}</div>
-      <button class="btn ghost sm" id="rf-retry" style="margin-top:6px">↻ ${L('حاول تاني', 'Retry')}</button>`;
+    engBox.innerHTML = RF_PHONE() ? `<b>📱 ${L('التصميم من الموبايل بيشتغل عن طريق محرك جهاز المكتب، وهو لسه مش متسطب', 'Designing from a phone runs through the office PC engine, which is not installed yet')}</b>
+      <div style="margin-top:4px">${L('لحد ما يتسطب، صمّم من الكمبيوتر، وتقدر تشوف هنا آخر تصميم محفوظ مع الاستيميشن.', 'Until it is installed, design from a computer; the last design saved with this estimate shows here.')}</div>`
+      : `<b>⚠ ${L('محرك RAFCO-Frame مش شغال على الجهاز ده، ومحرك جهاز المكتب مش متسطب', 'The RAFCO-Frame Engine is not running on this PC, and the office PC engine is not installed')}</b>
+      <div style="margin-top:4px">${L('شغّل start_engine.bat من فولدر RAFCO-Frame Engine وسيب الشباك مفتوح، وبعدين اضغط "حاول تاني". التصميم بيشتغل على جهازك من غير إنترنت ومن غير AI.', 'Run start_engine.bat from the RAFCO-Frame Engine folder, keep its window open, then press Retry. The design runs on your PC, offline and with no AI.')}</div>`;
+    engBox.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" id="rf-retry" style="margin-top:6px">↻ ${L('حاول تاني', 'Retry')}</button>`);
     $('#rf-retry', el).onclick = () => rfTab(el, ctx);
     if (R.summary) rfShowSaved(el, ctx, R);
     return;
   }
-  engBox.innerHTML = `<span class="pill in">● ${L('المحرك شغال', 'Engine running')} v${esc(health.version)}</span>${R.at ? ` <span class="muted">${L('آخر تصميم', 'Last design')}: ${esc(new Date(R.at).toLocaleString())}</span>` : ''}${R.applied_at ? ` <span class="pill">${L('اتطبق على التسعير', 'Applied to pricing')} ${esc(new Date(R.applied_at).toLocaleDateString())}</span>` : ''}`;
-  rfForm($('#rf-form', el), ctx, R, ro);
-  if (R.job) { try { const j = await rfGet('/jobs/' + R.job); if (j.status === 'done') return rfResult(el, ctx, j); } catch (e) {} }
+  const last = `${R.at ? ` <span class="muted">${L('آخر تصميم', 'Last design')}: ${esc(new Date(R.at).toLocaleString())}</span>` : ''}${R.applied_at ? ` <span class="pill">${L('اتطبق على التسعير', 'Applied to pricing')} ${esc(new Date(R.applied_at).toLocaleDateString())} — ${fmt(R.applied_kg)} kg</span>` : ''}`;
+  if (mode === 'local') engBox.innerHTML = `<span class="pill in">● ${L('المحرك شغال على الجهاز ده', 'Engine running on this PC')} v${esc(health.version)}</span>${last}`;
+  else engBox.innerHTML = rfOnline(off.eng)
+    ? `<span class="pill in">🖥 ${L('محرك جهاز المكتب شغال', 'Office PC engine online')} <span class="ltr">${esc(off.eng.name)}</span> v${esc(off.eng.version || '')}</span>${off.eng.busy ? ` <span class="pill">${L('بيصمّم طلب دلوقتي', 'designing a request now')}</span>` : ''}${last}`
+    : `<span class="pill out">⏸ ${L('جهاز المكتب مقفول دلوقتي', 'The office PC is offline')}</span> <span class="muted">${L('آخر ظهور', 'Last seen')}: ${esc(new Date(off.eng.last_seen).toLocaleString())} — ${L('الطلب هيستنى في الطابور لحد ما الجهاز يفتح', 'a request waits in line until it is back')}</span>${last}`;
+  rfForm($('#rf-form', el), ctx, R, ro, mode);
+  const q = /^q(\d+)$/.exec(String(R.job || ''));
+  if (q) { try { const row = await rfQRow(Number(q[1])); if (row && row.status === 'done') return rfResult(el, ctx, rfQJob(row, R)); if (row && (row.status === 'queued' || row.status === 'running')) return rfPollQ(el, ctx, row.id); } catch (e) {} }
+  else if (R.job && mode === 'local') { try { const j = await rfGet('/jobs/' + R.job); if (j.status === 'done') return rfResult(el, ctx, j); } catch (e) {} }
   if (R.summary) rfShowSaved(el, ctx, R);
 }
+const rfQJob = (row, R) => ({ id: 'q' + row.id, office: true, result: row.result, fields: (R || {}).fields });
 
 function rfPrefill(ctx, R) {
   const r = ctx.r, est = ctx.est(), b = (ctx.blds || []).find(x => x.name === est.building) || {};
@@ -54,7 +72,7 @@ function rfPrefill(ctx, R) {
   return { ...f, ...(R.fields || {}) };
 }
 
-function rfForm(box, ctx, R, ro) {
+function rfForm(box, ctx, R, ro, mode) {
   const est = ctx.est(), b = (ctx.blds || []).find(x => x.name === est.building) || {}, F = rfPrefill(ctx, R);
   const hint = [['dead_load', L('الميت', 'Dead')], ['live_load', L('الحي', 'Live')], ['collateral', L('الإضافي', 'Collateral')], ['crane', L('الأوناش', 'Crane')], ['frame_type', L('نوع الفريم', 'Frame')], ['spans', L('البحور', 'Spans')]]
     .filter(([k]) => String(b[k] ?? '').trim()).map(([k, t]) => `${t}: ${esc(b[k])}`).join(' · ');
@@ -77,9 +95,22 @@ function rfForm(box, ctx, R, ro) {
   if (ro) return;
   $('#rf-go', box).onclick = async () => {
     const fields = {}; $$('[data-rf]', box).forEach(i => { const v = i.value.trim(); if (v !== '') fields[i.dataset.rf] = v; });
-    let job; try { job = await rfPost('/jobs', { fields, options: { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked } }); } catch (e) { return toast(e.message, true); }
-    const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, job: job.id, at: new Date().toISOString() } }; ctx.markDirty();
-    rfPoll(box.closest('.rf'), ctx, job.id);
+    const options = { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked }, cur = ctx.est(), go = $('#rf-go', box);
+    let jid;
+    if (mode === 'office') {
+      if (!ctx.r.pcode) return toast(L('المشروع ملوش كود لسه', 'The project has no code yet'), true);
+      go.disabled = true;
+      try {
+        const { data, error } = await S.sb.from('rf_jobs').insert({ pcode: ctx.r.pcode, rfq_id: String(ctx.r.id ?? ''), est_id: String(cur.id ?? ''), building: cur.building || '',
+          fields, options, created_by_name: ME().full_name || null }).select('id').single();
+        if (error) throw error; jid = 'q' + data.id;
+      } catch (e) { go.disabled = false; return fail(e); }
+    } else {
+      let job; try { job = await rfPost('/jobs', { fields, options }); } catch (e) { return toast(e.message, true); }
+      jid = job.id;
+    }
+    cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, job: jid, at: new Date().toISOString() } }; ctx.markDirty();
+    if (mode === 'office') { await ctx.save(true); rfPollQ(box.closest('.rf'), ctx, Number(jid.slice(1))); } else rfPoll(box.closest('.rf'), ctx, jid);
   };
 }
 
@@ -94,6 +125,34 @@ async function rfPoll(root, ctx, id) {
     if (j.status === 'done') { if (go) go.disabled = false; run.innerHTML = ''; return rfResult(root, ctx, j); }
     if (j.status === 'error') { if (go) go.disabled = false; return; }
     await new Promise(res => setTimeout(res, 2000));
+  }
+}
+
+async function rfPollQ(root, ctx, id) {
+  const run = $('#rf-run', root), go = $('#rf-go', root); if (go) go.disabled = true;
+  $('#rf-out', root).innerHTML = '';
+  for (;;) {
+    if (!document.body.contains(root)) return;
+    let j; try { j = await rfQRow(id); } catch (e) { run.innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; await new Promise(res => setTimeout(res, 5000)); continue; }
+    if (!j) { run.innerHTML = ''; if (go) go.disabled = false; return; }
+    const st = j.status === 'queued' ? '⏳ ' + L('الطلب في الطابور، مستني جهاز المكتب ياخده', 'In line, waiting for the office PC to take it')
+      : j.status === 'running' ? '⏳ ' + L('جهاز المكتب بيصمّم… (التصميم دقيقة أو اتنين، والرسومات والكالكوليشن نوت ورفعهم على فولدر المشروع دقيقتين كمان)', 'The office PC is designing… (a minute or two, then drawings, calc note and upload to the project folder)')
+      : j.status === 'error' ? '⚠ ' + esc(j.error || '') : j.status === 'cancelled' ? L('الطلب اتلغى', 'Request cancelled') : '✓';
+    run.innerHTML = `<div class="ai-box"><b>${st}</b>${j.status === 'queued' ? ` <button class="btn ghost sm" id="rf-cancel">✕ ${L('إلغاء الطلب', 'Cancel request')}</button>` : ''}
+      ${(j.log || []).length ? `<pre class="ltr" style="max-height:160px;overflow:auto;font-size:11px;margin:6px 0 0;white-space:pre-wrap">${esc((j.log || []).slice(-12).join('\n'))}</pre>` : ''}</div>`;
+    const cx = $('#rf-cancel', run);
+    if (cx) cx.onclick = async () => { cx.disabled = true; const { error } = await S.sb.from('rf_jobs').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'queued'); if (error) fail(error); };
+    if (j.status === 'done') {
+      if (go) go.disabled = false; run.innerHTML = '';
+      const cur = ctx.est(), R = cur.inputs?._rframe || {}, files = (j.result?.files || []);
+      if (String(R.job) === 'q' + id && files.some(f => !(R.files || []).some(x => x.path === f.path))) {      // the office PC already put them in the project folder
+        cur.inputs._rframe = { ...R, files: [...(R.files || []).filter(x => !files.some(f => f.name === x.name)), ...files.map(f => ({ name: f.name, kind: f.kind, path: f.path, at: new Date().toISOString() }))] };
+        ctx.markDirty(); await ctx.save(true);
+      }
+      return rfResult(root, ctx, rfQJob(j, R));
+    }
+    if (j.status === 'error' || j.status === 'cancelled') { if (go) go.disabled = false; return; }
+    await new Promise(res => setTimeout(res, 3000));
   }
 }
 
@@ -113,10 +172,12 @@ function rfSummaryHtml(s) {
 
 function rfShowSaved(root, ctx, R) {
   $('#rf-out', root).innerHTML = `<h4>${L('آخر تصميم محفوظ مع الاستيميشن', 'Last design saved with this estimate')}</h4>${rfSummaryHtml(R.summary)}${rfSavedFiles(R)}`;
+  rfBindSaved(root);
 }
+const rfBindSaved = root => $$('[data-rfp]', root).forEach(a => a.onclick = () => downloadPath(a.dataset.rfp, a.dataset.rfn));
 function rfSavedFiles(R) {
   if (!(R.files || []).length) return '';
-  return `<div class="panel wide"><h4>📁 ${L('الملفات المحفوظة في فولدر المشروع (estimation)', 'Files saved to the project folder (estimation)')}</h4><ul class="ltr">${R.files.map(f => `<li>${esc(f.name)} <span class="muted">${esc(RF_KIND[f.kind] || '')}</span></li>`).join('')}</ul></div>`;
+  return `<div class="panel wide"><h4>📁 ${L('الملفات المحفوظة في فولدر المشروع (estimation)', 'Files saved to the project folder (estimation)')}</h4><ul class="ltr">${R.files.map(f => `<li>${f.path ? `<a class="link" data-rfp="${esc(f.path)}" data-rfn="${esc(f.name)}">${esc(f.name)}</a>` : esc(f.name)} <span class="muted">${esc(RF_KIND[f.kind] || '')}</span></li>`).join('')}</ul></div>`;
 }
 
 // cells the design owns: main steel rows 22–32, rods 38–41, purlins and girts 45–58, connections %, columns, base type
@@ -131,19 +192,21 @@ function rfCells(estimate) {
 function rfResult(root, ctx, j) {
   const res = j.result, s = res.summary, est = ctx.est(), ro = !ctx.ed || est.status === 'approved';
   const R = (est.inputs || {})._rframe || {};
-  const files = res.files.filter(f => f.kind !== 'results').concat(res.files.filter(f => f.kind === 'results'));
+  const files = res.files.filter(f => f.kind !== 'results').concat(res.files.filter(f => f.kind === 'results')), off = !!j.office;
   $('#rf-out', root).innerHTML = `${rfSummaryHtml(s)}
     <div class="panel wide"><h4>💰 ${L('التسعير', 'Pricing')}</h4>
       <div class="muted">${L('الأوزان والكميات دي هتتحط في خانات الاستيميشن (الحديد الرئيسي، الوصلات، الرودز، البيرلين والجيرت، الأعمدة ونوع القاعدة)، وتراجعها في تاب التسعير قبل ما توافق.', 'These weights and quantities go into the estimation cells (main steel, connections, rods, purlins and girts, columns and base type); review them in Pricing before approving.')}</div>
       ${ro ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
     <div class="panel wide"><h4>📄 ${L('رسومات البروبوزال والكالكوليشن نوت', 'Proposal drawings and calculation note')}</h4>
-      <table class="erows"><thead><tr>${ro ? '' : '<th></th>'}<th>${L('الملف', 'File')}</th><th>${L('النوع', 'Kind')}</th><th></th></tr></thead><tbody>
-      ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
+      <div class="rf-scroll"><table class="erows"><thead><tr>${ro || off ? '' : '<th></th>'}<th>${L('الملف', 'File')}</th><th>${L('النوع', 'Kind')}</th><th></th></tr></thead><tbody>
+      ${files.map((f, i) => `<tr>${ro || off ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table></div>
       <div class="muted" style="margin-top:4px">${L('نسخة العميل من غير سيكشنز ولا تفاصيل وصلات — دي اللي تتبعت مع الكوتيشن. النسخة الكاملة داخلية.', 'The client copy has no sections or connection details — that one goes with the quotation. The full set is internal.')}</div>
-      ${ro ? '' : `<button class="btn ghost" id="rf-save" style="margin-top:6px">📁 ${L('احفظ المختار في فولدر المشروع', 'Save selected to the project folder')}</button>`}</div>
-    ${rfSavedFiles(R)}`;
+      ${off ? `<div class="msg ok" style="margin-top:6px">📁 ${L('جهاز المكتب حفظهم أوتوماتيك في فولدر المشروع (estimation)', 'The office PC saved them to the project folder (estimation)')}</div>`
+        : ro ? '' : `<button class="btn ghost" id="rf-save" style="margin-top:6px">📁 ${L('احفظ المختار في فولدر المشروع', 'Save selected to the project folder')}</button>`}</div>
+    ${off ? '' : rfSavedFiles(R)}`;
+  rfBindSaved(root);
   $$('[data-rfd]', root).forEach(a => a.onclick = async () => {
-    const f = files[Number(a.dataset.rfd)]; try { const b = await rfBlob(j.id, f.name); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
+    const f = files[Number(a.dataset.rfd)]; if (off) return downloadPath(f.path, f.name); try { const b = await rfBlob(j.id, f.name); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
   if (ro) return;
   const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections } } }; return cur.inputs._rframe; };
   $('#rf-apply', root).onclick = async () => {
@@ -162,6 +225,7 @@ function rfResult(root, ctx, j) {
     const R3 = keep(); R3.applied_at = new Date().toISOString(); R3.applied_kg = s.total_kg;
     ctx.markDirty(); if (await ctx.save(true)) { toast(L('اتحطت الأوزان في التسعير واتحفظت — راجع تاب التسعير', 'Weights applied and saved — check the Pricing tab')); ctx.redraw(); }
   };
+  if (off) return;
   $('#rf-save', root).onclick = async () => {
     const pick = $$('[data-rfs]', root).filter(c => c.checked).map(c => files[Number(c.dataset.rfs)]);
     if (!pick.length) return toast(L('اختار ملف واحد على الأقل', 'Pick at least one file'), true);

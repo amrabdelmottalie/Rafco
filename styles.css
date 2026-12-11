@@ -799,3 +799,5 @@ html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' â€
 @media (max-width: 900px) { .coa { grid-template-columns: 1fr; } .coa-list { height: 45vh; } }
 /* 2.22.1: the estimate tabs also sit above the sheet on phones (hidden on the computer) */
 .est-tabs.top { display: none; }
+/* 2.23.0: RAFCO-Frame tab tables scroll sideways on narrow screens instead of spilling */
+.rf .panel.wide, .rf-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
