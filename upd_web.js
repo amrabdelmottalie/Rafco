@@ -4,7 +4,7 @@
   if (window.desktop && window.desktop.checkUpdate) return;   // the desktop app has its own update screen
   const cmp = (a, b) => { const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; };
   // 2.22.1: the version this code was built as (bump with every release), so a phone still running older cached files is told to update
-  const BUILT = '2.22.1';
+  const BUILT = '2.24.0';
   let mine = BUILT, shown = false;
   const get = async () => { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); return r.ok ? r.json() : null; };
   const reload = async () => { try { if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.update(); if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) { /* */ } location.reload(); };
