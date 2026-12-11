@@ -156,8 +156,7 @@ async function payslipWire(id) {
         const slip = (await attachFiles('ACC', 'accounts', [f], { kind: 'slip' }))[0];
         const D = { move_type: 'out_payment', journal_id: jr.id, amount_total: amt, partner_id: l.partner_id, project_no: null, ref: `${sh.ps_no || 'PS'} — ${ref}` };
         const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'out_payment' });
-        const { data: pm, error } = await S.sb.from('acc_moves').insert({ ...D, name: nm, move_date: dt, state: 'posted', amount_untaxed: amt, po_id: l.po_id || null, attachment: slip, slip_ref: ref }).select().single(); if (error) throw error;
-        if (l.partner_id) await S.sb.from('acc_lines').insert(journalLines(D, false).map(x => ({ ...x, move_id: pm.id, line_date: dt })));
+        const pm = await accPost({ ...D, name: nm, move_date: dt, state: 'posted', amount_untaxed: amt, po_id: l.po_id || null, attachment: slip, slip_ref: ref }, journalLines(D, false).map(x => ({ ...x, line_date: dt })));
         if (l.bill_id) await applyPayment(l.bill_id, amt);
         await S.sb.from('payment_sheet_lines').update({ paid_move_id: pm.id, slip_path: slip, slip_ref: ref, slip_date: dt, paid_amount: amt }).eq('id', l.id);
         if (l.labour_dues_id) { await S.sb.from('labour_dues').update({ status: 'paid', paid_by_name: myName(), paid_at: new Date().toISOString(), slip_path: slip }).eq('id', l.labour_dues_id); }

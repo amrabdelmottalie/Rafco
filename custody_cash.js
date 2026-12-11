@@ -124,10 +124,8 @@ async function custPost(lines, ref, date) {
   if (!ACC.accs.length) await accLoad();
   const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'entry' });
   const tot = lines.reduce((a, l) => a + nz(l.debit), 0);
-  const { data: mv, error } = await S.sb.from('acc_moves').insert({ move_type: 'entry', name: nm, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: date || today(), ref, state: 'posted', amount_untaxed: tot, amount_total: tot, manual: true, created_by_name: myName() }).select().single();
-  if (error) throw error;
-  const { error: e2 } = await S.sb.from('acc_lines').insert(lines.map(l => ({ ...l, move_id: mv.id, line_date: date || today() }))); if (e2) throw e2;
-  return mv;
+  return accPost({ move_type: 'entry', name: nm, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: date || today(), ref, state: 'posted', amount_untaxed: tot, amount_total: tot, manual: true, created_by_name: myName() },
+    lines.map(l => ({ ...l, line_date: date || today() })));
 }
 const accIdOf = code => { const a = accBy(code); if (!a) throw new Error(L('الحساب مش موجود: ', 'Account missing: ') + code); return a.id; };
 async function custIssue(c) {

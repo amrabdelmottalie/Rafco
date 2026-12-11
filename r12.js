@@ -140,7 +140,7 @@ reviewVendorInvoice = async function (poId, invId) {
     await notify(['procurement', 'dept:procurement'], `✖ ${p.po_no}: ${L('فاتورة المورد مرفوضة', 'supplier invoice rejected')} ${v.inv_no} — ${n}`, { project_no: p.project_no, kind: 'po', ref: p.id });
     await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد مرفوضة', 'supplier invoice rejected')} ${v.inv_no} — ${n}`);
     m.close(); toast(L('اترفضت ورجعت للمشتريات', 'Rejected — back to procurement')); refreshInbox(); go(S.page); };
-  $('#vr-ok', m.el).onclick = async () => { $('#vr-ok', m.el).disabled = true;
+  $('#vr-ok', m.el).onclick = async () => { if (!(await poMatchCheck(p.id, v.amount))) return; $('#vr-ok', m.el).disabled = true;
     try {
       let pt = ACC.partners.find(x => x.supplier_id === p.supplier_id) || ACC.partners.find(x => x.name.toLowerCase() === String(p.supplier_name || '').toLowerCase());
       if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: p.supplier_name || 'Supplier', kind: 'vendor', supplier_id: p.supplier_id, vat_no: sup.vat_no || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
@@ -151,9 +151,8 @@ reviewVendorInvoice = async function (poId, invId) {
       const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toYMD();
       const jl = journalLines(D, false);
       const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
-      const { data: mv, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
-        project_no: D.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: tx, amount_total: r2(u + tx), attachment: v.path || null, po_id: p.id, state: 'posted' }).select().single(); if (error) throw error;
-      const { error: e2 } = await S.sb.from('acc_lines').insert(jl.map(l => ({ ...l, move_id: mv.id, line_date: D.move_date }))); if (e2) throw e2;
+      const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
+        project_no: D.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: tx, amount_total: r2(u + tx), attachment: v.path || null, po_id: p.id, state: 'posted' }, jl.map(l => ({ ...l, line_date: D.move_date })));
       await S.sb.from('po_invoices').update({ status: 'approved', move_id: mv.id, note: $('#vr-n', m.el).value.trim() || null }).eq('id', v.id);
       await S.sb.from('purchase_orders').update({ invoice_move_id: mv.id }).eq('id', p.id); await poInvSync(p.id);
       await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد اتعتمدت', 'supplier invoice approved')} ${v.inv_no} → ${nm} — ${L('مستحقة', 'due')} ${D.due_date}`);
@@ -758,7 +757,10 @@ function subconRequest(pno, after) {
     try { const sc_no = await seqNo('subcon_requests', 'SC');
       const { data: r, error } = await S.sb.from('subcon_requests').insert({ sc_no, project_no: pno, title: t, scope: sc, duration: $('#sc-d', m.el).value.trim() || null, location: $('#sc-l', m.el).value.trim() || null, start_date: $('#sc-sd', m.el).value || null, status: 'requested', requested_by_name: myName() }).select().single(); if (error) throw error;
       const fs = [...$('#sc-f', m.el).files, ...$('#sc-fd', m.el).files]; if (fs.length) await attachFiles(pno, 'subcon', fs, { kind: 'subcon', job_id: -3000000 - r.id });
-      await notify(['procurement', 'dept:procurement'], `👷 ${sc_no} ${pno}: ${L('مدير المشروع طالب مقاول باطن', 'the PM requests a sub-contractor')} — ${t}`, { project_no: pno, kind: 'subcon', ref: r.id });
+      // 2.22: the PM's request IS the PR — procurement makes the PO straight from it
+      let pr = null; try { pr = await savePR({ category: 'subcontract', dept: 'pm', project_no: pno, note: `${sc_no} — ${t}` }, [{ l: { item: t, spec: sc, unit: 'LS', qty: '1', note: [$('#sc-d', m.el).value.trim(), $('#sc-sd', m.el).value].filter(Boolean).join(' — ') || null }, c: {} }]);
+        await S.sb.from('subcon_requests').update({ status: 'pr', pr_id: pr.id }).eq('id', r.id); } catch (e) { console.warn('subcon PR', e); }
+      await notify(['procurement', 'dept:procurement'], `👷 ${sc_no}${pr ? ' / ' + pr.pr_no : ''} ${pno}: ${L('مدير المشروع طالب مقاول باطن — اعمل أمر الشراء', 'the PM requests a sub-contractor — make the PO')} — ${t}`, { project_no: pno, kind: 'subcon', ref: r.id });
       await logEvent({ pcode: pno }, 'note', `👷 ${sc_no}: ${t} → ${L('المشتريات', 'procurement')}`); m.close(); toast('✔ ' + sc_no); after && after(); } catch (e) { fail(e); $('#sc-ok', m.el).disabled = false; } };
 }
 function subconPayReq(r, po, after) { const T = po?.pay_terms || [];

@@ -22,6 +22,7 @@ const balSign = t => (t.startsWith('asset') || t.startsWith('expense')) ? 1 : -1
 // ---------------- the document editor ----------------
 async function editMove(mv, type) {
   if (!ACC.accs.length) await accLoad();
+  const ccs = (await ccCentres().catch(() => [])).filter(c => c.status === 'active');
   type = mv?.move_type || type;
   const inv = ['out_invoice', 'out_refund', 'in_invoice', 'in_refund'].includes(type), pay = ['in_payment', 'out_payment'].includes(type), sale = type.startsWith('out_') || type === 'in_payment';
   const ro = mv && mv.state !== 'draft';
@@ -42,16 +43,16 @@ async function editMove(mv, type) {
         <div class="field"><label>${L('دفعات مؤجلة', 'Deferred payments')}</label><input type="number" id="mv-def" value="${esc(D.deferred || 0)}" ${ro ? 'disabled' : ''}></div>` : ''}
       ${pay ? `<div class="field"><label>${L('الدفتر', 'Journal')}</label><select id="mv-j" ${ro ? 'disabled' : ''}>${ACC.jrn.filter(j => ['bank', 'cash'].includes(j.type)).map(j => `<option value="${j.id}" ${j.id === D.journal_id ? 'selected' : ''}>${esc(j.name)}</option>`).join('')}</select></div>
         <div class="field"><label>${L('المبلغ', 'Amount')}</label><input type="number" id="mv-am" value="${esc(D.amount_total || '')}" ${ro ? 'disabled' : ''}></div>` : ''}</div>
-    ${pay ? '' : `<table class="lines" id="mv-l"><thead><tr>${inv ? `<th>${L('البيان', 'Description')}</th><th>${L('الحساب', 'Account')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('السعر', 'Price')}</th><th>${L('الضريبة %', 'VAT %')}</th><th>${L('المبلغ', 'Amount')}</th>`
-      : `<th>${L('الحساب', 'Account')}</th><th>${L('البيان', 'Label')}</th><th>${L('مدين', 'Debit')}</th><th>${L('دائن', 'Credit')}</th>`}<th></th></tr></thead><tbody></tbody></table>
-      ${ro ? '' : `<button class="btn ghost sm" id="mv-add">+ ${L('سطر', 'Line')}</button>`}<div id="mv-tot" style="text-align:end;margin-top:8px"></div>`}
+    ${pay ? '' : `<table class="lines" id="mv-l"><thead><tr>${inv ? `<th>${L('البيان', 'Description')}</th><th>${L('الحساب', 'Account')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('السعر', 'Price')}</th><th>${L('الضريبة %', 'VAT %')}</th><th>${L('المبلغ', 'Amount')}</th>${sale ? '' : `<th>${L('مركز التكلفة', 'Cost centre')}</th>`}`
+      : `<th>${L('الحساب', 'Account')}</th><th>${L('البيان', 'Label')}</th><th>${L('مدين', 'Debit')}</th><th>${L('دائن', 'Credit')}</th><th>${L('مركز التكلفة', 'Cost centre')}</th>`}<th></th></tr></thead><tbody></tbody></table>
+      ${ro ? '' : `<button class="btn ghost sm" id="mv-add">+ ${L('سطر', 'Line')}</button>${inv ? ` <button class="btn ghost sm" id="mv-item">📇 ${L('صنف من الكتالوج', 'Item from catalog')}</button>` : ''}`}<div id="mv-tot" style="text-align:end;margin-top:8px"></div>`}
     <div class="field"><label>${L('مرفق (الفاتورة الأصلية…)', 'Attachment (original invoice…)')} ${D.attachment ? `<span class="link" id="mv-att">✔ ${L('فتح', 'open')}</span>` : ''}</label>${ro ? '' : '<input type="file" id="mv-f">'}</div>
     ${mv?.state === 'posted' && inv ? `<p>${L('المدفوع', 'Paid')}: <b class="num">${money(D.amount_paid)}</b> — ${L('المتبقي', 'Residual')}: <b class="num">${money(resid(D))}</b></p>` : ''}`,
     foot: `${!mv || D.state === 'draft' ? `<button class="btn ghost" id="mv-save">${L('حفظ مسودة', 'Save draft')}</button><button class="btn green" id="mv-post">${L('ترحيل', 'Post')}</button>` : ''}
       ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && type !== 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-coll">💰 ${L('التحصيل (السيلز يبلّغ والحسابات تأكد)', 'Collection (Sales report, Accounts confirm)')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' ? `<button class="btn ghost" id="mv-print">🖨 ${L('طباعة الفاتورة الضريبية', 'Print tax invoice')}</button>` : ''}
-      ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
+      ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv?.id && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
   if (D.attachment) $('#mv-att', m.el).onclick = () => downloadPath(D.attachment);
   const tb = $('#mv-l tbody', m.el);
   const totals = () => { if (!inv) { const d = D.lines.reduce((a, l) => a + nz(l.debit), 0), c = D.lines.reduce((a, l) => a + nz(l.credit), 0); return { d, c }; }
@@ -59,13 +60,15 @@ async function editMove(mv, type) {
   const drawTot = () => { const T = totals(); { const rv = $('#mv-retv', m.el); if (rv) rv.textContent = '= ' + money(ro ? nz(D.retention) : Math.round(nz($('#mv-ret', m.el).value) * T.u) / 100) + ' SAR'; } if (!$('#mv-tot', m.el)) return;
     $('#mv-tot', m.el).innerHTML = inv ? `${L('قبل الضريبة', 'Untaxed')}: <b class="num">${money(T.u)}</b> — ${L('الضريبة', 'VAT')}: <b class="num">${money(T.t)}</b> — ${L('الإجمالي', 'Total')}: <b class="num">${money(T.g)}</b>`
       : `${L('مدين', 'Debit')}: <b class="num">${money(T.d)}</b> — ${L('دائن', 'Credit')}: <b class="num">${money(T.c)}</b> ${Math.abs(T.d - T.c) > 0.005 ? `<span class="pill out">${L('غير متوازن', 'Unbalanced')}</span>` : '<span class="pill in">✔</span>'}`; };
+  // 2.22: an expense line with no project on the header needs a cost centre (checked on the server too)
+  const ccSel = (l, i) => isExpense(ACC.accs.find(a => a.id === l.account_id)?.type || '') ? `<select data-i="${i}" data-k="cost_center" ${ro ? 'disabled' : ''}><option value="">${L('— المشروع اللي فوق —', '— header project —')}</option>${ccs.map(c => `<option value="dept:${esc(c.code)}" ${l.cost_center === 'dept:' + c.code ? 'selected' : ''}>${esc(c.code)} ${esc(ccName(c))}</option>`).join('')}</select>` : '';
   const draw = () => { if (!tb) return;
     tb.innerHTML = D.lines.map((l, i) => inv ? `<tr><td><input data-i="${i}" data-k="label" value="${esc(l.label || '')}" ${ro ? 'disabled' : ''}></td><td><select data-i="${i}" data-k="account_id" ${ro ? 'disabled' : ''}>${accOpts(l.account_id, a => sale ? isIncome(a.type) : (isExpense(a.type) || a.type.startsWith('asset')))}</select></td>
         <td><input type="number" data-i="${i}" data-k="qty" value="${esc(l.qty)}" style="width:70px" ${ro ? 'disabled' : ''}></td><td><input type="number" data-i="${i}" data-k="price" value="${esc(l.price)}" ${ro ? 'disabled' : ''}></td>
-        <td><select data-i="${i}" data-k="tax" ${ro ? 'disabled' : ''}><option value="15" ${nz(l.tax) === 15 ? 'selected' : ''}>15%</option><option value="0" ${nz(l.tax) === 0 ? 'selected' : ''}>0%</option></select></td><td class="num">${money(nz(l.qty) * nz(l.price))}</td><td>${ro ? '' : `<span class="del-line" data-x="${i}">✕</span>`}</td></tr>`
+        <td><select data-i="${i}" data-k="tax" ${ro ? 'disabled' : ''}><option value="15" ${nz(l.tax) === 15 ? 'selected' : ''}>15%</option><option value="0" ${nz(l.tax) === 0 ? 'selected' : ''}>0%</option></select></td><td class="num">${money(nz(l.qty) * nz(l.price))}</td>${sale ? '' : `<td>${ccSel(l, i)}</td>`}<td>${ro ? '' : `<span class="del-line" data-x="${i}">✕</span>`}</td></tr>`
       : `<tr><td><select data-i="${i}" data-k="account_id" ${ro ? 'disabled' : ''}><option value=""></option>${accOpts(l.account_id)}</select></td><td><input data-i="${i}" data-k="label" value="${esc(l.label || '')}" ${ro ? 'disabled' : ''}></td>
-        <td><input type="number" data-i="${i}" data-k="debit" value="${esc(l.debit || '')}" ${ro ? 'disabled' : ''}></td><td><input type="number" data-i="${i}" data-k="credit" value="${esc(l.credit || '')}" ${ro ? 'disabled' : ''}></td><td>${ro ? '' : `<span class="del-line" data-x="${i}">✕</span>`}</td></tr>`).join('');
-    $$('[data-k]', tb).forEach(x => x.onchange = () => { const l = D.lines[Number(x.dataset.i)], k = x.dataset.k; l[k] = ['label'].includes(k) ? x.value : Number(x.value) || (k === 'account_id' ? null : 0); setTimeout(draw); });
+        <td><input type="number" data-i="${i}" data-k="debit" value="${esc(l.debit || '')}" ${ro ? 'disabled' : ''}></td><td><input type="number" data-i="${i}" data-k="credit" value="${esc(l.credit || '')}" ${ro ? 'disabled' : ''}></td><td>${ccSel(l, i)}</td><td>${ro ? '' : `<span class="del-line" data-x="${i}">✕</span>`}</td></tr>`).join('');
+    $$('[data-k]', tb).forEach(x => x.onchange = () => { const l = D.lines[Number(x.dataset.i)], k = x.dataset.k; l[k] = ['label', 'cost_center'].includes(k) ? (x.value || null) : Number(x.value) || (k === 'account_id' ? null : 0); setTimeout(draw); });
     $$('[data-x]', tb).forEach(x => x.onclick = () => { D.lines.splice(Number(x.dataset.x), 1); draw(); });
     drawTot(); };
   draw();
@@ -76,6 +79,8 @@ async function editMove(mv, type) {
     const fx = $('#mv-pfix', m.el); if (fx) fx.onclick = () => editPartner(p, () => pMiss()); };
   $('#mv-pt', m.el)?.addEventListener('change', pMiss); pMiss();
   if ($('#mv-add', m.el)) $('#mv-add', m.el).onclick = () => { D.lines.push(inv ? { label: '', account_id: (accBy(sale ? '401000' : '501000') || {}).id, qty: 1, price: 0, tax: 15 } : { account_id: null, label: '', debit: 0, credit: 0 }); draw(); };
+  if ($('#mv-item', m.el)) $('#mv-item', m.el).onclick = async () => { const it = await pickItem(sale); if (!it) return;
+    D.lines.push({ label: `${it.code} — ${it.name}`, item_code: it.code, account_id: (sale ? it.income_account_id : it.expense_account_id) || (accBy(sale ? '401000' : '501000') || {}).id, qty: 1, price: nz(sale ? it.sale_price : it.purchase_price), tax: it.vat == null ? 15 : nz(it.vat) }); draw(); };
   if ($('#mv-np', m.el)) $('#mv-np', m.el).onclick = async () => { const n = await prompt2(sale ? L('اسم العميل', 'Customer name') : L('اسم المورد', 'Vendor name')); if (!n) return;
     const { data, error } = await S.sb.from('acc_partners').insert({ name: n, kind: sale ? 'customer' : 'vendor' }).select().single(); if (error) return fail(error); ACC.partners.push(data);
     $('#mv-pt', m.el).insertAdjacentHTML('beforeend', `<option value="${data.id}" selected>${esc(n)}</option>`); };
@@ -91,16 +96,21 @@ async function editMove(mv, type) {
     if (type !== 'entry' && !D.partner_id) return toast(L('اختار الشريك', 'Choose the partner'), true);
     const jl = journalLines(D, sale); if (post) { if (!jl.length) return toast(L('مفيش سطور', 'No lines'), true);
       const d = jl.reduce((a, l) => a + l.debit, 0), c = jl.reduce((a, l) => a + l.credit, 0); if (Math.abs(d - c) > 0.005) return toast(L('القيد غير متوازن', 'Entry is not balanced'), true);
-      if (jl.some(l => !l.account_id)) return toast(L('اختار الحساب في كل سطر', 'Choose an account on every line'), true); }
+      if (jl.some(l => !l.account_id)) return toast(L('اختار الحساب في كل سطر', 'Choose an account on every line'), true); 
+      if (type === 'out_invoice') { const pt = ACC.partners.find(x => x.id === D.partner_id), lim = nz(pt?.credit_limit);
+        if (lim > 0) { const { data: op } = await S.sb.from('acc_moves').select('id,amount_total,retention,advance,amount_paid').eq('partner_id', D.partner_id).eq('move_type', 'out_invoice').eq('state', 'posted');
+          const owe = (op || []).filter(x => x.id !== mv?.id).reduce((a, x) => a + Math.max(0, resid(x)), 0);
+          if (owe + nz(D.amount_total) > lim && !(await confirmBox(`⚠ ${L('العميل هيعدّي حد الائتمان', 'The customer goes over the credit limit')}\n${L('الحد', 'Limit')}: ${money(lim)} — ${L('عليه دلوقتي', 'Owes now')}: ${money(owe)} — ${L('الفاتورة دي', 'This invoice')}: ${money(D.amount_total)}\n${L('تكمل الترحيل؟', 'Post anyway?')}`))) return; } }
+      if ((type === 'entry' || !sale) && jl.some(l => !l.project_no && !l.cost_center && isExpense(ACC.accs.find(a => a.id === l.account_id)?.type || ''))) return toast(L('كل سطر مصروف لازم ياخد مشروع (فوق) أو مركز تكلفة', 'Every expense line needs a project (above) or a cost centre'), true); }
     try {
       const f = $('#mv-f', m.el)?.files?.[0]; if (f) D.attachment = (await attachFiles(D.project_no || 'ACC', 'accounts', [f], { kind: 'invoice' }))[0];
-      const row = { move_type: type, ...(type === 'entry' && !mv ? { manual: true, created_by_name: ME().full_name || null } : {}), journal_id: D.journal_id || null, move_date: D.move_date, due_date: D.due_date, partner_id: D.partner_id, project_no: D.project_no, ref: D.ref, lines: D.lines,
+      const row = { move_type: type, ...(type === 'entry' && (!mv || (!mv.id && mv.manual)) ? { manual: true, created_by_name: ME().full_name || null } : {}), journal_id: D.journal_id || null, move_date: D.move_date, due_date: D.due_date, partner_id: D.partner_id, project_no: D.project_no, ref: D.ref, lines: D.lines,
         amount_untaxed: D.amount_untaxed || 0, amount_tax: D.amount_tax || 0, amount_total: D.amount_total || 0, attachment: D.attachment || null, po_id: D.po_id || null,
         retention: D.retention || 0, retention_pct: D.retention_pct ?? null, advance: D.advance || 0, deferred: D.deferred || 0, po_ref: D.po_ref || null, supply_ref: D.supply_ref || null };
       if (post && type === 'out_invoice') { row.issued_at = new Date().toISOString(); row.inv_uuid = row.inv_uuid || (crypto.randomUUID ? crypto.randomUUID() : null); row.qr = zatcaQr(row, await companyInfo()); }
       if (post) { row.state = 'posted'; if (!D.name) { const { data } = await S.sb.rpc('next_move_name', { p_type: type }); row.name = data; } }
-      const { data: saved, error } = mv ? await S.sb.from('acc_moves').update(row).eq('id', mv.id).select().single() : await S.sb.from('acc_moves').insert(row).select().single(); if (error) throw error;
-      if (post) { const { error: e2 } = await S.sb.from('acc_lines').insert(jl.map(l => ({ ...l, move_id: saved.id, line_date: D.move_date }))); if (e2) throw e2;
+      const saved = await accPost(row, post ? jl.map(l => ({ ...l, line_date: D.move_date })) : [], mv?.id);
+      if (post) {
         if (pay && D.ref_move) await applyPayment(D.ref_move, D.amount_total);
         if (type === 'out_invoice' && window.onInvoicePosted) await window.onInvoicePosted(saved); }
       m.close(); toast(post ? L('اترحّل ✔', 'Posted ✔') : L('تم الحفظ', 'Saved')); go(S.page);
@@ -111,9 +121,9 @@ async function editMove(mv, type) {
   if ($('#mv-del', m.el)) $('#mv-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف المسودة؟', 'Delete the draft?')))) return; await S.sb.from('acc_moves').delete().eq('id', mv.id); m.close(); go(S.page); };
   if ($('#mv-cancel', m.el)) $('#mv-cancel', m.el).onclick = async () => { if (!(await confirmBox(L('إلغاء المستند وعكس القيد؟', 'Cancel and reverse the entry?')))) return;
     const ls = await fetchAll(() => S.sb.from('acc_lines').select('*').eq('move_id', mv.id));
-    const { data: rv, error } = await S.sb.from('acc_moves').insert({ move_type: 'entry', name: (await S.sb.rpc('next_move_name', { p_type: 'entry' })).data, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: today(),
-      project_no: mv.project_no, ref: L('عكس ', 'Reversal of ') + (mv.name || ''), state: 'posted', amount_total: mv.amount_total }).select().single(); if (error) return fail(error);
-    await S.sb.from('acc_lines').insert(ls.map(l => ({ move_id: rv.id, account_id: l.account_id, label: 'Reversal: ' + (l.label || ''), partner_id: l.partner_id, project_no: l.project_no, debit: l.credit, credit: l.debit, line_date: today() })));
+    try { await accPost({ move_type: 'entry', name: (await S.sb.rpc('next_move_name', { p_type: 'entry' })).data, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: today(),
+      project_no: mv.project_no, ref: L('عكس ', 'Reversal of ') + (mv.name || ''), state: 'posted', amount_total: mv.amount_total },
+      ls.map(l => ({ account_id: l.account_id, label: 'Reversal: ' + (l.label || ''), partner_id: l.partner_id, project_no: l.project_no, cost_center: l.cost_center || null, debit: l.credit, credit: l.debit, line_date: today() }))); } catch (e) { return fail(e); }
     await S.sb.from('acc_moves').update({ state: 'cancelled' }).eq('id', mv.id); m.close(); go(S.page); };
   if ($('#mv-pay', m.el)) $('#mv-pay', m.el).onclick = () => { m.close(); registerPayment(mv); };
   // 2.16: a customer's payment goes one way only — Sales report it, Accounts confirm it in Collections
@@ -141,8 +151,7 @@ function registerPayment(inv) {
     const amt = Number($('#rp-a', m.el).value) || 0; if (amt <= 0) return;
     const D = { move_type: sale ? 'in_payment' : 'out_payment', journal_id: Number($('#rp-j', m.el).value), amount_total: amt, partner_id: inv.partner_id, project_no: inv.project_no, ref: $('#rp-m', m.el).value };
     const { data: nm } = await S.sb.rpc('next_move_name', { p_type: D.move_type });
-    const { data: pm, error } = await S.sb.from('acc_moves').insert({ ...D, name: nm, move_date: $('#rp-d', m.el).value, state: 'posted', amount_untaxed: amt }).select().single(); if (error) return fail(error);
-    await S.sb.from('acc_lines').insert(journalLines(D, sale).map(l => ({ ...l, move_id: pm.id, line_date: $('#rp-d', m.el).value })));
+    try { await accPost({ ...D, name: nm, move_date: $('#rp-d', m.el).value, state: 'posted', amount_untaxed: amt }, journalLines(D, sale)); } catch (e) { return fail(e); }
     await applyPayment(inv.id, amt); m.close(); toast(L('اتسجلت الدفعة ✔', 'Payment registered ✔')); go(S.page);
   };
 }

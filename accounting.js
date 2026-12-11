@@ -12,13 +12,21 @@ const ACC_TYPES = { asset_receivable: 'Receivable', asset_cash: 'Bank and Cash',
 const accName = id => { const a = ACC.accs.find(x => x.id === id); return a ? `${a.code} ${L(a.name_ar || a.name, a.name)}` : ''; };
 const isIncome = t => ['income', 'income_other'].includes(t), isExpense = t => t.startsWith('expense');
 const resid = m => nz(m.amount_total) - nz(m.retention) - nz(m.advance) - nz(m.amount_paid);
+// 2.22: balances and ledger come summed from the database (acc_balances / acc_ledger), not from every journal line in the browser
+async function accBalances(from, to, project, partner) { const { data, error } = await S.sb.rpc('acc_balances', { p_from: from || null, p_to: to || null, p_project: project || null, p_partner: partner || null }); if (error) throw error;
+  const m = {}; (data || []).forEach(r => { m[r.account_id] = { open: nz(r.open), d: nz(r.d), c: nz(r.c) }; }); return m; }
+async function accLedgerQ(ids, from, to, project, partner) { const out = []; let open = 0, off = 0;
+  for (;;) { const { data, error } = await S.sb.rpc('acc_ledger', { p_ids: ids ? [...ids] : null, p_from: from || null, p_to: to || null, p_project: project || null, p_partner: partner || null }).range(off, off + 999); if (error) throw error;
+    (data || []).forEach(r => { open = nz(r.opening); if (r.id != null) out.push(r); }); if (!data || data.length < 1000) break; off += 1000; }
+  return { open, rows: out }; }
 async function pageAccDash() {
   await accLoad();
-  const [moves, lines] = await Promise.all([fetchAll(() => S.sb.from('acc_moves').select('*').eq('state', 'posted')), fetchAll(() => S.sb.from('acc_lines').select('account_id,debit,credit,line_date'))]);
-  const bal = id => lines.filter(l => l.account_id === id).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
+  const mo = today().slice(0, 7);
+  const [moves, B0, BM] = await Promise.all([fetchAll(() => S.sb.from('acc_moves').select('*').eq('state', 'posted').in('move_type', ['out_invoice', 'in_invoice'])), accBalances(null, null), accBalances(mo + '-01', today())]);
+  const bal = id => { const b = B0[id]; return b ? b.open + b.d - b.c : 0; };
   const sumType = t => ACC.accs.filter(a => a.type === t).reduce((a, x) => a + bal(x.id), 0);
-  const mo = today().slice(0, 7), vatOut = accBy('201300'), vatIn = accBy('104400');
-  const vm = (acc, sign) => acc ? lines.filter(l => l.account_id === acc.id && String(l.line_date).startsWith(mo)).reduce((a, l) => a + sign * (nz(l.credit) - nz(l.debit)), 0) : 0;
+  const vatOut = accBy('201300'), vatIn = accBy('104400');
+  const vm = (acc, sign) => acc && BM[acc.id] ? sign * (BM[acc.id].c - BM[acc.id].d) : 0;
   const open = (t) => moves.filter(m => m.move_type === t && resid(m) > 0.01);
   const overdue = open('out_invoice').filter(m => m.due_date && m.due_date < today());
   $('#page').innerHTML = `<div class="page-head"><h1>${L('الحسابات', 'Accounting')}</h1><div class="grow"></div><button class="btn green" id="ad-inv">+ ${MT.out_invoice}</button><button class="btn ghost" id="ad-bill">+ ${MT.in_invoice}</button></div>
@@ -52,8 +60,8 @@ async function pageMoves2(types, title) {
 }
 async function pageCoA() {
   await accLoad();
-  const lines = await fetchAll(() => S.sb.from('acc_lines').select('account_id,debit,credit'));
-  const bal = id => lines.filter(l => l.account_id === id).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
+  const B0 = await accBalances(null, null);
+  const bal = id => { const b = B0[id]; return b ? b.open + b.d - b.c : 0; };
   $('#page').innerHTML = `<div class="page-head"><h1>${L('دليل الحسابات', 'Chart of accounts')}</h1><div class="grow"></div><button class="btn green" id="ca-new">+ ${L('حساب', 'Account')}</button></div><div id="ca-g"></div>`;
   grid($('#ca-g'), { rows: ACC.accs, footer: false, onRow: a => editAccount(a), cols: [{ key: 'code', label: L('الكود', 'Code'), f: a => `<b class="ltr">${esc(a.code)}</b>` }, { key: 'name_ar', label: L('الاسم', 'Name'), f: a => esc(L(a.name_ar || a.name, a.name)) },
     { key: 'type', label: L('النوع', 'Type'), f: a => esc(ACC_TYPES[a.type] || a.type) }, { key: 'reconcile', label: L('تسوية', 'Reconcile'), f: a => a.reconcile ? '✔' : '' }, { key: 'bal', label: L('الرصيد', 'Balance'), num: true, v: a => bal(a.id) }] });
@@ -97,11 +105,9 @@ async function pageAccReports() {
   let rep = 'tb';
   const run = async () => {
     S._af = $('#ar-f').value; S._at = $('#ar-t').value; S._aa = $('#ar-a').value; S._alv = $('#ar-lv').value; const pj = $('#ar-p').value, pt = Number($('#ar-pt').value) || 0;
-    let ls = await fetchAll(() => S.sb.from('acc_lines').select('*').lte('line_date', S._at)); if (pj) ls = ls.filter(l => l.project_no === pj); if (pt) ls = ls.filter(l => l.partner_id === pt);
-    if (S._aa) { const ids = coaSubtree(Number(S._aa)); ls = ls.filter(l => ids.has(l.account_id)); }
-    const inP = l => l.line_date >= S._af, B = $('#ar-b');
-    const per = id => ls.filter(l => l.account_id === id && inP(l)), sum = (arr) => arr.reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
-    const row = a => ({ code: a.code, name: L(a.name_ar || a.name, a.name), type: a.type, open: sum(ls.filter(l => l.account_id === a.id && !inP(l))), d: per(a.id).reduce((x, l) => x + nz(l.debit), 0), c: per(a.id).reduce((x, l) => x + nz(l.credit), 0) });
+    const BB = await accBalances(S._af, S._at, pj, pt), ids = S._aa ? coaSubtree(Number(S._aa)) : null, B = $('#ar-b');
+    const bb = id => (!ids || ids.has(id)) && BB[id] || { open: 0, d: 0, c: 0 };
+    const row = a => { const b = bb(a.id); return { code: a.code, name: L(a.name_ar || a.name, a.name), type: a.type, open: b.open, d: b.d, c: b.c }; };
     const rows = ACC.accs.map(row).map(r => ({ ...r, end: r.open + r.d - r.c })).filter(r => r.open || r.d || r.c);
     if (rep === 'tb') { B.innerHTML = '<div id="g"></div>'; const lv = Number(S._alv) || 0; let tr = rows;
       if (lv) { const by = {}; rows.forEach(r => { const a = coaAt(ACC.accs.find(x => x.code === r.code), lv); const k = a.code; const o = by[k] = by[k] || { code: a.code, name: L(a.name_ar || a.name, a.name), type: a.type, open: 0, d: 0, c: 0, end: 0 }; o.open += r.open; o.d += r.d; o.c += r.c; o.end += r.end; }); tr = Object.values(by).sort((a, b) => a.code.localeCompare(b.code)); }
@@ -113,18 +119,17 @@ async function pageAccReports() {
       B.innerHTML = `<table class="grid rep">${sec(L('الإيرادات', 'Revenue'), inc)}<tr><td><b>${L('إجمالي الإيرادات', 'Total revenue')}</b></td><td class="num"><b>${money(s(inc))}</b></td></tr>
         ${sec(L('تكلفة الإيرادات', 'Cost of revenue'), cogs)}<tr><td><b>${L('مجمل الربح', 'Gross profit')}</b></td><td class="num"><b>${money(s(inc) + s(cogs))}</b></td></tr>
         ${sec(L('المصروفات', 'Expenses'), exp)}<tr class="tot"><td><b>${L('صافي الربح', 'Net profit')}</b></td><td class="num"><b>${money(s(inc) + s(cogs) + s(exp))}</b></td></tr></table>`; }
-    if (rep === 'bs') { const all = ACC.accs.map(a => ({ ...a, b: sum(ls.filter(l => l.account_id === a.id)) })).filter(a => a.b);
+    if (rep === 'bs') { const all = ACC.accs.map(a => { const b = bb(a.id); return { ...a, b: b.open + b.d - b.c }; }).filter(a => Math.abs(a.b) > 0.004);
       const ass = all.filter(a => a.type.startsWith('asset')), lia = all.filter(a => a.type.startsWith('liability')), eq = all.filter(a => a.type.startsWith('equity'));
       const pnl = -all.filter(a => isIncome(a.type) || isExpense(a.type)).reduce((x, a) => x + a.b, 0);
       const s = (a, sg) => a.reduce((x, r) => x + sg * r.b, 0), sec = (t, a, sg) => `<tr class="hd"><td colspan="2"><b>${t}</b></td></tr>${a.map(r => `<tr><td>${esc(r.code)} ${esc(L(r.name_ar || r.name, r.name))}</td><td class="num">${money(sg * r.b)}</td></tr>`).join('')}`;
       B.innerHTML = `<table class="grid rep">${sec(L('الأصول', 'Assets'), ass, 1)}<tr class="tot"><td><b>${L('إجمالي الأصول', 'Total assets')}</b></td><td class="num"><b>${money(s(ass, 1))}</b></td></tr>
         ${sec(L('الخصوم', 'Liabilities'), lia, -1)}${sec(L('حقوق الملكية', 'Equity'), eq, -1)}<tr><td>${L('أرباح السنة الحالية', 'Current year earnings')}</td><td class="num">${money(pnl)}</td></tr>
         <tr class="tot"><td><b>${L('إجمالي الخصوم وحقوق الملكية', 'Total liabilities & equity')}</b></td><td class="num"><b>${money(s(lia, -1) + s(eq, -1) + pnl)}</b></td></tr></table>`; }
-    if (rep === 'gl') { const mv = Object.fromEntries((await fetchAll(() => S.sb.from('acc_moves').select('id,name'))).map(x => [x.id, x.name]));
-      const L2 = ls.filter(inP).sort((a, b) => String(a.line_date).localeCompare(b.line_date)).map(l => ({ ...l, acc: accName(l.account_id), mv: mv[l.move_id] }));
+    if (rep === 'gl') { const L2 = (await accLedgerQ(ids, S._af, S._at, pj, pt)).rows.map(l => ({ ...l, acc: accName(l.account_id), mv: l.doc }));
       B.innerHTML = '<div id="g"></div>'; grid($('#g', B), { rows: L2, footer: true, cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'mv', label: L('المستند', 'Document') }, { key: 'acc', label: L('الحساب', 'Account') },
         { key: 'label', label: L('البيان', 'Label') }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }] }); }
-    if (rep === 'vat') { const o = accBy('201300'), i = accBy('104400'), one = o && i && o.id === i.id, ov = one ? per(o.id).reduce((a, l) => a + nz(l.credit), 0) : o ? -sum(per(o.id)) : 0, iv = one ? per(i.id).reduce((a, l) => a + nz(l.debit), 0) : i ? sum(per(i.id)) : 0;
+    if (rep === 'vat') { const o = accBy('201300'), i = accBy('104400'), one = o && i && o.id === i.id, ov = one ? bb(o.id).c : o ? bb(o.id).c - bb(o.id).d : 0, iv = one ? bb(i.id).d : i ? bb(i.id).d - bb(i.id).c : 0;
       const inc = rows.filter(r => isIncome(r.type)).reduce((a, r) => a + r.c - r.d, 0), pur = rows.filter(r => isExpense(r.type) || r.type === 'asset_fixed').reduce((a, r) => a + r.d - r.c, 0);
       B.innerHTML = `<table class="grid rep"><tr class="hd"><td colspan="3"><b>${L('إقرار ضريبة القيمة المضافة', 'VAT return')} (${S._af} → ${S._at})</b></td></tr>
         <tr><td>${L('المبيعات الخاضعة للنسبة الأساسية 15%', 'Standard rated sales 15%')}</td><td class="num">${money(inc)}</td><td class="num">${money(ov)}</td></tr>
@@ -178,13 +183,13 @@ function editPartner(p, after) {
   const f = (k, lb, sp) => `<div class="field ${sp ? 'span2' : ''}"><label>${lb}</label><input id="pp-${k}" value="${esc(p?.[k] ?? '')}"></div>`;
   const m = modal({ wide: true, title: p ? p.name : L('شريك جديد', 'New partner'), body: `<div class="form-grid">${f('name', L('الاسم (English)', 'Name (English)'), 1)}${f('name_ar', L('الاسم بالعربي', 'Name (Arabic)'), 1)}
       <div class="field"><label>${L('النوع', 'Type')}</label><select id="pp-kind"><option value="customer">${L('عميل', 'Customer')}</option><option value="vendor" ${p?.kind === 'vendor' ? 'selected' : ''}>${L('مورد', 'Vendor')}</option><option value="both" ${p?.kind === 'both' ? 'selected' : ''}>${L('الاتنين', 'Both')}</option></select></div>
-      ${f('vat_no', L('الرقم الضريبي', 'VAT No.'))}${f('cr_no', L('السجل التجاري', 'C.R'))}${f('phone', L('التليفون', 'Phone'))}${f('email', 'Email')}${f('payment_days', L('مدة السداد (يوم)', 'Payment days'))}</div>
+      ${f('vat_no', L('الرقم الضريبي', 'VAT No.'))}${f('cr_no', L('السجل التجاري', 'C.R'))}${f('phone', L('التليفون', 'Phone'))}${f('email', 'Email')}${f('payment_days', L('مدة السداد (يوم)', 'Payment days'))}${f('credit_limit', L('حد الائتمان SAR (فاضي = مفتوح)', 'Credit limit SAR (empty = none)'))}</div>
     <h3 class="sec">${L('العنوان الوطني (مطلوب في الفاتورة الضريبية)', 'National address (needed on the tax invoice)')}</h3><div class="form-grid">
       ${f('street', L('الشارع', 'Street'))}${f('district', L('الحي', 'District'))}${f('city', L('المدينة', 'City'))}${f('building_no', L('رقم المبنى', 'Building no.'))}${f('postal_code', L('الرمز البريدي', 'Postal code'))}${f('additional_no', L('الرقم الإضافي', 'Additional no.'))}${f('unit_no', L('الوحدة', 'Unit'))}${f('address', L('عنوان إضافي', 'Other address'), 1)}</div>`,
     foot: `<button class="btn green" id="pp-ok">${L('حفظ', 'Save')}</button>` });
   $('#pp-ok', m.el).onclick = async () => {
     const row = {}; ['name', 'name_ar', 'vat_no', 'cr_no', 'phone', 'email', 'street', 'district', 'city', 'building_no', 'postal_code', 'additional_no', 'unit_no', 'address'].forEach(k => { row[k] = $('#pp-' + k, m.el).value.trim() || null; });
-    row.kind = $('#pp-kind', m.el).value; row.payment_days = $('#pp-payment_days', m.el).value ? Number($('#pp-payment_days', m.el).value) : null;
+    row.kind = $('#pp-kind', m.el).value; row.payment_days = $('#pp-payment_days', m.el).value ? Number($('#pp-payment_days', m.el).value) : null; row.credit_limit = $('#pp-credit_limit', m.el).value ? Number($('#pp-credit_limit', m.el).value) : null;
     if (!row.name) return toast(L('الاسم مطلوب', 'Name is required'), true);
     if (row.vat_no && !/^3\d{13}3$/.test(row.vat_no)) toast(L('تنبيه: الرقم الضريبي السعودي 15 رقم يبدأ وينتهي بـ 3', 'Note: a Saudi VAT number is 15 digits starting and ending with 3'), true);
     const { error } = p ? await S.sb.from('acc_partners').update(row).eq('id', p.id) : await S.sb.from('acc_partners').insert(row); if (error) return fail(error); m.close(); await accLoad(); if (after) { after(); toast(L('اتحفظ ✔ — وبقى عند المبيعات كمان', 'Saved ✔ — Sales sees it too')); } else go(S.page);
@@ -265,9 +270,8 @@ async function collectPayment(c, amount, date, method) {
   const jr = ACC.jrn.find(j => j.type === 'bank') || ACC.jrn.find(j => j.type === 'cash');
   const D = { move_type: 'in_payment', journal_id: jr?.id || null, partner_id: mv.partner_id, project_no: mv.project_no, ref: (mv.name || '') + (method ? ' — ' + method : ''), amount_total: amount };
   const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_payment' });
-  const { data: pm, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_payment', journal_id: D.journal_id, move_date: date, partner_id: mv.partner_id, project_no: mv.project_no, ref: D.ref,
-    amount_untaxed: amount, amount_tax: 0, amount_total: amount, state: 'posted' }).select().single(); if (error) throw error;
-  const { error: e2 } = await S.sb.from('acc_lines').insert(journalLines(D, true).map(l => ({ ...l, move_id: pm.id, line_date: date }))); if (e2) throw e2;
+  await accPost({ name: nm, move_type: 'in_payment', journal_id: D.journal_id, move_date: date, partner_id: mv.partner_id, project_no: mv.project_no, ref: D.ref,
+    amount_untaxed: amount, amount_tax: 0, amount_total: amount, state: 'posted' }, journalLines(D, true));
   await applyPayment(mv.id, amount);
 }
 async function pageAccCollect() {

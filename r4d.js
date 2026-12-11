@@ -78,8 +78,8 @@ async function openPayroll(id) {
       try { const sl = (await attachFiles('ACC', 'accounts', [x], { kind: 'slip' }))[0];
         try { await accLoad(); const bank = ACC.jrn.find(j => j.type === 'bank'), exp = ACC.accs.find(a => /salar|wage|رواتب|أجور/i.test(a.name + ' ' + (a.name_ar || '')) && a.type.startsWith('expense')) || ACC.accs.find(a => a.type === 'expense');
           if (bank?.default_account_id && exp) { const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'entry' });
-            const { data: mv } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'entry', journal_id: bank.id, move_date: d, state: 'posted', amount_untaxed: amt, amount_total: amt, ref: `Payroll ${p.month} — ${r}`, attachment: sl, slip_ref: r }).select().single();
-            if (mv) await S.sb.from('acc_lines').insert([{ move_id: mv.id, account_id: exp.id, label: `Payroll ${p.month}`, debit: amt, credit: 0, line_date: d }, { move_id: mv.id, account_id: bank.default_account_id, label: `Payroll ${p.month}`, debit: 0, credit: amt, line_date: d }]); } } catch (e2) { console.warn(e2); }
+            await accPost({ name: nm, move_type: 'entry', journal_id: bank.id, move_date: d, state: 'posted', amount_untaxed: amt, amount_total: amt, ref: `Payroll ${p.month} — ${r}`, attachment: sl, slip_ref: r },
+              [{ account_id: exp.id, label: `Payroll ${p.month}`, cost_center: 'dept:payroll', debit: amt, credit: 0, line_date: d }, { account_id: bank.default_account_id, label: `Payroll ${p.month}`, debit: 0, credit: amt, line_date: d }]); } } catch (e2) { console.warn(e2); toast(L('الصرف اتسجل بس القيد ما اتعملش: ', 'Paid, but the entry failed: ') + (e2.message || e2), true); }
         await S.sb.from('payrolls').update({ status: 'paid', paid_by_name: myName(), paid_at: new Date().toISOString(), slip_path: sl, slip_ref: r }).eq('id', id); f.close(); toast(L('اتصرف ✔', 'Paid ✔')); refreshInbox(); go(S.page); } catch (e) { fail(e); } }; });
 }
 

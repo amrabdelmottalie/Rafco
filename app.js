@@ -122,7 +122,7 @@ function modal({ title, body, foot = '', wide = false, onClose }) {
 }
 function confirmBox(text) {
   return new Promise(res => {
-    const m = modal({ title: 'تأكيد', body: `<div>${esc(text)}</div>`, foot: `<button class="btn red" data-y>نعم</button><button class="btn ghost" data-n>إلغاء</button>`, onClose: () => res(false) });
+    const m = modal({ title: 'تأكيد', body: `<div style="white-space:pre-line">${esc(text)}</div>`, foot: `<button class="btn red" data-y>نعم</button><button class="btn ghost" data-n>إلغاء</button>`, onClose: () => res(false) });
     $('[data-y]', m.el).onclick = () => { m.el.remove(); res(true); };
     $('[data-n]', m.el).onclick = () => { m.el.remove(); res(false); };
   });

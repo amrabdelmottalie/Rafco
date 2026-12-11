@@ -112,11 +112,12 @@ async function openPR(id) {
     <div class="tbl-wrap"><table class="grid"><thead><tr><th>#</th><th>${L('الوصف', 'Name')}</th><th>${L('الكود', 'Code')}</th><th>${L('المطلوب', 'Ordered')}</th><th>${L('في المخزن', 'In store')}</th><th>${L('الوحدة', 'Unit')}</th><th>${L('وزن الوحدة', 'Unit wt')}</th><th>${L('الوزن الكلي', 'Total kg')}</th><th>${L('ملاحظة', 'Note')}</th></tr></thead><tbody>
     ${lines.map((l, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(l.descr || '')}</td><td class="ltr">${esc(l.code || '')}</td><td class="num">${fmt(l.ordered)}</td><td class="num">${stock[l.code] ? fmt(stock[l.code]) : ''}</td><td>${esc(l.unit || '')}</td><td class="num">${l.unit_wt == null ? '' : fmt(l.unit_wt, 2)}</td><td class="num">${l.unit_wt == null ? '' : fmt(nz(l.unit_wt) * nz(l.ordered), 1)}</td><td>${esc(l.note || '')}</td></tr>`).join('')}</tbody></table></div>`,
     foot: `<button class="btn ghost" id="pr-pdf">🖨 PDF</button><button class="btn ghost" id="pr-xl">⬇ Excel</button>
-      ${proc && ['submitted', 'partial'].includes(pr.status) ? `<button class="btn green" id="pr-po">➜ ${L('تحويل لأمر شراء', 'Convert to purchase order')}</button><button class="btn red" id="pr-x">${L('إلغاء الطلب', 'Cancel PR')}</button>` : ''}` });
+      ${proc && ['submitted', 'partial'].includes(pr.status) ? `<button class="btn ghost" id="pr-of">📊 ${L('عروض الموردين', 'Supplier offers')}</button><button class="btn green" id="pr-po">➜ ${L('تحويل لأمر شراء', 'Convert to purchase order')}</button><button class="btn red" id="pr-x">${L('إلغاء الطلب', 'Cancel PR')}</button>` : ''}` });
   $$('[data-po]', m.el).forEach(a => a.onclick = () => { m.close(); openPo(Number(a.dataset.po)); });
   $('#pr-pdf', m.el).onclick = () => prPdf(pr, lines.map(l => ({ ...l, store_qty: l.store_qty || 0 })));
   $('#pr-xl', m.el).onclick = () => prXlsx(pr, lines);
   if ($('#pr-po', m.el)) $('#pr-po', m.el).onclick = () => { m.close(); prToPo(pr, lines, stock); };
+  if ($('#pr-of', m.el)) $('#pr-of', m.el).onclick = () => { m.close(); offersModal(pr, lines).catch(fail); };
   if ($('#pr-x', m.el)) $('#pr-x', m.el).onclick = async () => { if (!(await confirmBox(L('إلغاء طلب الشراء؟', 'Cancel the purchase request?')))) return; await S.sb.from('purchase_requests').update({ status: 'cancelled' }).eq('id', pr.id); m.close(); go(S.page); };
 }
 var prToPo;   // replaced later — see the newer version

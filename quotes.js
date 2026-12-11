@@ -119,10 +119,10 @@ async function ensureQuotePdf(r) {
   }
 }
 async function quoteFilesBox(el, r) {
-  const { data: d } = await S.sb.from('quote_docs').select('id,rev,docx_path,pdf_path,released_at,edited_by_name,edited_at').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
+  const { data: d } = await S.sb.from('quote_docs').select('id,rev,docx_path,pdf_path,pdf_error,released_at,edited_by_name,edited_at').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
   if (!d || !(isCEO() || can.sales() || ME().role === 'engineering')) return;
   el.innerHTML = `<div class="card q-files"><b>📄 ${L('الكوتيشن', 'Quotation')} Rev${revS(d.rev)}</b>
-    ${d.docx_path ? `<button class="btn ghost sm" id="qf-w">⬇ Word</button>` : ''}${d.pdf_path ? `<button class="btn ghost sm" id="qf-p">⬇ PDF</button>` : `<span class="pill ret">PDF ${L('لسه', 'not yet')}</span>`}
+    ${d.docx_path ? `<button class="btn ghost sm" id="qf-w">⬇ Word</button>` : ''}${d.pdf_path ? `<button class="btn ghost sm" id="qf-p">⬇ PDF</button>` : `<span class="pill ret" title="${esc(d.pdf_error || '')}">PDF ${d.pdf_error ? L('ما اتعملش — ' , 'failed — ') + esc(String(d.pdf_error).slice(0, 60)) : L('بيتعمل على جهاز المكتب…', 'being made on the office PC…')}</span>`}
     ${d.docx_path && window.desktop?.docxToPdf ? `<label class="btn green sm">✎ ${L('ارفع الوورد بعد التعديل → PDF جديد', 'Upload the edited Word → new PDF')}<input type="file" id="qf-up" accept=".docx" hidden></label>` : ''}
     ${d.edited_by_name ? `<span class="muted">${L('آخر تعديل', 'last edited')}: ${esc(d.edited_by_name)} <span class="num">${esc(dtShort(d.edited_at))}</span></span>` : ''}
     <div class="muted" style="font-size:12px">${L('عايز تعدل التنسيق أو تضيف الكارت بتاعك؟ نزّل الوورد، عدّل وسيڤ، وارفعه هنا — البرنامج بيعمل PDF جديد ويحفظ الاتنين على الكوتيشن.', 'Want to change the format or add your card? Download the Word, edit and save, then upload it here — a new PDF is made and both are kept on the quotation.')}</div></div>`;
@@ -138,9 +138,13 @@ async function quoteFilesBox(el, r) {
 }
 async function sendToClient(r) {
   const d0 = await ensureQuotePdf(r); const { data: d } = await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
-  if (!d?.pdf_path) return toast(L('مفيش PDF للكوتيشن لسه', 'No quotation PDF yet'), true);
+  // 2.22: no PDF yet (the quotation was released from the web / phone) — the office computer makes it within a minute; or send the Word now
+  if (!d?.pdf_path && d?.docx_path) {
+    const go = await confirmBox(L('الـ PDF بتاع الكوتيشن لسه بيتعمل على جهاز المكتب (بياخد دقيقة تقريبًا بعد الإصدار).\n\nتبعت ملف الـ Word للعميل دلوقتي بدل الـ PDF؟\n(لو لأ، استنى دقيقة ودوس Send to client تاني)', 'The quotation PDF is still being made on the office computer (about a minute after release).\n\nSend the Word file to the client now instead?'));
+    if (!go) return; d.pdf_path = null; d._useDocx = true; }
+  if (!d?.pdf_path && !d?._useDocx) return toast(L('مفيش ملف للكوتيشن لسه', 'No quotation file yet'), true);
   const client = (S.clients || []).find(c => c.id === r.client_id) || {};
-  const { blob } = await getBlob(d.pdf_path); const pdf = new File([blob], `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}.pdf`, { type: 'application/pdf' });
+  const { blob } = await getBlob(d._useDocx ? d.docx_path : d.pdf_path); const pdf = d._useDocx ? new File([blob], `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}.docx`, { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }) : new File([blob], `RAFCO_Quotation_${r.pcode}_Rev${revS(d.rev)}.pdf`, { type: 'application/pdf' });
   const html = `Dear ${esc(client.contact_person || 'Sir')},<br><br>Please find attached our quotation <b>RAFCO_Quotation_${esc(r.pcode)} Rev${revS(d.rev)}</b> for <b>${esc(r.project_name || '')}</b>.<br>We remain at your disposal for any clarification.<br><br>Best regards,`;
   composeToClient({ pno: r.pcode, dept: 'commercial', subject: `RAFCO Quotation ${r.pcode} Rev${revS(d.rev)} — ${r.project_name || ''}`, html, files: [pdf], words: `${r.pcode} ${r.project_name || ''}`, extra: [client.email], preferReply: true,
     title: `📤 Send to client — ${r.pcode} — Rev${revS(d.rev)}`,

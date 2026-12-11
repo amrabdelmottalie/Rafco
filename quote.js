@@ -303,7 +303,7 @@ function renderQuoteDocx(D) {
   doc.render({
     ...D, buildings: D.buildings,
     has_mezz: D.mezz.length > 0, mezz: sn(D.mezz), has_ladder: D.ladders.length > 0, ladders: sn(D.ladders), has_fascia: D.fascia.length > 0, fascia: D.fascia,
-    items: D.items.map((it, i) => ({ sn: i + 1, desc: it.desc, unit: it.unit, qty: it.qty, unit_price: nz(it.unit_price) ? Number(it.unit_price).toLocaleString('en-US', { maximumFractionDigits: 4, minimumFractionDigits: 2 }) : '', amount: n2(it.amount) })),
+    items: D.items.map((it, i) => ({ sn: i + 1, desc: it.desc, unit: it.unit, qty: it.qty, unit_price: nz(it.unit_price) ? Number(it.unit_price).toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 }) : '', amount: n2(it.amount) })),
     total: n2(hal(t)), vat: n2(hal(hal(t) * 0.15)), grand: n2(hal(hal(t) + hal(hal(t) * 0.15))), words: numWords(hal(hal(t) + hal(hal(t) * 0.15))) + ' SAR'
   });
   // round 10: repeated template sections duplicate the bookmarks (same w:id, unpaired start/end) → Word says "unreadable content". Drop them all.

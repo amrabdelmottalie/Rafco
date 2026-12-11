@@ -498,6 +498,11 @@ async function invoiceReqTab(el, code) {
       if (pct && pctUsed + pct > 100.01 && !(await confirmBox(L('كده هتعدي 100% من العقد — تكمل؟', 'This goes beyond 100% of the contract — continue?')))) return;
       try { const { data: r, error } = await S.sb.from('invoice_requests').insert({ status: 'requested', project_no: code, milestone: $('#ir-m', m.el).value, pct, amount: amt, description: $('#ir-d', m.el).value.trim() || null, requested_by_name: ME().full_name || null }).select().single(); if (error) throw error;
         const fs = [...$('#ir-f', m.el).files]; if (fs.length) await attachFiles(code, 'accounts', fs, { job_id: r.id, kind: 'inv_request' });
+        // 2.22: a request from here also closes the matching due payment of the schedule (the "⚠ invoice due" pill went on showing)
+        try { const ds = await fetchAll(() => S.sb.from('pay_schedule').select('id,seq,event,status').eq('project_no', code).eq('status', 'due').order('seq')).catch(() => []);
+          const hit = ds.find(x => (PAY_MS[x.event] || 'other') === r.milestone) || (ds.length === 1 ? ds[0] : null);
+          if (hit) await S.sb.from('pay_schedule').update({ status: 'requested', ir_id: r.id }).eq('id', hit.id); } catch (e) { console.warn(e); }
+        S._dueAt = 0; $('#pj-due')?.remove();
         await logEvent({ pcode: code }, 'note', `${L('طلب فاتورة', 'Invoice request')} ${MILESTONES[r.milestone]} ${pct ? pct + '% — ' : ''}${money(amt)} → ${L('الحسابات', 'accounts')}`);
         m.close(); toast(L('اتبعت للحسابات ✔', 'Sent to accounts ✔')); refreshInbox(); invoiceReqTab(el, code); } catch (e) { fail(e); } };
   };
@@ -659,7 +664,7 @@ async function paySchedTab(el, pno) {
     $('#ir-ok', m.el).onclick = async () => { const amt = Number($('#ir-a', m.el).value); if (!(amt > 0)) return toast(L('اكتب القيمة', 'Enter the amount'), true);
       try { const { data: ir, error } = await S.sb.from('invoice_requests').insert({ status: 'requested', project_no: pno, milestone: PAY_MS[r.event] || 'other', pct: Number($('#ir-p', m.el).value) || null, amount: amt, description: $('#ir-d', m.el).value.trim() || null, requested_by_name: myName() }).select().single(); if (error) throw error;
         const fs = [...$('#ir-f', m.el).files]; if (fs.length) await attachFiles(pno, 'accounts', fs, { job_id: ir.id, kind: 'inv_request' });
-        await S.sb.from('pay_schedule').update({ status: 'requested', ir_id: ir.id }).eq('id', r.id);
+        await S.sb.from('pay_schedule').update({ status: 'requested', ir_id: ir.id }).eq('id', r.id); S._dueAt = 0; $('#pj-due')?.remove();
         await logEvent({ pcode: pno }, 'note', `${L('طلب فاتورة', 'Invoice request')} — ${L('دفعة', 'payment')} ${r.seq}: ${money(amt)}`); m.close(); toast(L('اتبعت للحسابات ✔', 'Sent to accounts ✔')); refreshInbox(); redraw(); } catch (e) { fail(e); } }; });
   // first time sales opens a project with a contract file and no schedule → read it automatically
   if (sales && con?.file_path && !rows.length && !con.schedule_status) { con.schedule_status = 'reading'; readSchedule(pno, con).then(() => { refreshInbox(); redraw(); }); }
@@ -820,6 +825,23 @@ async function projMoney(el, pno) {
     };
     $$('[data-fa]').forEach(x => { if (act[x.dataset.fa]) x.onclick = () => act[x.dataset.fa](); });
   }; }
+// quotation payment terms ("Fabrication Amount: 50% advance payment with PO, 50% upon material readiness …") → schedule rows
+function quotePayRows(D, cv) {
+  const items = D.items || [], tot = items.reduce((a, i) => a + nz(i.amount), 0) || 1;
+  const erect = items.filter(i => /erection|تركيب/i.test(i.desc || '')).reduce((a, i) => a + nz(i.amount), 0);
+  const ev = t => /advance|with\s*(the\s*)?p\.?o|signing|contract|down\s*payment|مقدم/i.test(t) ? 'contract' : /erection\s*(start|commence)/i.test(t) ? 'erection'
+    : /erection|install|handover|completion|تسليم/i.test(t) ? (/handover|final/i.test(t) ? 'handover' : 'erection') : /shop\s*draw/i.test(t) ? 'shop_ab' : /design|approval\s*code/i.test(t) ? 'design_ab'
+    : /readiness|deliver|supply|dispatch|material|ship/i.test(t) ? 'supply' : 'other';
+  const out = [];
+  for (const line of D.payment || []) {
+    const t = String(line), share = /^\s*erection\s+amount/i.test(t) ? erect / tot : /^\s*(fabrication|supply|material)[^:]*amount/i.test(t) ? (tot - erect) / tot : 1;
+    const head = (t.match(/^\s*([^:]{3,40}):/) || [])[1] || '';
+    for (const part of t.replace(/^[^:]{3,40}:/, '').split(/[,;]|\band\b(?=\s*\d)/)) { const m = part.match(/(\d+(?:\.\d+)?)\s*%/); if (!m) continue;
+      const pct = Math.round(Number(m[1]) * share * 100) / 100; if (!pct) continue;
+      const desc = `${head ? head.trim() + ' — ' : ''}${part.replace(/\s+/g, ' ').trim()}`;
+      out.push({ description: desc.slice(0, 160), pct, amount: cv ? Math.round(cv * pct) / 100 : null, event: ev(part) }); } }
+  return out;
+}
 function submitContract(r) {
   let rows = [], src = 'manual';
   const m = modal({ wide: true, title: L('رفع العقد للاعتماد — ', 'Contract for approval — ') + r.pcode, body: `<div class="form-grid">
@@ -829,7 +851,7 @@ function submitContract(r) {
       <div class="field span2"><label>${L('ملف العقد / PO *', 'Contract / PO file *')}</label><input type="file" id="ct-f" multiple></div>
       <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ct-n"></div></div>
     <h3 class="sec">💰 ${L('جدول الدفعات (إجباري)', 'Payment schedule (required)')}</h3>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><button class="btn ghost sm" id="ct-ai">✨ ${L('اقرأ الجدول من العقد بـ RAFCO AI', 'Read it from the contract with RAFCO AI')}</button>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><button class="btn ghost sm" id="ct-q">📄 ${L('هات الدفعات من الكوتيشن', 'Take them from the quotation')}</button><button class="btn ghost sm" id="ct-ai">✨ ${L('اقرأ الجدول من العقد بـ RAFCO AI', 'Read it from the contract with RAFCO AI')}</button>
       <button class="btn ghost sm" id="ct-add">+ ${L('دفعة', 'Payment')}</button><span class="muted" id="ct-st"></span></div>
     <div id="ct-rows"></div>
     <p class="muted" style="font-size:12px">${L('كل دفعة مربوطة بمرحلة: مدير المشروع بيجيله تنبيه "قربت" لما المرحلة توصل 80% و"مستحقة" عند 100% بزرار طلب الفاتورة. مدير المشروع بيشوف الجدول بس من غير تعديل.', 'Each payment is linked to a stage: the PM gets a "close" alert at 80 % and "due" at 100 % with the invoice-request button. The PM can only view the schedule.')}</p>`,
@@ -849,6 +871,14 @@ function submitContract(r) {
   };
   draw();
   $('#ct-add', m.el).onclick = () => { rows.push({ description: '', pct: null, amount: null, event: rows.length ? 'supply' : 'contract' }); draw(); };
+  // 2.22: the payment terms of the last released quotation → schedule rows (fabrication / erection parts by their share of the price)
+  $('#ct-q', m.el).onclick = async () => {
+    const st = $('#ct-st', m.el);
+    try { const { data: d } = await S.sb.from('quote_docs').select('rev,data').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
+      const D = d?.data; if (!D || !(D.payment || []).length) throw new Error(L('مفيش شروط دفع في آخر كوتيشن صادر', 'No payment terms in the last released quotation'));
+      rows = quotePayRows(D, cv()); if (!rows.length) throw new Error(L('مقدرتش أفهم نسب الدفع من الكوتيشن — ادخلها يدوي', 'Could not read the % from the quotation — enter them by hand'));
+      src = 'quote'; st.textContent = L(`✔ اتجابت من الكوتيشن Rev${revS(d.rev)} — راجع المراحل`, `✔ Taken from quotation Rev${revS(d.rev)} — review the stages`); draw();
+    } catch (e) { st.textContent = '✖ ' + (e.message || e); } };
   $('#ct-ai', m.el).onclick = async () => {
     const f = $('#ct-f', m.el).files[0]; if (!f) return toast(L('اختار ملف العقد الأول', 'Choose the contract file first'), true);
     const st = $('#ct-st', m.el), b = $('#ct-ai', m.el); b.disabled = true; st.textContent = L('RAFCO AI بيقرا العقد…', 'RAFCO AI is reading…');

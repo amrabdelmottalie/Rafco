@@ -103,15 +103,17 @@ async function pagePRs2() {
 const PAY_TERMS = { cash: [L('كاش', 'Cash'), 0], advance: [L('دفعة مقدمة 100%', '100% advance'), 0], net15: [L('آجل 15 يوم', 'Net 15 days'), 15], net30: [L('آجل 30 يوم', 'Net 30 days'), 30], net45: [L('آجل 45 يوم', 'Net 45 days'), 45], net60: [L('آجل 60 يوم', 'Net 60 days'), 60], net90: [L('آجل 90 يوم', 'Net 90 days'), 90] };
 
 // ── from acc.js ──
+// 2.22: the entry and its lines go to the server together (acc_post_move) — balanced or refused, never half written
+async function accPost(row, lines, id) { const { data, error } = await S.sb.rpc('acc_post_move', { p_move: row, p_lines: (lines || []).map(l => { const x = { ...l }; delete x.move_id; delete x.id; return x; }), p_id: id || null }); if (error) throw error; return data; }
 function journalLines(D, sale) {
   const t = D.move_type, base = { partner_id: D.partner_id || null, project_no: D.project_no || null }, A = c => (accBy(c) || {}).id;
-  if (t === 'entry') return D.lines.filter(l => nz(l.debit) || nz(l.credit)).map(l => ({ ...base, account_id: l.account_id, label: l.label || D.ref || '', debit: nz(l.debit), credit: nz(l.credit) }));
+  if (t === 'entry') return D.lines.filter(l => nz(l.debit) || nz(l.credit)).map(l => ({ ...base, account_id: l.account_id, label: l.label || D.ref || '', debit: nz(l.debit), credit: nz(l.credit), cost_center: l.cost_center || null }));
   if (['in_payment', 'out_payment'].includes(t)) { const j = ACC.jrn.find(x => x.id === D.journal_id), cash = j?.default_account_id || A('101200'), amt = nz(D.amount_total);
     return t === 'in_payment' ? [{ ...base, account_id: cash, label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: partnerAcc(D.partner_id, '102100'), label: D.ref || 'Payment', debit: 0, credit: amt }]
       : [{ ...base, account_id: partnerAcc(D.partner_id, '201100'), label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: cash, label: D.ref || 'Payment', debit: 0, credit: amt }]; }
   const refund = t.endsWith('refund'), out = [], sgn = (refund ? -1 : 1) * (sale ? 1 : -1);   // +1: credit income / debit receivable
-  const put = (acc, label, amt) => { if (!amt) return; const v = amt * sgn; out.push({ ...base, account_id: acc, label, debit: v < 0 ? -v : 0, credit: v > 0 ? v : 0 }); };
-  D.lines.forEach(l => put(l.account_id, l.label || '', nz(l.qty) * nz(l.price)));
+  const put = (acc, label, amt, cc) => { if (!amt) return; const v = amt * sgn; out.push({ ...base, account_id: acc, label, debit: v < 0 ? -v : 0, credit: v > 0 ? v : 0, ...(cc ? { cost_center: cc } : {}) }); };
+  D.lines.forEach(l => put(l.account_id, l.label || '', nz(l.qty) * nz(l.price), l.cost_center));
   const tax = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * nz(l.tax) / 100, 0);
   if (tax) put(A(sale ? '201300' : '104400'), 'VAT 15%', tax);
   const tot = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * (1 + nz(l.tax) / 100), 0);
@@ -312,8 +314,7 @@ async function pageSubcon() {
         let pt = ACC.partners.find(p => p.supplier_id === po.supplier_id); if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: po.supplier_name || 'Sub-contractor', kind: 'vendor', supplier_id: po.supplier_id, vat_no: sup.vat_no || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
         const vat = nz(po.vat_pct ?? 15), u = Math.round(nz(x.amount) / (1 + vat / 100) * 100) / 100, D = { move_type: 'in_invoice', partner_id: pt.id, project_no: x.project_no, ref: `${po.po_no} — ${x.term_text || 'Sub-contractor'}`, move_date: today(), lines: [{ label: `${po.po_no} — ${x.term_text || ''}`, account_id: (accBy('501000') || {}).id, qty: 1, price: u, tax: vat }] };
         const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
-        const { data: mv, error } = await S.sb.from('acc_moves').insert({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.move_date, partner_id: pt.id, project_no: x.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: Math.round((nz(x.amount) - u) * 100) / 100, amount_total: nz(x.amount), attachment: x.file_path, po_id: po.id, state: 'posted' }).select().single(); if (error) throw error;
-        const { error: e2 } = await S.sb.from('acc_lines').insert(journalLines(D, false).map(l => ({ ...l, move_id: mv.id, line_date: D.move_date }))); if (e2) throw e2;
+        const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.move_date, partner_id: pt.id, project_no: x.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: Math.round((nz(x.amount) - u) * 100) / 100, amount_total: nz(x.amount), attachment: x.file_path, po_id: po.id, state: 'posted' }, journalLines(D, false).map(l => ({ ...l, line_date: D.move_date })));
         await S.sb.from('subcon_payments').update({ status: 'approved', ceo_by_name: myName(), ceo_at: new Date().toISOString(), move_id: mv.id }).eq('id', x.id);
         await notify(['accountant', 'dept:accounts', 'pm'], `💰 ${x.project_no}: ${L('دفعة مقاول باطن اتعتمدت — مستحقة', 'sub-contractor payment approved — payable')} ${money(x.amount)} → ${po.supplier_name || ''}`, { project_no: x.project_no, kind: 'acc' }); }
       await logEvent({ pcode: x.project_no }, 'note', `💰 ${L('دفعة مقاول', 'sub-contractor payment')} ${money(x.amount)} — ${x.status === 'proc' ? 'OK ' + L('المشتريات', 'procurement') : L('اعتماد السي إي أو', 'CEO approval')} (${myName()})`);
@@ -325,11 +326,13 @@ async function openSubcon(r) {
   const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('job_id', -3000000 - r.id)).catch(() => []);
   const m = modal({ wide: true, title: `👷 ${r.sc_no} — ${r.project_no} — ${r.title}`, body: `<p><span class="pill ${SC_ST[r.status]?.[1]}">${esc(SC_ST[r.status]?.[0] || r.status)}</span> ${L('طلبه', 'By')}: <b>${esc(r.requested_by_name || '')}</b></p><p>${esc(r.scope || '')}</p>
       <p class="muted">${L('المدة', 'Duration')}: ${esc(r.duration || '—')} — ${esc(r.location || '')} — ${L('يبدأ', 'Start')}: ${esc(r.start_date || '—')}</p><div id="scf"></div>`,
-    foot: `<button class="btn ghost" id="sc-ch">💬 Chat</button>${(can.proc() || isProcU()) && r.status === 'requested' ? `<button class="btn green" id="sc-pr">🛒 ${L('اعمل أمر الشراء للمقاول', 'Make the sub-contract PO')}</button>` : ''}${r.po_id ? `<button class="btn ghost" id="sc-po">📄 PO</button>` : ''}` });
+    foot: `<button class="btn ghost" id="sc-ch">💬 Chat</button>${(can.proc() || isProcU()) && ['requested', 'pr'].includes(r.status) && !r.po_id ? `<button class="btn green" id="sc-pr">🛒 ${L('اعمل أمر الشراء للمقاول', 'Make the sub-contract PO')}</button>` : ''}${r.po_id ? `<button class="btn ghost" id="sc-po">📄 PO</button>` : ''}` });
   if (fs.length) folderViewer($('#scf', m.el), fs.map(f => ({ ...f })), { title: L('ملفات الطلب', 'Request files'), zip: r.sc_no });
   $('#sc-ch', m.el).onclick = () => openChat({ type: 'subcon', id: r.id, title: `👷 ${r.sc_no} — ${r.title}`, pno: r.project_no });
   $('#sc-po', m.el)?.addEventListener('click', () => { m.close(); openPo(r.po_id); });
-  $('#sc-pr', m.el)?.addEventListener('click', () => { m.close(); prForm({ category: 'subcontract', dept: 'pm', project_no: r.project_no, note: `${r.sc_no} — ${r.title}`, after: async pr => { if (!pr) return;
+  $('#sc-pr', m.el)?.addEventListener('click', async () => { m.close();
+    if (r.pr_id) { try { const { pr: p2, lines } = await prLoad(r.pr_id); await prToPo(p2, lines); } catch (e) { fail(e); } return; }
+    prForm({ category: 'subcontract', dept: 'pm', project_no: r.project_no, note: `${r.sc_no} — ${r.title}`, after: async pr => { if (!pr) return;
       await S.sb.from('subcon_requests').update({ status: 'pr', pr_id: pr.id }).eq('id', r.id);
       if (pr.status !== 'draft') try { const { pr: p2, lines } = await prLoad(pr.id); await prToPo(p2, lines); } catch (e) { fail(e); } } }, [{ item: r.title, spec: r.scope, unit: 'LS', qty: '1' }]); });
 }

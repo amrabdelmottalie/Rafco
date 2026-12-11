@@ -101,12 +101,11 @@ pageCoA = async function () {
         <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><textarea id="cf-note" rows="3" ${ro}>${esc(a.note || '')}</textarea></div></div>` : `<div class="empty">—</div>`;
     } else {
       F.innerHTML = `<div id="cf-ops"><div class="empty">${L('بيحمّل…', 'Loading…')}</div></div>`;
-      if (a) (async () => { const ids = [...coaSubtree(a.id)]; const ls = await fetchAll(() => S.sb.from('acc_lines').select('*').in('account_id', ids).order('line_date').order('id'));
-        const M = Object.fromEntries((await fetchAll(() => S.sb.from('acc_moves').select('id,name,ref,move_type'))).map(m => [m.id, m])); let run = 0;
-        const rows = ls.map(l => { run += nz(l.debit) - nz(l.credit); return { ...l, run, mv: M[l.move_id], acc: ACC.accs.find(x => x.id === l.account_id) }; });
+      if (a) (async () => { const ids = [...coaSubtree(a.id)]; const ls = (await accLedgerQ(ids, null, null)).rows; let run = 0;
+        const rows = ls.map(l => { run += nz(l.debit) - nz(l.credit); return { ...l, run, mv: { id: l.move_id, name: l.doc, ref: l.ref, move_type: l.move_type, state: l.state }, acc: ACC.accs.find(x => x.id === l.account_id) }; });
         if (!$('#cf-ops')) return; $('#cf-ops').innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b>${L('الرصيد', 'Balance')}: <span class="num">${money(run)}</span></b><div class="grow"></div><button class="btn ghost sm" id="cf-gl">📒 ${L('افتح في الأستاذ العام', 'Open in general ledger')}</button></div><div id="cf-og"></div>`;
         $('#cf-gl').onclick = () => { S._glAcc = a.id; go('acc_gl'); };
-        grid($('#cf-og'), { rows: rows.slice().reverse(), footer: true, pageSize: 100, onRow: r => r.mv && editMove(r.mv), cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'doc', label: L('القيد', 'Entry'), v: r => r.mv?.name || '' },
+        grid($('#cf-og'), { rows: rows.slice().reverse(), footer: true, pageSize: 100, onRow: r => r.move_id && S.sb.from('acc_moves').select('*').eq('id', r.move_id).single().then(({ data }) => data && editMove(data)), cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'doc', label: L('القيد', 'Entry'), v: r => r.mv?.name || '' },
           ...(a.is_group ? [{ key: 'ac', label: L('الحساب', 'Account'), v: r => `${r.acc?.code || ''} ${coaName(r.acc)}` }] : []), { key: 'label', label: L('البيان', 'Label'), v: r => r.label || r.mv?.ref || '' },
           { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }, { key: 'run', label: L('الرصيد', 'Balance'), num: true }], filters: true }); })().catch(fail);
     }
@@ -177,16 +176,14 @@ async function pageGL() {
   const run = async () => {
     S._glF = $('#gl-f').value; S._glT = $('#gl-t').value; S._glAcc = Number($('#gl-a').value) || null;
     const pj = $('#gl-p').value, pt = Number($('#gl-pt').value) || 0, acc = ACC.accs.find(a => a.id === S._glAcc), ids = acc ? coaSubtree(acc.id) : null;
-    let q = () => { let x = S.sb.from('acc_lines').select('*').lte('line_date', S._glT); if (ids && ids.size < 300) x = x.in('account_id', [...ids]); return x.order('line_date').order('id'); };
-    let ls = await fetchAll(q); if (ids) ls = ls.filter(l => ids.has(l.account_id)); if (pj) ls = ls.filter(l => l.project_no === pj); if (pt) ls = ls.filter(l => l.partner_id === pt);
-    const M = Object.fromEntries((await fetchAll(() => S.sb.from('acc_moves').select('id,name,ref,move_type,state'))).map(m => [m.id, m]));
-    const open = ls.filter(l => l.line_date < S._glF).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0); let run = open;
-    const rows = ls.filter(l => l.line_date >= S._glF).map(l => { run += nz(l.debit) - nz(l.credit); const a = ACC.accs.find(x => x.id === l.account_id); return { ...l, run, mv: M[l.move_id], doc: M[l.move_id]?.name || '', typ: MT[M[l.move_id]?.move_type] || '', ac: a ? `${a.code} ${coaName(a)}` : '', pn: ACC.partners.find(p => p.id === l.partner_id)?.name || '' }; });
+    const G = await accLedgerQ(ids, S._glF, S._glT, pj, pt), open = G.open; let run = open;
+    const rows = G.rows.map(l => { run += nz(l.debit) - nz(l.credit); const a = ACC.accs.find(x => x.id === l.account_id); const mv = { id: l.move_id, name: l.doc, ref: l.ref, move_type: l.move_type, state: l.state };
+      return { ...l, run, mv, doc: l.doc || '', typ: MT[l.move_type] || '', ac: a ? `${a.code} ${coaName(a)}` : '', pn: ACC.partners.find(p => p.id === l.partner_id)?.name || '' }; });
     const d = rows.reduce((a, r) => a + nz(r.debit), 0), c = rows.reduce((a, r) => a + nz(r.credit), 0);
     last = { rows, open, acc, d, c, end: open + d - c };
     $('#gl-k').innerHTML = `<div class="kpi"><div class="v num">${money(open)}</div><div class="l">${L('رصيد أول المدة', 'Opening balance')}</div></div><div class="kpi"><div class="v num">${money(d)}</div><div class="l">${L('مدين', 'Debit')}</div></div>
       <div class="kpi"><div class="v num">${money(c)}</div><div class="l">${L('دائن', 'Credit')}</div></div><div class="kpi"><div class="v num">${money(open + d - c)}</div><div class="l">${L('الرصيد آخر المدة', 'Closing balance')}</div></div>`;
-    grid($('#gl-g'), { rows, footer: true, filters: true, onRow: r => r.mv && editMove(r.mv), cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'doc', label: L('القيد', 'Entry') }, { key: 'typ', label: L('النوع', 'Type') },
+    grid($('#gl-g'), { rows, footer: true, filters: true, onRow: r => r.move_id && S.sb.from('acc_moves').select('*').eq('id', r.move_id).single().then(({ data }) => data && editMove(data)), cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'doc', label: L('القيد', 'Entry') }, { key: 'typ', label: L('النوع', 'Type') },
       ...(!acc || acc.is_group ? [{ key: 'ac', label: L('الحساب', 'Account') }] : []), { key: 'label', label: L('البيان', 'Label'), v: r => r.label || r.mv?.ref || '' }, { key: 'pn', label: L('الشريك', 'Partner') }, { key: 'project_no', label: L('المشروع', 'Project') },
       { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }, { key: 'run', label: L('الرصيد', 'Balance'), num: true }] });
   };
@@ -207,3 +204,13 @@ PAGES.acc_coa.t = 'الدليل المحاسبي';
 Object.assign(EN, { 'الأستاذ العام': 'General ledger', 'الدليل المحاسبي': 'Chart of accounts' });
 { const e = Object.entries(PAGES), gl = e.find(([k]) => k === 'acc_gl'); const rest = e.filter(([k]) => k !== 'acc_gl'); for (const k of Object.keys(PAGES)) delete PAGES[k];
   rest.forEach(([k, v]) => { if (k === 'acc_coa') PAGES.acc_gl = gl[1]; PAGES[k] = v; }); }
+
+// ── 2.22: accounting lock date (review item 4) — only the CEO sets it; entries on or before it are closed for everyone but the CEO, and his changes are logged ──
+{ const base = pageSettings; pageSettings = async function () { await base(); if (!isCEO()) return;
+    const { data } = await S.sb.from('app_settings').select('value').eq('key', 'acc_lock_date').maybeSingle(); const v = typeof data?.value === 'string' ? data.value : '';
+    $('#page').insertAdjacentHTML('beforeend', `<div class="card"><h3 class="sec" style="margin-top:0">🔒 ${L('تاريخ إقفال الحسابات', 'Accounting lock date')}</h3>
+      <p class="muted">${L('أي قيد بتاريخ لحد اليوم ده بيتقفل: محدش يسجل أو يعدّل أو يمسح فيه غير المدير، وأي تعديل من المدير بيتسجل في سجل التعديلات.', 'Entries dated on or before this day are closed: only the CEO can add, change or delete them, and his changes are logged.')}</p>
+      <div style="display:flex;gap:8px;align-items:center"><input type="date" id="ld-d" value="${esc(v)}"><button class="btn green" id="ld-ok">${L('حفظ', 'Save')}</button><button class="btn ghost" id="ld-x">${L('شيل القفل', 'Remove')}</button></div></div>`);
+    const save = async val => { const { error } = await S.sb.from('app_settings').upsert({ key: 'acc_lock_date', value: val || '' }); if (error) return fail(error); toast(val ? L('الفترة اتقفلت لحد ', 'Closed up to ') + val : L('القفل اتشال', 'Lock removed')); };
+    $('#ld-ok').onclick = () => { const d = $('#ld-d').value; if (!d) return toast(L('اختار التاريخ', 'Pick the date'), true); save(d); };
+    $('#ld-x').onclick = async () => { if (await confirmBox(L('تشيل قفل الفترة؟', 'Remove the period lock?'))) { $('#ld-d').value = ''; save(''); } }; }; }

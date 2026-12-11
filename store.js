@@ -380,36 +380,40 @@ async function prStockLoad() { if (Date.now() - PRSTK.at < 60000) return; try { 
 async function receivePo(p, lines) {
   const open = lines.filter(l => nz(l.qty) - nz(l.received) > 0), site = p.deliver_to === 'site';
   const { data: pr } = p.pr_id ? await S.sb.from('purchase_requests').select('*').eq('id', p.pr_id).maybeSingle() : { data: null };
+  const steel = ['plates', 'hot_rolled'].includes(p.category || pr?.category) || open.some(l => /plate|sheet|beam|ipe|heb|hea|ub|uc|channel|angle|pipe|tube|shs|rhs|chs|bar/i.test(`${l.type || ''} ${l.descr || ''}`) && !/sandwich|panel|bolt|screw/i.test(l.descr || ''));
   const m = modal({ wide: true, title: `${site ? L('استلام في الموقع', 'Receive at site') : L('استلام في المخزن', 'Receive in store')} — ${p.po_no}`,
     body: `<div class="form-grid"><div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="r-date" value="${today()}"></div>
       <div class="field"><label>${L('رقم إشعار تسليم المورد', 'Supplier DN no.')} *</label><input id="r-dn"></div><div class="field"><label>${L('صورة / ملف إشعار التسليم', 'Delivery note photo / file')} *</label><input type="file" id="r-dnf"></div>
       <div class="field"><label>${L('المخزن', 'Store')}</label><input id="r-store" value="${esc(site ? (p.project_no || '') + ' SITE' : 'RAFCO ALJUBAIL')}"></div></div>
-      <table class="lines"><thead><tr><th>${L('الكود', 'Code')}</th><th>${L('الوصف', 'Description')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('المستلم سابقاً', 'Received before')}</th><th style="width:110px">${L('كمية الاستلام', 'Receive now')}</th></tr></thead><tbody>
-      ${open.map((l, i) => `<tr><td class="ltr">${esc(l.code || '')}</td><td class="ltr">${esc(l.descr || '')}</td><td class="num">${fmt(l.qty)} ${esc(l.unit)}</td><td class="num">${fmt(l.received)}</td><td><input data-i="${i}" class="ltr" value="${nz(l.qty) - nz(l.received)}"></td></tr>`).join('')}</tbody></table>
+      <table class="lines"><thead><tr><th>${L('الكود', 'Code')}</th><th>${L('الوصف', 'Description')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('المستلم سابقاً', 'Received before')}</th><th style="width:110px">${L('كمية الاستلام', 'Receive now')}</th>${steel ? `<th style="width:130px">Heat No.</th>` : ''}</tr></thead><tbody>
+      ${open.map((l, i) => `<tr><td class="ltr">${esc(l.code || '')}</td><td class="ltr">${esc(l.descr || '')}</td><td class="num">${fmt(l.qty)} ${esc(l.unit)}</td><td class="num">${fmt(l.received)}</td><td><input data-i="${i}" class="ltr" value="${nz(l.qty) - nz(l.received)}"></td>${steel ? `<td><input data-h="${i}" class="ltr" placeholder="Heat"></td>` : ''}</tr>`).join('')}</tbody></table>
+      ${steel ? `<div class="field"><label>📜 ${L('شهادة المطحنة MTC (للحديد — مطلوبة في أرامكو والاستشاريين)', 'Mill test certificate MTC (steel — required by Aramco and consultants)')}</label><input type="file" id="r-mtc" multiple accept="image/*,application/pdf"></div>` : ''}
       <p class="muted">${site ? L('الاستلام بيتسجل على مخزن الموقع، والشيتنج بيتحول أوتوماتيك لبنود في التركيب، والعِدد والمعدات بتتسجل عهدة.', 'Received into the site store; sheeting becomes erection items; tools and equipment become custody.') : L('الاستلام بيعمل سند إضافة في حركة المخزن لكل صنف، مربوط بأمر الشراء والمشروع.', 'Receipt posts store movements linked to the PO and project.')}
         ${L('إشعار التسليم بيظهر عند المشتريات والحسابات.', 'The delivery note shows to procurement and accounts.')}</p>`,
     foot: `<button class="btn green" id="r-ok">${L('تأكيد الاستلام', 'Confirm receipt')}</button>` });
   $('#r-ok', m.el).onclick = async () => {
     const sup = (S.suppliers || []).find(s => s.id === p.supplier_id), dn = $('#r-dn', m.el).value.trim(), f = $('#r-dnf', m.el).files[0];
-    const rows = open.map((l, i) => ({ l, q: Number($(`[data-i="${i}"]`, m.el).value) })).filter(x => x.q > 0);
+    const rows = open.map((l, i) => ({ l, q: Number($(`[data-i="${i}"]`, m.el).value), heat: ($(`[data-h="${i}"]`, m.el)?.value || '').trim() || null })).filter(x => x.q > 0);
+    const mtcF = [...($('#r-mtc', m.el)?.files || [])];
     if (!dn) return toast(L('اكتب رقم إشعار التسليم', 'Enter the delivery note no.'), true); if (!f && !p.dn_path) return toast(L('ارفع صورة إشعار التسليم', 'Attach the delivery note'), true);
     if (rows.some(x => isNaN(x.q))) return toast(L('رقم غير صحيح', 'Invalid number'), true);
     if (!rows.length) return toast(L('اكتب كمية الاستلام', 'Enter the quantities'), true);
     if (rows.some(x => x.q > nz(x.l.qty) - nz(x.l.received) + 1e-9) && !(await confirmBox(L('في كمية أكبر من المتبقي في أمر الشراء. تكمل؟', 'Some quantity is more than what is left on the PO. Continue?')))) return;
+    if (steel && (rows.some(x => !x.heat) || !mtcF.length) && !(await confirmBox(L('في حديد من غير Heat No. أو من غير شهادة المطحنة (MTC). مشاريع أرامكو والاستشاريين بتطلبهم. تكمل برضه؟', 'Some steel has no heat number or no mill certificate (MTC). Aramco and consultants ask for them. Continue anyway?')))) return;
     $('#r-ok', m.el).disabled = true;
     try {
       const perPiece = l => l.unit === 'pcs' ? nz(l.unit_price) : l.unit === 'kg' ? nz(l.unit_price) * nz(l.unit_wt) : l.unit === 't' ? nz(l.unit_price) * nz(l.unit_wt) / 1000 : nz(l.unit_price);
       const store = $('#r-store', m.el).value.trim() || null, d = $('#r-date', m.el).value || today();
-      const ins = rows.map(({ l, q }) => ({ mv_date: d, voucher: 'اضافه', project_no: p.project_no, pr_no: p.pr_no, supplier: sup?.name || p.supplier_name || null, store, dn, po_inv: p.po_no, po_line_id: l.id,
-        type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length, code: l.code, descr: l.descr, unit_wt: l.unit_wt, price: perPiece(l), qty_in: q, qty_out: 0, qty_ret: 0 }));
-      const { error } = await S.sb.from('movements').insert(ins); if (error) throw error;
+      // 2.22: files first, then stock movements + receipt record + PO status in ONE server transaction (store_receive)
+      let dnPath = null; if (f) dnPath = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'dn' }))[0];
+      const mtcPath = mtcF.length ? (await attachFiles(p.project_no || 'PO', 'procurement', mtcF, { kind: 'mtc' }))[0] : null;
+      const ins = rows.map(({ l, q, heat }) => ({ mv_date: d, voucher: 'اضافه', project_no: p.project_no, pr_no: p.pr_no, supplier: sup?.name || p.supplier_name || null, store, dn, po_inv: p.po_no, po_line_id: l.id,
+        type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length, code: l.code, descr: l.descr, unit_wt: l.unit_wt, price: perPiece(l), qty_in: q, qty_out: 0, qty_ret: 0, heat_no: heat, mtc_path: mtcPath }));
       // partial receipt: the PO is "received" only when every line is complete (round 10) — each batch is kept in po_receipts
       const full = lines.every(l => { const r = rows.find(x => x.l.id === l.id); return nz(l.received) + (r ? r.q : 0) >= nz(l.qty) - 1e-9; });
-      const patch = full ? { received_at: new Date().toISOString(), received_by_name: ME().full_name || null } : {};
-      let dnPath = null; if (f) dnPath = patch.dn_path = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'dn' }))[0];
-      if (Object.keys(patch).length) await S.sb.from('purchase_orders').update(patch).eq('id', p.id);
-      await S.sb.from('po_receipts').insert({ po_id: p.id, rcv_date: d, dn_no: dn, dn_path: dnPath, by_name: ME().full_name || null, site, full,
-        lines: rows.map(({ l, q }) => ({ id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit })) }).then(() => {}, () => {});
+      const patch = full ? { received_at: new Date().toISOString(), received_by_name: ME().full_name || null } : {}; if (dnPath) patch.dn_path = dnPath;
+      const { error } = await S.sb.rpc('store_receive', { p_po_id: p.id, p_moves: ins, p_po_patch: patch, p_receipt: { rcv_date: d, dn_no: dn, dn_path: dnPath, by_name: ME().full_name || null, site, full, mtc_path: mtcPath,
+        lines: rows.map(({ l, q, heat }) => ({ id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit, heat })) } }); if (error) throw error;
       const cat = p.category || pr?.category;
       if (cat === 'sheeting') {          // sheeting → erection items on site (note 6)
         const sub = pr?.sub || 'sheeting';
@@ -713,11 +717,14 @@ async function pageRemnants() {
     <p class="muted">${L('كل باقي لوح أو قطاع من النستنج بياخد كود لوحده وبيرجع لستوك رافكو، والنستنج الجاي بيستخدمه الأول. اطبع الليبل (فيه QR) والزقه وعلّم "متعلّم".', 'Every plate / profile remnant gets its own code and goes back to RAFCO stock; the next nesting uses it first. Print the QR label, stick it and mark it.')}</p><div id="rm-g"></div>`;
   grid($('#rm-g'), { rows: rs, footer: true, cols: [{ key: 'code', label: L('الكود', 'Code'), f: x => `<b class="ltr">${esc(x.code)}</b>` }, { key: 'kind', label: L('النوع', 'Kind'), f: x => x.kind === 'plate' ? L('لوح', 'Plate') : L('قطاع', 'Profile') },
     { key: 'd', label: L('المقاس mm', 'Size mm'), f: x => `<span class="ltr">${esc(dim(x))}</span>` }, { key: 'weight_kg', label: L('الوزن kg', 'Weight kg'), num: true, sum: true },
-    { key: 'source_project', label: L('من مشروع', 'From project'), f: x => `<span class="ltr">${esc(x.source_project || '')}</span>` }, { key: 'status', label: L('الحالة', 'Status'), f: x => `<span class="pill ${RS[x.status]?.[1]}">${esc(RS[x.status]?.[0] || x.status)}</span>${x.used_project ? ' → ' + esc(x.used_project) : ''}` },
+    { key: 'source_project', label: L('من مشروع', 'From project'), f: x => `<span class="ltr">${esc(x.source_project || '')}</span>` },
+    { key: 'heat_no', label: 'Heat No.', f: x => `<span class="ltr">${esc(x.heat_no || '')}</span>${isStore() && x.status === 'in_stock' ? ` <span class="link" data-ht="${x.id}">✎</span>` : ''}` }, { key: 'status', label: L('الحالة', 'Status'), f: x => `<span class="pill ${RS[x.status]?.[1]}">${esc(RS[x.status]?.[0] || x.status)}</span>${x.used_project ? ' → ' + esc(x.used_project) : ''}` },
     { key: 'labeled', label: L('متعلّم', 'Marked'), f: x => x.labeled ? `<span class="pill in">✔</span>` : (isStore() && x.status === 'in_stock' ? `<button class="btn green sm" data-lb="${x.id}">✔ ${L('اتعلّم', 'Marked')}</button>` : `<span class="pill out">—</span>`) }] });
+  $$('[data-ht]').forEach(b => b.onclick = async ev => { ev.stopPropagation(); const x = rs.find(y => y.id === Number(b.dataset.ht)); const h = await prompt2('Heat No.', x.heat_no || ''); if (h === null) return;
+    const { error } = await S.sb.from('remnants').update({ heat_no: h.trim() || null }).eq('id', x.id); if (error) return fail(error); pageRemnants(); });
   $$('[data-lb]').forEach(b => b.onclick = async ev => { ev.stopPropagation(); await S.sb.from('remnants').update({ labeled: true, labeled_at: new Date().toISOString(), labeled_by_name: myName() }).eq('id', Number(b.dataset.lb)); pageRemnants(); });
   if ($('#rm-lb')) $('#rm-lb').onclick = () => { const xs = rs.filter(x => !x.labeled && x.status === 'in_stock'); if (!xs.length) return toast(L('كله متعلّم', 'All marked'));
-    printDoc(`<div class="rm-labels">${xs.map(x => `<div class="rm-lab"><div class="ti-qr">${qrSvg(`${x.code} | ${dim(x)} | ${x.grade || ''} | ${x.source_project || ''}`, 3)}</div><div><b class="ltr">${esc(x.code)}</b><div class="ltr">${esc(dim(x))}</div><div class="ltr">${esc(x.grade || '')} — ${fmt(x.weight_kg, 1)} kg</div><div>RAFCO — ${esc(x.source_project || '')}</div></div></div>`).join('')}</div>`, 'Remnant labels.pdf'); };
+    printDoc(`<div class="rm-labels">${xs.map(x => `<div class="rm-lab"><div class="ti-qr">${qrSvg(`${x.code} | ${dim(x)} | ${x.grade || ''} | ${x.source_project || ''}${x.heat_no ? ' | HEAT ' + x.heat_no : ''}`, 3)}</div><div><b class="ltr">${esc(x.code)}</b><div class="ltr">${esc(dim(x))}</div><div class="ltr">${esc(x.grade || '')} — ${fmt(x.weight_kg, 1)} kg</div><div>RAFCO — ${esc(x.source_project || '')}</div></div></div>`).join('')}</div>`, 'Remnant labels.pdf'); };
 }
 function sealModal(title, lines) {
   return new Promise(res => { let done = false;

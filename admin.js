@@ -167,11 +167,15 @@ async function pageCeo() {
 // ── from r4f.js ──
 { const base = pageSettings; pageSettings = async function () { await base(); if (!isCEO()) return;
     $('#page').insertAdjacentHTML('beforeend', `<div class="card"><h3 class="sec" style="margin-top:0">🗄 ${L('النسخ الاحتياطي', 'Backups')}</h3>
-      <p>${L('كل يوم الساعة 3:15 الفجر بتتعمل نسخة كاملة من الداتابيز على My Drive / Rafco / ERP / Backups، وبيفضل آخر 30 نسخة. محتاج جوجل درايف يكون مربوط.', 'Every day at 03:15 a full copy of the database goes to My Drive / Rafco / ERP / Backups; the last 30 are kept. Google Drive must be linked.')}</p>
+      <p>${L('كل يوم الساعة 3 الفجر بتتعمل نسخة كاملة على My Drive / RAFCO ERP Backups (private) — فولدر خاص مش متشير: كل بيانات البرنامج، وحسابات الدخول، وهيكل الداتابيز كله، ونسخة من الملفات المرفوعة على السيرفر وشنطة البرنامج (السورس ودليل الاسترجاع). بيفضل آخر 30 يوم. الزرار ده بيعمل نفس النسخة في اللحظة.', 'Every day at 3 am a full copy goes to My Drive / Rafco / ERP / Backups: all data, the logins, the whole database structure, the files kept on the server and the program kit (source + restore guide). The last 30 days are kept. This button makes the same copy now.')}</p><div id="bk-last" class="muted" style="margin-bottom:8px"></div>
       <button class="btn green" id="bk-now">🗄 ${L('اعمل نسخة دلوقتي', 'Back up now')}</button> <span id="bk-st" class="muted"></span></div>`);
+    const bkLast = async () => { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'last_backup').maybeSingle(); const v = data?.value; if (!v || !$('#bk-last')) return;
+      $('#bk-last').innerHTML = v.ok ? `✔ ${L('آخر نسخة', 'Last backup')}: <span class="num">${esc(dtShort(v.at))}</span> — ${esc(v.file || '')} — ${fmt(v.tables || 0)} ${L('جدول', 'tables')}، ${fmt(v.rows || 0)} ${L('سطر', 'rows')}${v.users != null ? `، ${v.users} ${L('حساب دخول', 'logins')}` : ''}${v.files?.copied != null ? `، ${L('ملفات', 'files')} +${v.files.copied}` : ''}`
+        : `<span style="color:#b91c1c">⛔ ${L('آخر نسخة فشلت', 'Last backup failed')}: ${esc(v.error || '')} (<span class="num">${esc(dtShort(v.at))}</span>)</span>`; };
+    bkLast().catch(() => {});
     $('#bk-now').onclick = async () => { const b = $('#bk-now'); b.disabled = true; $('#bk-st').textContent = L('جاري النسخ…', 'Backing up…');
       try { const r = await fnFetch('a=backup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); const j = await r.json().catch(() => ({}));
-        if (!r.ok || j.error) throw new Error(j.error || r.status); $('#bk-st').textContent = '✔ ' + j.name; } catch (e) { $('#bk-st').textContent = ''; fail(e); } b.disabled = false; }; }; }
+        if (!r.ok || j.error) throw new Error(j.error || r.status); $('#bk-st').textContent = '✔ ' + (j.name || j.file) + (j.files?.copied != null ? ` — ${L('ملفات جديدة', 'new files')} ${j.files.copied}` : ''); bkLast(); } catch (e) { $('#bk-st').textContent = ''; fail(e); } b.disabled = false; }; }; }
 
 // ── from r9.js ──
 { const base = pageSettings; pageSettings = async function () { await base(); if (!isCEO()) return; await loadOLock();

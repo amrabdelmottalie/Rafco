@@ -136,8 +136,7 @@ async function openPaySheet(id) {
       const amt = nz(l.approved_amount ?? l.amount), b = bills[l.bill_id], po = poMap[l.po_id];
       const D = { move_type: 'out_payment', journal_id: j.id, amount_total: amt, partner_id: l.partner_id, project_no: null, ref: `${sh.ps_no || 'PS'} ${b ? b.name : po ? po.po_no : ''}`.trim() };
       const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'out_payment' });
-      const { data: pm, error } = await S.sb.from('acc_moves').insert({ ...D, name: nm, move_date: today(), state: 'posted', amount_untaxed: amt, po_id: l.po_id || null }).select().single(); if (error) return fail(error);
-      await S.sb.from('acc_lines').insert(journalLines(D, false).map(x => ({ ...x, move_id: pm.id, line_date: today() })));
+      let pm; try { pm = await accPost({ ...D, name: nm, move_date: today(), state: 'posted', amount_untaxed: amt, po_id: l.po_id || null }, journalLines(D, false)); } catch (e) { return fail(e); }
       if (l.bill_id) await applyPayment(l.bill_id, amt);
       await S.sb.from('payment_sheet_lines').update({ paid_move_id: pm.id }).eq('id', l.id);
     }
