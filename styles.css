@@ -797,3 +797,5 @@ html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' â€
 .coa-form .radios { display: flex; gap: 14px; }
 .grid .gf-row th { padding: 2px 3px; background: #f7f9fc; } .grid input.gf { width: 100%; min-width: 50px; font-size: 12px; padding: 2px 5px; height: 24px; border: 1px solid #d5dbe5; border-radius: 4px; }
 @media (max-width: 900px) { .coa { grid-template-columns: 1fr; } .coa-list { height: 45vh; } }
+/* 2.22.1: the estimate tabs also sit above the sheet on phones (hidden on the computer) */
+.est-tabs.top { display: none; }
