@@ -434,7 +434,7 @@ async function receivePo(p, lines) {
 }
 async function pageStoreIncoming() {
   const [pos, rs] = await Promise.all([fetchAll(() => S.sb.from('v_pos').select('*').in('status', ['approved', 'sent']).order('id', { ascending: false })), fetchAll(() => S.sb.from('stock_reservations').select('*').eq('status', 'pending').order('id')).catch(() => [])]);
-  const transit = pos.filter(p => p.delivery_status !== 'received');
+  const transit = pos.filter(p => p.delivery_status !== 'received' && p.deliver_to !== 'site');
   const canR = ['storekeeper', 'admin', 'installation'].includes(ME().role);
   $('#page').innerHTML = `<div class="page-head"><h1>📦 ${L('أوامر شراء في الطريق', 'Purchase orders on the way')}</h1></div>
     <p class="muted">${L('أول ما المشتريات تصدر أمر شراء بيظهر هنا. لما الماتيريال توصل دوس عليه وسجّل الاستلام وارفع إشعار تسليم المورد.', 'Every issued PO shows here. When the material arrives, open it, record the receipt and attach the supplier delivery note.')}</p><div id="si-g"></div>

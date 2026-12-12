@@ -1,0 +1,200 @@
+/* RAFCO ERP — design tab for RAFCO-Frame Engine 0.9.1 (note 9)
+   Everything here switches on only when the engine reports version ≥ 0.9.1 (GET /health); with an older engine the tab stays as before.
+   Saved with the estimation in estimations.inputs._rframe (no new table or column): fields, buildings, free model, mode, last summary. */
+'use strict';
+let RF_NEW = false, RF_FV = '';
+const rfVer = v => String(v || '0').split(/[.\-+]/).slice(0, 3).map(x => parseInt(x, 10) || 0).reduce((a, x) => a * 1000 + x, 0);
+const RF_MIN = rfVer('0.9.1');
+// fields of each extra building (the rest — loads, wind, seismic, limits — come from building 1)
+const RF_BKEYS = ['span', 'length', 'bays', 'eave', 'slope', 'roof_type', 'low_side', 'start', 'base', 'ewc', 'int_cols', 'braced_bays', 'purlin_sp', 'girt_sp', 'block', 'block_h', 'roof', 'wall'];
+const RF_META = new Set(['job', 'name', 'client', 'building', 'location', 'rev', 'base']);
+const RF_GEO = new Set(RF_BKEYS.concat(['job', 'name', 'client', 'building', 'location', 'rev']));
+const rfIsCrane = k => /^cr_/.test(k) || k === 'crane';
+const RF_SEIS = ['Ss', 'S1', 'site', 'R', 'Ie', 'Cd'];
+const RF_COMBO = { '2 adjacent': L('أقرب 2 كرين بيشتغلوا مع بعض (الأشهر)', 'The two nearest cranes work together (most common)'), All: L('كل الكرينات بتشتغل مع بعض', 'All cranes work together'), One: L('كرين واحد بس في المرة', 'Only one crane at a time') };
+
+// raw POST that keeps the engine's error body (message + fix)
+async function rfPostRaw(p, body) { const r = await fetch(RF_URL() + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); return { ok: r.ok, status: r.status, j }; }
+
+{ const base = rfTab; rfTab = async function (el, ctx) {
+    try { const h = await rfGet('/health'); RF_NEW = rfVer(h.version) >= RF_MIN; if (RF_FV !== h.version) { RF_FIELDS = null; RF_FV = h.version; } } catch (e) { RF_NEW = false; }
+    return base(el, ctx); }; }
+
+// ---------- the form ----------
+function rfFieldHtml(f, v, attr, dis) {
+  const lab = `<label title="${esc(f.hint || '')}">${esc(L(f.ar, f.en))}${f.unit ? ` <span class="muted ltr">${esc(f.unit)}</span>` : ''}</label>`;
+  if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); return `<div class="ef" data-k="${f.key}">${lab}<select ${attr} ${dis}>${o.concat(o.includes(String(v)) || v === '' ? [] : [String(v)]).map(x => `<option ${String(x) === String(v) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
+  return `<div class="ef" data-k="${f.key}">${lab}<input ${attr} class="${f.kind === 'n' ? 'num' : 'ltr'}" value="${esc(v ?? '')}" placeholder="${esc(f.hint || '')}" ${dis}></div>`;
+}
+const rfDef = k => (RF_FIELDS || []).find(f => f.key === k);
+function rfVis(scope, get) {   // show only what applies
+  const on = k => String(get(k) || '').trim(), yes = k => /^y/i.test(on(k));
+  $$('.ef[data-k]', scope).forEach(d => { const k = d.dataset.k; let show = true;
+    if (rfIsCrane(k) && k !== 'crane') show = yes('crane');
+    if (k === 'cr_aisles') show = yes('crane') && !!on('int_cols');
+    if (k === 'cr_gap' || k === 'cr_combo') show = yes('crane') && Number(on('cr_count') || 1) > 1;
+    if (RF_SEIS.includes(k)) show = yes('seismic');
+    if (k === 'low_side') show = /mono/i.test(on('roof_type'));
+    if (k === 'block_h') show = yes('block');
+    if (k === 'floor_DL' || k === 'floor_LL') show = d.closest('.rf')?.dataset.mode === 'free';
+    if (d.closest('.rf')?.dataset.mode === 'free' && !d.closest('.rf-bld') && ((RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k))) show = false;
+    d.style.display = show ? '' : 'none'; });
+  $$('.ef[data-k="cr_combo"]', scope).forEach(d => { const s = $('select', d); let h = $('.rf-why', d); if (!h) { h = document.createElement('div'); h.className = 'rf-why muted'; d.appendChild(h); } h.textContent = RF_COMBO[s?.value] || ''; });
+}
+{ const base = rfForm; rfForm = function (box, ctx, R, ro) {
+    base(box, ctx, R, ro); if (!RF_NEW) return;
+    const root = box.closest('.rf'); root.dataset.mode = R.mode || 'frame';
+    $$('[data-rf]', box).forEach(i => { const d = i.closest('.ef'); if (d) d.dataset.k = i.dataset.rf; });
+    const get = k => $(`[data-rf="${k}"]`, box)?.value, vis = () => { rfVis(box, get); $$('.rf-bld', box).forEach(c => rfVis(c, k => $(`[data-rfb="${k}"]`, c)?.value ?? get(k))); };
+    // mode switch + extra buildings + free model
+    box.insertAdjacentHTML('afterbegin', `<div class="chips rf-mode"><span class="chip ${root.dataset.mode !== 'free' ? 'on' : ''}" data-md="frame">🏭 ${L('مبنى / مباني جنب بعض', 'Building(s) side by side')}</span><span class="chip ${root.dataset.mode === 'free' ? 'on' : ''}" data-md="free">🧩 ${L('موديل حر (DXF)', 'Free model (DXF)')}</span>
+      <span class="grow"></span><button class="btn ghost sm" id="rf-3d">🧊 ${L('معاينة 3D', '3D preview')}</button></div>`);
+    const panels = $('.panels', box);
+    panels.insertAdjacentHTML('afterend', `<div id="rf-blds"></div><div id="rf-free"></div>`);
+    const blds = (R.buildings || []).map(x => ({ ...x }));
+    const drawB = () => { const el = $('#rf-blds', box); if (root.dataset.mode === 'free') { el.innerHTML = ''; return; }
+      const keys = RF_BKEYS.concat((RF_FIELDS || []).filter(f => rfIsCrane(f.key)).map(f => f.key)).filter(k => rfDef(k));
+      el.innerHTML = `${blds.map((b, i) => `<div class="panel rf-bld" data-bi="${i}"><h4>🏗 ${L('مبنى', 'Building')} ${i + 2} ${ro ? '' : `<span class="link neg" data-bx="${i}" style="float:inline-end">✕ ${L('شيل', 'Remove')}</span>`}</h4>
+          <div class="efs">${keys.map(k => rfFieldHtml(rfDef(k), b[k] ?? (k === 'start' ? 0 : rfDef(k).default ?? ''), `data-rfb="${k}"`, ro ? 'disabled' : '')).join('')}</div></div>`).join('')}
+        ${ro ? '' : `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0">${blds.length < 5 ? `<button class="btn ghost sm" id="rf-badd">➕ ${L('إضافة مبنى جنبه', 'Add a building beside it')}</button>` : `<span class="muted">${L('أقصى حاجة 6 مباني', 'Up to 6 buildings')}</span>`}
+          ${blds.length ? `<label><input type="checkbox" id="rf-shc" ${R.shared_columns === false ? '' : 'checked'}> ${L('عمود مشترك بين المباني (إطار متعدد البحور)', 'Shared columns between buildings (multi-span frame)')}</label>` : ''}</div>
+          ${blds.length ? `<div class="muted">${L('المباني بتترص بالعرض بالترتيب: خط A بتاع كل مبنى هو آخر خط في اللي قبله. "start" بيحرك المبنى على الطول. الأحمال والرياح والزلازل والحدود من المبنى الأول.', 'Buildings sit side by side in order: each one\'s grid A is the last grid of the one before. "start" moves it along the length. Loads, wind, seismic and limits come from building 1.')}</div>` : ''}`}`;
+      $$('[data-rfb]', el).forEach(i => i.addEventListener('change', () => { blds[Number(i.closest('.rf-bld').dataset.bi)][i.dataset.rfb] = i.value.trim(); vis(); }));
+      $$('[data-bx]', el).forEach(x => x.onclick = () => { blds.splice(Number(x.dataset.bx), 1); drawB(); vis(); });
+      const ad = $('#rf-badd', el); if (ad) ad.onclick = () => { const b = {}; RF_BKEYS.forEach(k => { const v = get(k); if (v != null && k !== 'start') b[k] = v; }); b.start = 0; blds.push(b); drawB(); vis(); };
+      vis(); };
+    const drawF = () => { const free = R.free || null, el = $('#rf-free', box); if (root.dataset.mode !== 'free') { el.innerHTML = ''; $$('.panel', panels).forEach(p => { p.style.display = ''; }); return; }
+      el.innerHTML = `<div class="panel wide"><h4>🧩 ${L('الموديل الحر', 'Free model')}</h4>
+        <div class="muted">${L('ارفع DXF فيه خطوط الموديل (wire frame) بالإحداثيات الحقيقية (z لفوق). الأعمدة والكمرات والتربيط بتتعرف من الاتجاه، أو من اسم الطبقة لو فيه COL / BEAM / BRACE. أو ارسم في شاشة المعاينة 3D. الأبعاد من الموديل نفسه، والأحمال من الفورم.', 'Upload a DXF of the model lines (wire frame) in real coordinates (z up). Columns, beams and bracing are found from the direction, or from the layer name (COL / BEAM / BRACE). Or draw in the 3D preview. Dimensions come from the model, loads from the form.')}</div>
+        ${ro ? '' : `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><label class="btn ghost sm">📐 ${L('ارفع DXF', 'Upload DXF')}<input type="file" id="rf-dxf" accept=".dxf" hidden></label>
+          <label>${L('الوحدة', 'Units')} <select id="rf-un"><option value="auto">${L('أوتوماتيك', 'Auto')}</option><option value="m">m</option><option value="mm">mm</option></select></label>
+          <label><input type="checkbox" id="rf-ac" ${free?.auto_connect ? 'checked' : ''}> ${L('اربط الأجزاء اللي مش واصلة لوحده', 'Connect loose parts automatically')}</label>${free ? `<span class="link neg" id="rf-fx">✕ ${L('امسح الموديل', 'Clear the model')}</span>` : ''}</div>`}
+        <div id="rf-fi" style="margin-top:6px">${free ? `✔ <b>${free.nodes.length}</b> ${L('نقطة', 'nodes')} — <b>${free.mems.length}</b> ${L('عضو', 'members')} (${['column', 'beam', 'brace'].map(t => `${t}: ${free.mems.filter(m => m.type === t).length}`).join(' · ')})${free.src ? ` <span class="muted ltr">${esc(free.src)}</span>` : ''}` : `<span class="muted">${L('مفيش موديل لسه', 'No model yet')}</span>`}</div></div>`;
+      $$('.panel', panels).forEach(p => { const ks = $$('[data-rf]', p).map(i => i.dataset.rf); p.style.display = ks.length && ks.every(k => (RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k)) ? 'none' : ''; });
+      const fi = $('#rf-dxf', el); if (fi) fi.onchange = async () => { const f = fi.files[0]; if (!f) return; try { const m = rfDxfModel(await f.text(), $('#rf-un', el).value);
+          if (m.nodes.length > 5000 || m.mems.length > 8000) return toast(L('الموديل أكبر من الحد: 5000 نقطة و 8000 عضو', 'Model too big: 5000 nodes and 8000 members max'), true);
+          if (!m.mems.length) return toast(L('مفيش خطوط في الملف', 'No lines found in the file'), true);
+          Object.assign(m, { src: f.name, auto_connect: $('#rf-ac', el).checked }); R.free = m; drawF(); } catch (e) { fail(e); } };
+      const fx = $('#rf-fx', el); if (fx) fx.onclick = () => { delete R.free; drawF(); };
+      const ac = $('#rf-ac', el); if (ac && free) ac.onchange = () => { free.auto_connect = ac.checked; };
+      vis(); };
+    $$('[data-md]', box).forEach(c => c.onclick = () => { root.dataset.mode = c.dataset.md; R.mode = c.dataset.md; $$('[data-md]', box).forEach(x => x.classList.toggle('on', x === c)); drawB(); drawF(); vis(); });
+    $$('[data-rf]', box).forEach(i => i.addEventListener('change', vis));
+    drawB(); drawF(); vis();
+    $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))]); };
+    if (ro) return;
+    // our own "Design" — preview check, buildings / free model, keeps the engine's error help
+    const go = $('#rf-go', box); const go2 = go.cloneNode(true); go2.disabled = false; go.replaceWith(go2);
+    go2.onclick = async () => {
+      const mode = root.dataset.mode, fields = rfFields(box), msg = $('#rf-run', root);
+      if (mode === 'free') { Object.keys(fields).forEach(k => { if ((RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k)) delete fields[k]; }); if (!R.free?.mems?.length) return toast(L('ارفع الموديل الأول (DXF)', 'Upload the model first (DXF)'), true); }
+      if (mode !== 'free') { const pv = await rfPostRaw('/preview', { fields }).catch(e => ({ ok: false, j: { error: e.message } }));
+        if (!pv.ok) { msg.innerHTML = `<div class="ai-box neg">⚠ ${esc(pv.j.error || L('القيم فيها مشكلة', 'The values have a problem'))}</div>`; return; } }
+      const opt = mode === 'free' ? { free: { nodes: R.free.nodes, mems: R.free.mems, ...(R.free.supports ? { supports: R.free.supports } : {}), ...(R.free.auto_connect ? { auto_connect: true } : {}) }, calcnote: $('#rf-cn', box).checked, analysis: true }
+        : { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked, ...(blds.length ? { buildings: blds.map(rfClean), shared_columns: $('#rf-shc', box)?.checked !== false } : {}) };
+      const body = { fields, options: opt };
+      if (JSON.stringify(body).length > 3e6) return toast(L('الطلب أكبر من 3 ميجا', 'The request is over 3 MB'), true);
+      go2.disabled = true; const res = await rfPostRaw('/jobs', body).catch(e => ({ ok: false, j: { error: e.message } })); go2.disabled = false;
+      if (!res.ok || !res.j.id) { msg.innerHTML = rfFixHtml(res.j); rfFixWire(root, ctx, box, R, res.j, () => { go2.disabled = false; go2.click(); }); return; }
+      const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, mode, buildings: mode === 'free' ? (cur.inputs?._rframe?.buildings || []) : blds.map(rfClean), shared_columns: $('#rf-shc', box)?.checked !== false, free: R.free || null, job: res.j.id, at: new Date().toISOString() } };
+      if (cur.status !== 'approved') ctx.markDirty();
+      rfPoll(root, ctx, res.j.id);
+    };
+  }; }
+const rfClean = b => Object.fromEntries(Object.entries(b || {}).filter(([, v]) => String(v ?? '').trim() !== ''));
+function rfFields(box) { const out = {}; $$('[data-rf]', box).forEach(i => { const d = i.closest('.ef'); const v = i.value.trim(); if (v !== '' && !(d && d.style.display === 'none' && !RF_GEO.has(i.dataset.rf))) out[i.dataset.rf] = v; }); return out; }
+
+// ---------- engine error with the "connect the nodes" help ----------
+function rfFixHtml(j) {
+  const fx = j.fix || {}, ls = fx.links || [];
+  return `<div class="ai-box"><b>⚠ ${esc(j.error || L('المحرك رجّع خطأ', 'The engine returned an error'))}</b>
+    ${(fx.unstable || []).length ? `<div class="ltr muted">${L('نقط مش مربوطة', 'Unconnected nodes')}: ${esc(fx.unstable.slice(0, 60).join(', '))}${fx.unstable.length > 60 ? '…' : ''}</div>` : ''}
+    ${ls.length ? `<table class="erows ltr" style="margin-top:6px"><thead><tr><th>#</th><th>${L('من', 'From')}</th><th>${L('إلى', 'To')}</th><th>L m</th><th>${L('النوع', 'Type')}</th><th>${L('السبب', 'Why')}</th></tr></thead><tbody>
+      ${ls.map((l, i) => `<tr><td>${esc(l.id ?? i + 1)}</td><td>${esc(l.a?.id ?? '')} (${[l.a?.x, l.a?.y, l.a?.z].map(v => fmt(v, 2)).join(', ')})</td><td>${esc(l.b?.id ?? '')} (${[l.b?.x, l.b?.y, l.b?.z].map(v => fmt(v, 2)).join(', ')})</td><td class="num">${fmt(l.L, 2)}</td><td>${esc(l.type || '')}</td><td>${esc(l.why || '')}</td></tr>`).join('')}</tbody></table>
+      <button class="btn" id="rf-link" style="margin-top:6px">🔗 ${L('ربط النودز وإعادة التصميم', 'Connect the nodes and design again')}</button>` : ''}</div>`;
+}
+function rfAddLinks(M, links) {
+  const key = p => [p.x, p.y, p.z].map(v => Math.round(Number(v) * 1000)).join(','), at = new Map(M.nodes.map(n => [key(n), n.id])), ids = new Set(M.nodes.map(n => String(n.id)));
+  let nid = M.nodes.reduce((a, n) => Math.max(a, Number(n.id) || 0), 0), mid = M.mems.reduce((a, m) => Math.max(a, Number(m.id) || 0), 0);
+  const node = p => { if (p.id != null && ids.has(String(p.id))) return String(p.id); const k = key(p); if (at.has(k)) return String(at.get(k));
+    const id = String(++nid); M.nodes.push({ id, x: Number(p.x), y: Number(p.y), z: Number(p.z) }); at.set(k, id); ids.add(id); return id; };
+  for (const l of links || []) { const a = node(l.a || {}), b = node(l.b || {}); if (a !== b) M.mems.push({ id: String(++mid), a, b, type: l.type || 'beam', group: '' }); }
+  return M;
+}
+function rfFixWire(root, ctx, box, R, j, rerun) {
+  const b = $('#rf-link', root); if (!b) return;
+  b.onclick = () => { if (!R.free) return toast(L('الربط للموديل الحر بس', 'Linking is for the free model only'), true); rfAddLinks(R.free, j.fix.links); toast(L('اتضافت الوصلات — بيعيد التصميم', 'Links added — designing again')); rerun(); };
+}
+// the job finished with an error: show the engine's fix suggestions
+{ const base = rfPoll; rfPoll = async function (root, ctx, id) {
+    await base(root, ctx, id); if (!RF_NEW) return;
+    let j; try { j = await rfGet('/jobs/' + id); } catch (e) { return; }
+    if (j.status === 'error' && j.fix) { const R = ctx.est().inputs?._rframe || {}; $('#rf-run', root).innerHTML = rfFixHtml(j); rfFixWire(root, ctx, $('#rf-form', root), R, j, () => { const g = $('#rf-go', root); if (g) { g.disabled = false; g.click(); } }); }
+  }; }
+
+// ---------- results: several buildings / zones, free model ----------
+{ const base = rfResult; rfResult = function (root, ctx, j) {
+    const res = j.result || {}, s = res.summary || {};
+    if (!res.estimate && Array.isArray(res.estimates) && res.estimates.length) res.estimate = res.estimates[0];
+    const noEst = !res.estimate; if (noEst) res.estimate = [];
+    res.files = res.files || [];
+    base(root, ctx, j); if (!RF_NEW) return;
+    const out = $('#rf-out', root);
+    if (noEst) $('#rf-apply', root)?.closest('.panel')?.remove();
+    const extra = [];
+    if (res.note) extra.push(`<div class="msg wait">ℹ ${esc(res.note)}</div>`);
+    if ((res.buildings || []).length > 1 || nz(s.n_buildings) > 1) {
+      extra.push(`<div class="panel wide"><h4>🏗 ${L('المباني / المناطق', 'Buildings / zones')} — ${fmt(s.n_buildings || res.buildings.length)}${(s.zones || []).length ? ` · ${s.zones.length} ${L('منطقة', 'zones')}` : ''}</h4>
+        <table class="erows"><thead><tr><th>#</th><th>${L('المبنى / المنطقة', 'Building / zone')}</th><th>kg</th><th>kg/m²</th><th>${L('المساحة m²', 'Area m²')}</th><th>OK</th></tr></thead><tbody>
+        ${(res.buildings || []).map((b, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(b.name || b.zone || b.building || '')}</td><td class="num">${fmt(b.total_kg)}</td><td class="num">${fmt(b.kg_m2, 1)}</td><td class="num">${fmt(b.area, 1)}</td><td>${b.ok === false ? '⚠' : '✔'}</td></tr>`).join('')}
+        <tr><td colspan="2"><b>${L('إجمالي الجوب', 'Job total')}</b></td><td class="num"><b>${fmt(s.total_kg)}</b></td><td class="num">${fmt(s.kg_m2, 1)}</td><td class="num">${fmt(s.area, 1)}</td><td>${s.ok ? '✔' : '⚠'}</td></tr></tbody></table>
+        <div class="muted">${L('"حط الأوزان في التسعير" بيحط أرقام المبنى الأول في الاستيميشن دي. باقي المباني ليها أرقامها في الجدول — كل مبنى يتسعّر في الاستيميشن بتاعته.', '"Apply to pricing" puts building 1 into this estimation. The other buildings have their own figures above — price each in its own estimation.')}</div></div>`); }
+    const an = (res.analysis || [])[0];
+    if (an && (an.members || []).length) {
+      const ms = an.members.slice().sort((a, b) => nz(b.uc) - nz(a.uc));
+      extra.push(`<div class="panel wide"><h4>📊 ${L('الأعضاء (الأعلى UC الأول)', 'Members (highest UC first)')} — ${ms.length}</h4><div class="tbl-wrap" style="max-height:320px"><table class="erows ltr"><thead><tr><th>ID</th><th>${L('النوع', 'Type')}</th><th>${L('القطاع', 'Section')}</th><th>UC</th><th>Combo</th></tr></thead><tbody>
+        ${ms.slice(0, 400).map(m => `<tr><td>${esc(m.id)}</td><td>${esc(m.type || '')}</td><td>${esc(m.section || m.sec || '')}</td><td class="num" style="${nz(m.uc) > 1 ? 'color:#c00;font-weight:bold' : ''}">${fmt(m.uc, 3)}</td><td>${esc(m.combo || m.comb || '')}</td></tr>`).join('')}</tbody></table></div>
+        ${(s.notes || []).length ? `<ul class="muted ltr">${s.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>`); }
+    if ((res.links || []).length) extra.push(`<div class="msg ok">🔗 ${L('المحرك ربط لوحده', 'The engine connected')} ${res.links.length} ${L('وصلة', 'link(s)')}</div>`);
+    if (res.fix && (res.fix.links || []).length) extra.push(rfFixHtml({ error: L('فيه أعضاء اتسابت برة التصميم لأنها مش واصلة لركيزة', 'Some members were left out because they do not reach a support'), fix: res.fix }));
+    if (extra.length) out.insertAdjacentHTML('afterbegin', extra.join(''));
+    const R = ctx.est().inputs?._rframe; if (res.fix) rfFixWire(root, ctx, $('#rf-form', root), R || {}, { fix: res.fix }, () => { const g = $('#rf-go', root); if (g) { g.disabled = false; g.click(); } });
+    // keep the job summary (zones / buildings) with the estimation
+    if (R && ctx.ed) R.summary = { ...(R.summary || {}), ...s, buildings: res.buildings || undefined };
+  }; }
+
+// ---------- 3D preview served by the engine ----------
+function rfPreviewOpen(buildings, openings) {
+  const w = window.open(RF_URL() + '/preview3d', 'rf_preview3d', 'width=1280,height=820'); if (!w) return toast(L('المتصفح منع النافذة — اسمح بالـ popups', 'The browser blocked the window — allow pop-ups'), true);
+  const msg = { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
+  [700, 1500, 3000, 5000].forEach(t => setTimeout(() => { try { w.postMessage(msg, '*'); } catch (e) { /* closed */ } }, t));
+}
+
+// ---------- DXF (wire frame) → nodes / members ----------
+function rfDxfModel(text, unit) {
+  const L2 = text.split(/\r?\n/); const ents = []; let i = 0, inEnt = false;
+  while (i < L2.length - 1) { const code = L2[i].trim(), val = L2[i + 1].trim(); i += 2;
+    if (code === '2' && val === 'ENTITIES') inEnt = true; if (code === '0' && val === 'ENDSEC') inEnt = false;
+    if (!inEnt) continue;
+    if (code === '0') ents.push({ t: val, g: [] }); else if (ents.length) ents[ents.length - 1].g.push([+code, val]); }
+  const segs = []; let poly = null;
+  const gv = (e, c) => { const x = e.g.find(p => p[0] === c); return x ? x[1] : null; };
+  for (const e of ents) {
+    const layer = gv(e, 8) || '';
+    if (e.t === 'LINE') segs.push({ a: [+gv(e, 10), +gv(e, 20), +(gv(e, 30) || 0)], b: [+gv(e, 11), +gv(e, 21), +(gv(e, 31) || 0)], layer });
+    else if (e.t === 'LWPOLYLINE') { const z = +(gv(e, 38) || 0), pts = []; let x = null; e.g.forEach(([c, v]) => { if (c === 10) x = +v; if (c === 20 && x != null) { pts.push([x, +v, z]); x = null; } });
+      const closed = (+(gv(e, 70) || 0) & 1) === 1; for (let k = 1; k < pts.length; k++) segs.push({ a: pts[k - 1], b: pts[k], layer }); if (closed && pts.length > 2) segs.push({ a: pts[pts.length - 1], b: pts[0], layer }); }
+    else if (e.t === 'POLYLINE') poly = { layer, pts: [], closed: (+(gv(e, 70) || 0) & 1) === 1 };
+    else if (e.t === 'VERTEX' && poly) poly.pts.push([+gv(e, 10), +gv(e, 20), +(gv(e, 30) || 0)]);
+    else if (e.t === 'SEQEND' && poly) { for (let k = 1; k < poly.pts.length; k++) segs.push({ a: poly.pts[k - 1], b: poly.pts[k], layer: poly.layer }); if (poly.closed && poly.pts.length > 2) segs.push({ a: poly.pts[poly.pts.length - 1], b: poly.pts[0], layer: poly.layer }); poly = null; } }
+  const mx = segs.reduce((a, s) => Math.max(a, ...s.a.map(Math.abs), ...s.b.map(Math.abs)), 0);
+  const k = unit === 'mm' || (unit === 'auto' && mx > 500) ? 0.001 : 1;
+  const nodes = [], at = new Map(), key = p => p.map(v => Math.round(v * k * 1000)).join(',');
+  const node = p => { const kk = key(p); if (at.has(kk)) return at.get(kk); const id = String(nodes.length + 1); nodes.push({ id, x: Math.round(p[0] * k * 1000) / 1000, y: Math.round(p[1] * k * 1000) / 1000, z: Math.round(p[2] * k * 1000) / 1000 }); at.set(kk, id); return id; };
+  const mems = [], seen = new Set();
+  for (const s of segs) { if (![...s.a, ...s.b].every(isFinite)) continue; const a = node(s.a), b = node(s.b); if (a === b) continue; const sk = a < b ? a + '|' + b : b + '|' + a; if (seen.has(sk)) continue; seen.add(sk);
+    const dx = (s.b[0] - s.a[0]) * k, dy = (s.b[1] - s.a[1]) * k, dz = (s.b[2] - s.a[2]) * k, len = Math.hypot(dx, dy, dz) || 1, ly = s.layer.toUpperCase();
+    const type = /BRAC|BR\b|X-?BR/.test(ly) ? 'brace' : /COL/.test(ly) ? 'column' : /BEAM|RAFT|GIRD|JOIST/.test(ly) ? 'beam' : Math.abs(dz) / len > 0.9 ? 'column' : Math.abs(dz) / len < 0.1 ? 'beam' : 'brace';
+    mems.push({ id: String(mems.length + 1), a, b, type, group: /^(0|DEFPOINTS)$/i.test(s.layer) ? '' : s.layer }); }
+  return { nodes, mems };
+}

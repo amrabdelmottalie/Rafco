@@ -200,6 +200,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
       <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">10) Building description</h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${D.buildings.map((x, i) => `<button class="btn ${i === bi ? '' : 'ghost'} sm" data-b="${i}">${esc(x.name || '?')}</button>`).join('')}
           ${ed ? '<button class="btn ghost sm" id="qe-badd">+ مبنى</button>' + (D.buildings.length > 1 ? '<button class="btn red sm" id="qe-bdel">حذف المبنى</button>' : '') : ''}</div>
+        ${b && typeof qt3dEditorHtml === 'function' ? qt3dEditorHtml(b, ed) : ''}
         ${b ? `<div class="form-grid">${QB_FIELDS.map(([k, l, , area]) => k === '§' ? `<div class="span2" style="grid-column:1/-1"><b>${esc(l)}</b></div>` : `<div class="field ${area ? 'span2' : ''}"><label>${esc(l)}</label>${inp('b.' + k, b[k], { area })}</div>`).join('')}</div>` : ''}
       </div>
       ${Object.entries(QT_SUB).map(([k, s]) => `<div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">${s.t} ${D[k].length ? '' : '<span class="muted">(مش موجود — مش هيظهر في العرض)</span>'}</h3>
@@ -238,6 +239,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     $('#qe-word', B).onclick = () => issue();
     $('#qe-prev', B).onclick = () => quotePreview(D, r);
     if (typeof chkMarks === 'function') chkMarks(D, B, bi, ed, () => draw());
+    if (typeof qt3dWire === 'function') qt3dWire(B, D.buildings[bi], ed, () => draw());
     const rb = $('#qe-rel', B); if (rb) rb.onclick = () => release();
     const pb = $('#qe-pdf', B); if (pb) pb.onclick = () => downloadPath(doc.pdf_path);
     if (!ed) return;
@@ -287,7 +289,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     try {
       { const { data: now } = await S.sb.from('quote_docs').select('released_at').eq('id', doc.id).maybeSingle(); if (now?.released_at) { toast(L('العرض ده اتصدر قبل كده ✔', 'This quotation was already released ✔')); return; } }
       await needQuoteLibs();
-      const blob = renderQuoteDocx(D);
+      const blob = await renderQuoteDocx(D);
       const docxPath = await putFile(r.pcode, 'quotation', base + '.docx', new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
       let pdfPath = null, error;
       if (window.desktop?.docxToPdf) {
@@ -319,7 +321,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     try {
       { const { data: now } = await S.sb.from('quote_docs').select('released_at').eq('id', doc.id).maybeSingle(); if (now?.released_at) { toast(L('العرض ده اتصدر قبل كده ✔', 'This quotation was already released ✔')); return; } }
       await needQuoteLibs();
-      const blob = renderQuoteDocx(D);
+      const blob = await renderQuoteDocx(D);
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = qName() + '.docx';
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -331,7 +333,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
   draw();
 }
 
-function renderQuoteDocx(D) {
+async function renderQuoteDocx(D) {
   const bin = atob(window.QUOTE_TEMPLATE_B64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   const zip = new PizZip(u8);
   const doc = new docxtemplater(zip, { paragraphLoop: true, linebreaks: true, nullGetter: () => '' });
@@ -348,6 +350,7 @@ function renderQuoteDocx(D) {
   Object.keys(z.files).filter(n => /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/.test(n)).forEach(n => {
     const x = z.file(n).asText(), y = x.replace(/<w:bookmarkStart\b[^>]*\/>/g, '').replace(/<w:bookmarkEnd\b[^>]*\/>/g, ''); if (y !== x) z.file(n, y); });
   quoteFrameFix(z);
+  if (typeof qt3dInject === 'function') await qt3dInject(z, D);   // N10: 3D view + schedule instead of the description table
   return z.generate({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }
 // round 14: the page border (pgBorders, max 31pt from the page edge) ran through the letterhead banner and footer.
