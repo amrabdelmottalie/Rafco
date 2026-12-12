@@ -11,7 +11,8 @@ const RF_KIND = { drawings_client: L('رسومات البروبوزال — نس
 
 // ctx: { r, est() → current estimation row, eng, ed, blds, setCell(a1, v), save(quiet), markDirty(), redraw() }
 async function rfTab(el, ctx) {
-  const est = ctx.est(), R = (est.inputs || {})._rframe || {}, ro = !ctx.ed || est.status === 'approved';
+  // 2.23.1: design also runs on an APPROVED estimation (to review weights and drawings); only "apply to pricing" stays locked until a new revision
+  const est = ctx.est(), R = (est.inputs || {})._rframe || {}, ro = !ctx.ed;
   el.innerHTML = `<div class="rf"><div id="rf-eng" class="muted">${L('بيدوّر على محرك RAFCO-Frame على الجهاز…', 'Looking for the RAFCO-Frame Engine on this PC…')}</div><div id="rf-form"></div><div id="rf-run"></div><div id="rf-out"></div></div>`;
   let health = null;
   try { health = await rfGet('/health'); if (!RF_FIELDS) RF_FIELDS = await rfGet('/fields'); } catch (e) { health = null; }
@@ -26,6 +27,7 @@ async function rfTab(el, ctx) {
     return;
   }
   engBox.innerHTML = `<span class="pill in">● ${L('المحرك شغال', 'Engine running')} v${esc(health.version)}</span>${R.at ? ` <span class="muted">${L('آخر تصميم', 'Last design')}: ${esc(new Date(R.at).toLocaleString())}</span>` : ''}${R.applied_at ? ` <span class="pill">${L('اتطبق على التسعير', 'Applied to pricing')} ${esc(new Date(R.applied_at).toLocaleDateString())}</span>` : ''}`;
+  if (est.status === 'approved' && ctx.ed) engBox.insertAdjacentHTML('beforeend', ` <span class="pill">🔒 ${L('الاستيميشن معتمد — تقدر تصمّم وتراجع وتحفظ الرسومات، بس الأوزان مش هتتحط في التسعير غير في ريفيجن جديدة', 'Estimation approved — you can design, review and save the drawings; weights go to pricing only in a new revision')}</span>`);
   rfForm($('#rf-form', el), ctx, R, ro);
   if (R.job) { try { const j = await rfGet('/jobs/' + R.job); if (j.status === 'done') return rfResult(el, ctx, j); } catch (e) {} }
   if (R.summary) rfShowSaved(el, ctx, R);
@@ -71,7 +73,7 @@ function rfForm(box, ctx, R, ro) {
   $('#rf-go', box).onclick = async () => {
     const fields = {}; $$('[data-rf]', box).forEach(i => { const v = i.value.trim(); if (v !== '') fields[i.dataset.rf] = v; });
     let job; try { job = await rfPost('/jobs', { fields, options: { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked } }); } catch (e) { return toast(e.message, true); }
-    const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, job: job.id, at: new Date().toISOString() } }; ctx.markDirty();
+    const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, job: job.id, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
     rfPoll(box.closest('.rf'), ctx, job.id);
   };
 }
@@ -122,13 +124,13 @@ function rfCells(estimate) {
 }
 
 function rfResult(root, ctx, j) {
-  const res = j.result, s = res.summary, est = ctx.est(), ro = !ctx.ed || est.status === 'approved';
+  const res = j.result, s = res.summary, est = ctx.est(), ro = !ctx.ed, locked = est.status === 'approved';
   const R = (est.inputs || {})._rframe || {};
   const files = res.files.filter(f => f.kind !== 'results').concat(res.files.filter(f => f.kind === 'results'));
   $('#rf-out', root).innerHTML = `${rfSummaryHtml(s)}
     <div class="panel wide"><h4>💰 ${L('التسعير', 'Pricing')}</h4>
       <div class="muted">${L('الأوزان والكميات دي هتتحط في خانات الاستيميشن (الحديد الرئيسي، الوصلات، الرودز، البيرلين والجيرت، الأعمدة ونوع القاعدة)، وتراجعها في تاب التسعير قبل ما توافق.', 'These weights and quantities go into the estimation cells (main steel, connections, rods, purlins and girts, columns and base type); review them in Pricing before approving.')}</div>
-      ${ro ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
+      ${ro || locked ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
     <div class="panel wide"><h4>📄 ${L('رسومات البروبوزال والكالكوليشن نوت', 'Proposal drawings and calculation note')}</h4>
       <table class="erows"><thead><tr>${ro ? '' : '<th></th>'}<th>${L('الملف', 'File')}</th><th>${L('النوع', 'Kind')}</th><th></th></tr></thead><tbody>
       ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
@@ -139,7 +141,7 @@ function rfResult(root, ctx, j) {
     const f = files[Number(a.dataset.rfd)]; try { const b = await rfBlob(j.id, f.name); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
   if (ro) return;
   const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections } } }; return cur.inputs._rframe; };
-  $('#rf-apply', root).onclick = async () => {
+  if ($('#rf-apply', root)) $('#rf-apply', root).onclick = async () => {
     const cells = rfCells(res.estimate), eng = ctx.eng;
     const ch = [...cells].filter(([a, v]) => String(eng.get('SUMMARY', a) ?? '') !== String(v ?? ''));
     if (!ch.length) return toast(L('الخانات فيها نفس القيم بالفعل', 'The cells already hold these values'));
@@ -164,7 +166,7 @@ function rfResult(root, ctx, j) {
       const fl = []; for (const f of pick) { const b = await rfBlob(j.id, f.name); fl.push(new File([b], f.name, { type: b.type })); }
       const { ok, failed } = await attachFilesSafe(ctx.r.pcode, 'estimation', fl);
       const R4 = keep(); R4.files = [...(R4.files || []).filter(x => !ok.includes(x.name)), ...pick.filter(f => ok.includes(f.name)).map(f => ({ name: f.name, kind: f.kind, at: new Date().toISOString() }))];
-      ctx.markDirty(); await ctx.save(true);
+      if (!locked) { ctx.markDirty(); await ctx.save(true); }
       if (failed.length) toast(L('ملفات ما اترفعتش: ', 'Not uploaded: ') + failed.map(x => x.name).join(', '), true); else toast(L('اتحفظ في فولدر المشروع', 'Saved to the project folder'));
       rfResult(root, ctx, j);
     } catch (e) { fail(e); } finally { btn.disabled = false; }
