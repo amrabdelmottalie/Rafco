@@ -262,7 +262,7 @@ async function renderEstimation(B, r, blds) {
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
     if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); }
     else if (view === 'design') rfTab($('#ew-body', B), { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty,
-      setCell: (a1, v) => { eng.set('SUMMARY', a1, v); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + a1]: v }; } });   // 2.22.0: rframe.js
+      setCell: (a1, v) => { eng.set('SUMMARY', a1, v); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + a1]: v }; if (CLAD_DEP.includes(a1)) cladApply(); } });   // 2.22.0: rframe.js (2.23.2: dimensions → cladding areas)
     else drawPricing();
     $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
     if (view !== 'boq' && view !== 'inst' && view !== 'design') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);

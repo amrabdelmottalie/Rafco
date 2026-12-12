@@ -5,7 +5,44 @@ const loadScript = src => new Promise((res, rej) => {
   if (document.querySelector(`script[data-lz="${src}"]`)) return res();
   const s = document.createElement('script'); s.src = src; s.dataset.lz = src; s.onload = res; s.onerror = () => rej(new Error('تعذر تحميل ' + src)); document.head.appendChild(s);
 });
-const needQuoteLibs = () => Promise.all([loadScript('pizzip.min.js'), loadScript('docxtemplater.min.js'), loadScript('quote_template.js')]);
+// 2.23.2: the 3.5 MB quotation template is not inside every update any more — loaded on demand from the
+// app-updates bucket (assets/qt-<hash>/) and kept in IndexedDB, so it downloads once per template change.
+window.assetUrl = p => {
+  const sb = typeof S !== 'undefined' && S.sb;
+  if (sb) return sb.storage.from('app-updates').getPublicUrl(p).data.publicUrl;
+  throw new Error('assetUrl: not connected');
+};
+const assetDb = () => new Promise((res, rej) => { const q = indexedDB.open('rafco-assets', 1); q.onupgradeneeded = () => q.result.createObjectStore('a'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+const assetGet = async k => { try { const db = await assetDb(); return await new Promise(r => { const g = db.transaction('a').objectStore('a').get(k); g.onsuccess = () => r(g.result); g.onerror = () => r(undefined); }); } catch (e) { return undefined; } };
+const assetPut = async (k, v, prefix) => { try { const db = await assetDb(); await new Promise(r => { const t = db.transaction('a', 'readwrite'), st = t.objectStore('a');
+  if (prefix) { const c = st.openCursor(); c.onsuccess = () => { const cur = c.result; if (!cur) return; if (String(cur.key).startsWith(prefix) && cur.key !== k) cur.delete(); cur.continue(); }; }
+  st.put(v, k); t.oncomplete = r; t.onerror = r; }); } catch (e) { /* cache is optional */ } };
+const qtFromText = t => { const a = t.indexOf('"'), b = t.lastIndexOf('"'); return a >= 0 && b > a ? t.slice(a + 1, b) : ''; };
+let QT_LOADING = null;
+async function loadQuoteTemplate() {
+  if (window.QUOTE_TEMPLATE_B64) return;
+  if (QT_LOADING) return QT_LOADING;
+  return (QT_LOADING = (async () => {
+    const RA = window.REMOTE_ASSETS;
+    if (RA && RA.qt) {
+      const key = 'qt:' + RA.qtH;
+      let t = await assetGet(key);
+      if (!t) {
+        try {
+          const r = await fetch(assetUrl(RA.qt + '/quote_template.js'));
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          t = await r.text();
+          if (crypto.subtle) { const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(x => x.toString(16).padStart(2, '0')).join(''); if (h !== RA.qtH) throw new Error('checksum'); }
+          await assetPut(key, t, 'qt:');
+        } catch (e) { t = null; console.warn('quote template download', e); }
+      }
+      if (t) { window.QUOTE_TEMPLATE_B64 = qtFromText(t); if (window.QUOTE_TEMPLATE_B64) return; }
+    }
+    await loadScript('quote_template.js');   // web build / first installer still carry the file
+    if (!window.QUOTE_TEMPLATE_B64) throw new Error('تعذر تحميل قالب الكوتيشن — اتأكد من النت وجرب تاني');
+  })().finally(() => { QT_LOADING = null; }));
+}
+const needQuoteLibs = () => Promise.all([loadScript('pizzip.min.js'), loadScript('docxtemplater.min.js'), loadQuoteTemplate()]);
 
 // ---------------- constants of the RAFCO quotation (from the issued quotations) ----------------
 const QT_NOTES = [

@@ -201,7 +201,13 @@ const b64u8 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i
 const absU = p => new URL(OCR_BASE + p, location.href).href;
 async function makeWorker(lang) {   // real files (the ERP security policy does not allow code inside blob workers)
   await ocrLoad('tesseract.min.js');
-  return Tesseract.createWorker(lang, 1, { workerPath: absU('worker.min.js'), corePath: absU(simdOK ? 'core-simd.js' : 'core-plain.js'), langPath: absU('lang'), workerBlobURL: false, cacheMethod: 'none' });
+  // 2.23.2: the OCR engine (4 MB) and language data (4.6 MB) are not in every update any more: they come from
+  // app-updates/assets once; the language data is kept in the worker's IndexedDB, the engine in the HTTP cache.
+  const RA = window.REMOTE_ASSETS, core = simdOK ? 'core-simd.js' : 'core-plain.js';
+  if (RA && RA.core && RA.lang && window.assetUrl) { try {
+    return await Tesseract.createWorker(lang, 1, { workerPath: absU('worker.min.js'), corePath: assetUrl(RA.core + '/' + core), langPath: assetUrl(RA.lang), workerBlobURL: false, cacheMethod: 'write' });
+  } catch (e) { console.warn('OCR remote assets', e); } }
+  return Tesseract.createWorker(lang, 1, { workerPath: absU('worker.min.js'), corePath: absU(core), langPath: absU('lang'), workerBlobURL: false, cacheMethod: 'none' });
 }
 let OCR_W = null, OCR_WA = null;
 const getW = async () => OCR_W || (OCR_W = await makeWorker('eng'));

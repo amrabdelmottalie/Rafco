@@ -123,6 +123,23 @@ function rfCells(estimate) {
   return set;
 }
 
+// 2.23.2: the building dimensions of the design go to the estimation too (width, length, eave, bays, slope),
+// so the area, kg/m² and cladding areas are computed — before only the weights went and the price stayed empty.
+function rfBays(t) {
+  const out = []; for (const part of String(t || '').split(/[+,]/)) { const p = part.trim(); if (!p) continue;
+    const m = p.match(/^(\d+)\s*@\s*([\d.]+)$/); if (m) { for (let i = 0; i < +m[1]; i++) out.push(+m[2]); } else if (isFinite(+p) && +p > 0) out.push(+p); else return []; }
+  return out;
+}
+function rfGeoCells(fields) {
+  const f = fields || {}, num = v => { const x = Number(String(v ?? '').trim()); return isFinite(x) && x > 0 ? x : null; }, out = [];
+  const bays = rfBays(f.bays), L = bays.length ? Math.round(bays.reduce((a, b) => a + b, 0) * 1000) / 1000 : num(f.length);
+  if (num(f.span)) out.push(['B8', num(f.span)]); if (L) out.push(['B9', L]); if (num(f.eave)) out.push(['B10', num(f.eave)]); if (bays.length) out.push(['B12', bays.length]);
+  const sl = String(f.slope ?? '').trim(), m = sl.match(/^([\d.]+)\s*:\s*([\d.]+)$/);
+  if (m && +m[1] > 0 && +m[2] > 0) { out.push(['F68', +m[1]]); out.push(['H68', +m[2]]); }
+  else if (num(sl) && num(sl) < 1) { out.push(['F68', 1]); out.push(['H68', Math.round(1 / num(sl) * 100) / 100]); }
+  return out;
+}
+
 function rfResult(root, ctx, j) {
   const res = j.result, s = res.summary, est = ctx.est(), ro = !ctx.ed, locked = est.status === 'approved';
   const R = (est.inputs || {})._rframe || {};
@@ -143,6 +160,7 @@ function rfResult(root, ctx, j) {
   const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections } } }; return cur.inputs._rframe; };
   if ($('#rf-apply', root)) $('#rf-apply', root).onclick = async () => {
     const cells = rfCells(res.estimate), eng = ctx.eng;
+    for (const [a, v] of rfGeoCells(j.fields || R.fields)) cells.set(a, v);
     const ch = [...cells].filter(([a, v]) => String(eng.get('SUMMARY', a) ?? '') !== String(v ?? ''));
     if (!ch.length) return toast(L('الخانات فيها نفس القيم بالفعل', 'The cells already hold these values'));
     const ok = await new Promise(res => {
@@ -153,9 +171,11 @@ function rfResult(root, ctx, j) {
       $('[data-y]', m.el).onclick = () => { m.el.remove(); res(true); }; $('[data-n]', m.el).onclick = () => { m.el.remove(); res(false); };
     });
     if (!ok) return;
-    ch.forEach(([a, v]) => ctx.setCell(a, v));
+    ch.filter(([a]) => !/^(F68|H68)$/.test(a)).forEach(([a, v]) => ctx.setCell(a, v)); ch.filter(([a]) => /^(F68|H68)$/.test(a)).forEach(([a, v]) => ctx.setCell(a, v));
     const R3 = keep(); R3.applied_at = new Date().toISOString(); R3.applied_kg = s.total_kg;
-    ctx.markDirty(); if (await ctx.save(true)) { toast(L('اتحطت الأوزان في التسعير واتحفظت — راجع تاب التسعير', 'Weights applied and saved — check the Pricing tab')); ctx.redraw(); }
+    const need = [['B7', L('نوع المشروع', 'project type')], ['B18', L('نوع الخامة', 'material type')], ['B16', L('تغطية السقف', 'roof cladding')], ['B17', L('تغطية الحوائط', 'wall cladding')]]
+      .filter(([a]) => !String(eng.get('SUMMARY', a) ?? '').trim()).map(x => x[1]);
+    ctx.markDirty(); if (await ctx.save(true)) { toast(L('اتحطت الأوزان وأبعاد المبنى في التسعير واتحفظت', 'Weights and building dimensions applied and saved') + (need.length ? ' — ' + L('عشان السعر يطلع اختار: ', 'to get the price choose: ') + need.join('، ') : ''), !!need.length); ctx.redraw(); }
   };
   $('#rf-save', root).onclick = async () => {
     const pick = $$('[data-rfs]', root).filter(c => c.checked).map(c => files[Number(c.dataset.rfs)]);
