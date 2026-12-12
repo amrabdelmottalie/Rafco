@@ -143,6 +143,7 @@ function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc 
   const pass = r => cols.every(c => { const q = (fv[c.key] || '').trim().toLowerCase(); if (!q) return true; return c.num ? numOk(val(r, c), q) : q.split(/\s+/).every(w => txt(r, c).includes(w)); });
   function draw() {
     let rs = fOn ? rows.filter(pass) : rows.slice();
+    if (typeof container._ext === 'function') rs = rs.filter(container._ext);   // 2.24: a KPI card above the table can filter it
     if (sk) {
       const c = cols.find(c => c.key === sk);
       rs.sort((a, b) => {
@@ -171,6 +172,7 @@ function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc 
     if (onRow) $$('tbody tr[data-i]', container).forEach(tr => tr.onclick = () => onRow(view[Number(tr.dataset.i)]));
   }
   draw();
+  container._redraw = () => { page = 0; draw(); };
   return { set(r) { rows = r; page = 0; draw(); } };
 }
 

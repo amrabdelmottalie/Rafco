@@ -9,11 +9,16 @@ function startInbox() {
     S.testMode = g('test_mode') ? g('test_mode').value !== false : true; S.driveOn = !!(g('drive_on') && g('drive_on').value === true); }); refreshInbox(true); clearInterval(inboxTimer); inboxTimer = setInterval(() => refreshInbox(false), 60000); }
 
 // ── from r4a.js ──
-const myTargets = () => { const p = ME(); return ['all', p.role, p.dept ? 'dept:' + p.dept : null, 'user:' + (S.user?.id || ''), p.role === 'admin' ? 'ceo' : null].filter(Boolean); };
+// 2.24: a department head also gets what is sent to his department's role (QC manager → 'qa', factory manager → 'fabrication', …)
+const HEAD_ROLE = { qa: 'qa', fabrication: 'fabrication', store: 'storekeeper', accounts: 'accountant', procurement: 'procurement', installation: 'installation', hr: 'hr', fleet: 'fleet', design: 'engineering', detailing: 'engineering', sales: 'sales' };
+const myTargets = () => { const p = ME(); return ['all', p.role, p.dept ? 'dept:' + p.dept : null, p.role === 'dept_head' && p.dept ? HEAD_ROLE[p.dept] : null, 'user:' + (S.user?.id || ''), p.role === 'admin' ? 'ceo' : null].filter(Boolean); };
 const NOTICE_MOD = { qa: 'qa', mnt: 'mnt', fleet: 'fleet', hr_abs: 'hr', hr: 'hr', custody: 'store', payroll: 'hr', dues: 'inst', proc: 'proc', acc: 'acc', store: 'store', inst: 'inst', fab: 'fab', pm: 'pm', ceo: 'pm' };
 
 // ── from r5.js ──
 Object.assign(NOTICE_MOD, { fab_ship: 'fab', store_ship: 'store', inst_ship: 'inst' });
+const maHash = t => { let h = 0; for (const c of String(t)) h = (h * 31 + c.charCodeAt(0)) | 0; return h.toString(36); };
+const maHidden = () => { try { return new Set(JSON.parse(localStorage.getItem('ma_hide_' + (S.user?.id || '')) || '[]')); } catch (e) { return new Set(); } };
+const maSave = s => { try { localStorage.setItem('ma_hide_' + (S.user?.id || ''), JSON.stringify([...s].slice(-300))); } catch (e) { /* */ } };
 async function modAlerts() {
   const g = PAGES[S.page]?.g, page = $('#page'); if (!g || !page) return; $$('.malerts', page).forEach(x => x.remove());
   const tok = S._maTok = {};   // 2.16: two quick calls showed every banner twice — only the latest call draws
@@ -27,8 +32,15 @@ async function modAlerts() {
   for (const h of MOD_ALERT_HOOKS) { try { await h(g, out, q); } catch (e) { console.warn(e); } }
   if (tok !== S._maTok || !out.length || !$('#page') || PAGES[S.page]?.g !== g) return;
   $$('.malerts', page).forEach(x => x.remove());
-  page.insertAdjacentHTML('afterbegin', `<div class="malerts">${out.map((a, i) => `<div class="malert ${a.cls || ''}"><div>${a.txt}</div><button class="btn sm ${a.cls ? 'ghost' : 'green'}" data-ma="${i}">${a.btn}</button></div>`).join('')}</div>`);
-  $$('[data-ma]', page).forEach(b => b.onclick = () => out[Number(b.dataset.ma)].fn());
+  // 2.24: every banner can be closed (✕). A notice is marked done; a computed alert is hidden for this person until it changes.
+  const hid = maHidden(), keyOf = a => a.nid ? 'n' + a.nid : 'a' + maHash(a.txt);
+  const show = out.filter(a => a.nid || !hid.has(keyOf(a)));
+  if (!show.length) return;
+  page.insertAdjacentHTML('afterbegin', `<div class="malerts">${show.map((a, i) => `<div class="malert ${a.cls || ''}"><div>${a.txt}</div><div class="ma-btns">${a.btn ? `<button class="btn sm ${a.cls ? 'ghost' : 'green'}" data-ma="${i}">${a.btn}</button>` : ''}<button class="ma-x" data-mx="${i}" title="${L('اقفل التنبيه', 'Close this alert')}">✕</button></div></div>`).join('')}</div>`);
+  $$('[data-ma]', page).forEach(b => b.onclick = () => show[Number(b.dataset.ma)].fn());
+  $$('[data-mx]', page).forEach(b => b.onclick = async () => { const a = show[Number(b.dataset.mx)]; b.closest('.malert')?.remove();
+    if (a.nid) { await S.sb.from('notices').update({ done: true, done_by_name: myName(), done_at: new Date().toISOString() }).eq('id', a.nid); refreshInbox(); }
+    else { hid.add(keyOf(a)); maSave(hid); } });
 }
 async function runExpiryScan() {
   const st = await expStages(), list = await collectExpiries(); if (!list.length) return;

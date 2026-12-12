@@ -22,7 +22,7 @@
 MOD_ALERT_HOOKS.push(async (g, out, q) => {
   const ns = await q(() => fetchAll(() => S.sb.from('notices').select('*').eq('done', false).in('target', myTargets()).order('id', { ascending: false }).limit(200)));
   const mine = ns.filter(n => noticeMod(n) === g && !['chat_m', 'sitereq', 'variation'].includes(n.kind)); if (!mine.length) return;
-  mine.slice(0, 8).forEach(n => out.push({ txt: `🔔 ${n.project_no ? `<b class="ltr">${esc(n.project_no)}</b> — ` : ''}${esc(n.msg)} <span class="muted">${esc(n.created_by_name || '')} · ${esc(dtShort(n.created_at))}</span>`, btn: L('افتح', 'Open'), fn: () => openByCode([g, n.project_no || '—', n.msg, 'notice', n.id]) }));
+  mine.slice(0, 8).forEach(n => out.push({ nid: n.id, txt: `🔔 ${n.project_no ? `<b class="ltr">${esc(n.project_no)}</b> — ` : ''}${esc(n.msg)} <span class="muted">${esc(n.created_by_name || '')} · ${esc(dtShort(n.created_at))}</span>`, btn: L('افتح', 'Open'), fn: () => openByCode([g, n.project_no || '—', n.msg, 'notice', n.id]) }));
   if (mine.length > 8) out.push({ txt: `+ ${mine.length - 8} ${L('تنبيه تاني', 'more notices')}`, btn: L('صندوق الوارد', 'Inbox'), cls: 'warn', fn: () => go('inbox') });
 });
 

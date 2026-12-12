@@ -797,3 +797,28 @@ html[lang=en] .btn.busy::after, html[lang=en] button.busy::after { content: ' â€
 .coa-form .radios { display: flex; gap: 14px; }
 .grid .gf-row th { padding: 2px 3px; background: #f7f9fc; } .grid input.gf { width: 100%; min-width: 50px; font-size: 12px; padding: 2px 5px; height: 24px; border: 1px solid #d5dbe5; border-radius: 4px; }
 @media (max-width: 900px) { .coa { grid-template-columns: 1fr; } .coa-list { height: 45vh; } }
+/* 2.24: close (âœ•) on module alerts + popup for new notices */
+.malert .ma-btns { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+.malert .ma-x { border: 0; background: transparent; color: #92400e; font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.malert .ma-x:hover { background: #0001; }
+.npop-wrap { position: fixed; top: 14px; inset-inline-end: 14px; z-index: 4000; display: flex; flex-direction: column; gap: 8px; width: 380px; max-width: calc(100vw - 28px); }
+.npop { background: #fff; border-radius: 12px; box-shadow: 0 12px 40px #0004; border-inline-start: 6px solid #d97706; padding: 10px 12px; font-size: 13.5px; animation: npin .25s ease-out; }
+.npop .np-h { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; color: #92400e; margin-bottom: 4px; }
+.npop .np-h button { border: 0; background: transparent; font-size: 16px; cursor: pointer; color: #555; }
+.npop .np-f { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+@keyframes npin { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line, #d8dee9); background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.chip.on { background: var(--navy, #14213d); color: #fff; border-color: var(--navy, #14213d); }
+.chip.on .muted { color: #cfd6e6; }
+.kpi.kf { cursor: pointer; transition: box-shadow .15s; }
+.kpi.kf:hover { box-shadow: 0 0 0 2px #d9770655; }
+.kpi.kf.on { box-shadow: 0 0 0 2px #d97706; background: #fff8ec; }
+/* 2.24: payable file */
+.modal.xwide { width: min(1400px, 96vw); max-width: 96vw; }
+.pf-cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.pf-doc { border: 1px solid var(--line, #d8dee9); border-radius: 8px; padding: 6px; background: #f8fafc; max-height: 70vh; overflow: auto; }
+.pf-doc canvas.doc-pg { display: block; margin: 0 auto 8px; box-shadow: 0 1px 4px #0002; background: #fff; }
+tr.sel td { background: #fff8ec; }
+tr.pf-row { cursor: pointer; }
+@media (max-width: 900px) { .pf-cols { grid-template-columns: 1fr; } }

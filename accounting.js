@@ -207,12 +207,12 @@ async function pageAccounts(kind) {
   const parts = ACC.partners.filter(p => p.kind === kind || p.kind === 'both');
   const rows = parts.map(p => { const L1 = ls.filter(l => l.partner_id === p.id), bal = L1.filter(l => arSet.has(l.account_id)).reduce((a, l) => a + (sale ? 1 : -1) * (nz(l.debit) - nz(l.credit)), 0);
     const open = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice') && resid(m) > 0.01);
-    const over = open.filter(m => m.due_date && m.due_date < today()).reduce((a, m) => a + resid(m), 0), soon = open.filter(m => m.due_date && m.due_date >= today() && daysTo(m.due_date) <= 30).reduce((a, m) => a + resid(m), 0);
+    const over = open.filter(m => m.due_date && m.due_date < today()).reduce((a, m) => a + resid(m), 0), soon = open.filter(m => m.due_date && m.due_date > today() && daysTo(m.due_date) <= 30).reduce((a, m) => a + resid(m), 0), now = open.filter(m => m.due_date === today()).reduce((a, m) => a + resid(m), 0);   // 2.24: due today apart (cash bills)
     const inv = mvs.filter(m => m.partner_id === p.id && m.move_type === (sale ? 'out_invoice' : 'in_invoice')).reduce((a, m) => a + nz(m.amount_total), 0);
     const ret = sale ? L1.filter(l => l.account_id === retAcc).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0) : 0;
     const pp = pos.filter(x => x.supplier_id && x.supplier_id === p.supplier_id), poTot = pp.reduce((a, x) => a + nz(x.total), 0);
     const billed = mvs.filter(m => m.partner_id === p.id && m.move_type === 'in_invoice' && m.po_id).reduce((a, m) => a + nz(m.amount_total), 0);
-    return { p, name: p.name, bal, over, soon, inv, ret, poTot, notBilled: Math.max(0, poTot - billed), terms: [...new Set(pp.map(x => x.payment_terms).filter(Boolean))].join(' / ') }; })
+    return { p, name: p.name, bal, over, soon, now, inv, ret, poTot, notBilled: Math.max(0, poTot - billed), terms: [...new Set(pp.map(x => x.payment_terms).filter(Boolean))].join(' / ') }; })
     ;
   const allRows = rows; S._paOnly = S._paOnly || {};   // 2.16: every customer / vendor is listed; a filter shows only those with a balance
   const onlyBal = !!S._paOnly[kind]; if (onlyBal) { const keep = allRows.filter(r => Math.abs(r.bal) > 0.009 || r.over); allRows.length = 0; allRows.push(...keep); }
@@ -221,13 +221,14 @@ async function pageAccounts(kind) {
       </div>
     <div class="kpis"><div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.bal, 0))}</div><div class="l">${sale ? L('إجمالي المستحق من العملاء', 'Total receivable') : L('إجمالي المستحق للموردين', 'Total payable')}</div></div>
       <div class="kpi"><div class="v num neg">${money(rows.reduce((a, r) => a + r.over, 0))}</div><div class="l">${L('متأخر عن الاستحقاق', 'Overdue')}</div></div>
-      <div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.soon, 0))}</div><div class="l">${L('مستحق خلال 30 يوم', 'Due within 30 days')}</div></div>
+      <div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.now, 0))}</div><div class="l">${L('مستحق النهارده (كاش / فوري)', 'Due today (cash / immediate)')}</div></div>
+      <div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.soon, 0))}</div><div class="l">${L('مستحق خلال 30 يوم (من بكرة)', 'Due within 30 days (from tomorrow)')}</div></div>
       ${sale ? `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.ret, 0))}</div><div class="l">${L('ضمان أعمال محتجز', 'Retention held')}</div></div>` : `<div class="kpi"><div class="v num">${money(rows.reduce((a, r) => a + r.notBilled, 0))}</div><div class="l">${L('أوامر شراء لسه ما اتفوترتش', 'PO value not yet billed')}</div></div>`}</div>
     <div id="pa-g"></div>`;
   grid($('#pa-g'), { rows, footer: true, onRow: r => partnerStatement(r.p, kind), cols: [{ key: 'name', label: sale ? L('العميل', 'Customer') : L('المورد', 'Vendor'), f: r => `<b>${esc(r.name)}</b>${partnerMissing(r.p).length ? ` <span class="pill warn" data-pfix="${r.p.id}" title="${esc(partnerMissing(r.p).join('، '))}">⚠ ${L('بيانات ناقصة', 'data missing')}</span>` : ''}` },
     { key: 'inv', label: L('إجمالي الفواتير', 'Invoiced'), num: true, sum: true }, ...(sale ? [{ key: 'ret', label: L('ضمان أعمال', 'Retention'), num: true, sum: true }] : [{ key: 'poTot', label: L('أوامر الشراء', 'POs'), num: true, sum: true }, { key: 'terms', label: L('شروط الدفع', 'Terms') }]),
     { key: 'bal', label: L('الرصيد المستحق', 'Balance due'), num: true, sum: true, f: r => `<b class="num">${money(r.bal)}</b>` }, { key: 'over', label: L('متأخر', 'Overdue'), num: true, sum: true, f: r => r.over ? `<b class="num neg">${money(r.over)}</b>` : '' },
-    { key: 'soon', label: L('خلال 30 يوم', 'Next 30 days'), num: true, sum: true }] });
+    { key: 'now', label: L('النهارده', 'Today'), num: true, sum: true, f: r => r.now ? `<b class="num">${money(r.now)}</b>` : '' }, { key: 'soon', label: L('خلال 30 يوم', 'Next 30 days'), num: true, sum: true }] });
   $$('[data-pfix]').forEach(x => x.onclick = e => { e.stopPropagation(); editPartner(ACC.partners.find(p => p.id === Number(x.dataset.pfix)), () => pageAccounts(kind)); });
   $('#pa-f').onchange = e => { S._paOnly[kind] = e.target.value === 'bal'; pageAccounts(kind); };
 }

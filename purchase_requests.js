@@ -458,7 +458,7 @@ function addPoInvoice(p, T, invs) {
     try { const path = (await attachFiles(p.project_no || 'PO', 'procurement', [f], { kind: 'invoice' }))[0];
       const { error } = await S.sb.from('po_invoices').insert({ po_id: p.id, inv_no: no, inv_date: d, amount: a, path, term_idx: ti == null ? null : Number(ti), status: 'pending', by_name: myName() }); if (error) throw error;
       await S.sb.from('purchase_orders').update({ invoice_status: 'pending', invoice_no: no, invoice_date: d, invoice_amount: a, invoice_path: path, invoice_by_name: myName() }).eq('id', p.id);
-      await notify(['accountant', 'dept:accounts'], `🧾 ${p.po_no} ${p.supplier_name || ''}: ${L('فاتورة مورد للمراجعة', 'supplier invoice to review')} ${no} — ${money(a)}`, { project_no: p.project_no, kind: 'acc' });
+      await notify(['accountant', 'dept:accounts'], `🧾 ${p.po_no} ${p.supplier_name || ''}: ${L('فاتورة مورد للمراجعة', 'supplier invoice to review')} ${no} — ${money(a)}`, { project_no: p.project_no, kind: 'vinv', ref: p.id });
       await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${L('فاتورة المورد', 'supplier invoice')} ${no} → ${L('الحسابات', 'accounts')}`);
       m.close(); toast(L('اتبعتت للحسابات ✔', 'Sent to accounts ✔')); refreshInbox(); openPo(p.id); } catch (e) { fail(e); $('#iv-ok', m.el).disabled = false; } };
 }
