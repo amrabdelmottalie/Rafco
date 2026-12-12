@@ -301,9 +301,10 @@ function qt3dEditorHtml(b, ed) {
       ${b.img3d ? `<button class="btn red sm" id="q3-x">✕ ${L('شيل الصورة (يرجع الجدول)', 'Remove (back to the table)')}</button>` : ''}</div>` : ''}</div>`;
 }
 async function qt3dShrink(blob) {
-  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); });
+  const src = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
   const k = Math.min(1, 1800 / img.naturalWidth), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.86);
 }
 function qt3dWire(B, b, ed, redraw) {

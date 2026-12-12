@@ -837,3 +837,5 @@ tr.att-abs td{opacity:.6}
 .rf-mode{display:flex;align-items:center;gap:6px;margin:4px 0 8px}
 .rf-bld{border-inline-start:3px solid #1f3864}
 .rf-why{font-size:12px;margin-top:2px}
+.rf-pv-modal .modal{width:96vw;max-width:96vw}
+.rf-pv{width:100%;height:76vh;border:1px solid #d0d5dd;border-radius:8px;background:#f5f7fa}

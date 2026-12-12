@@ -165,9 +165,13 @@ function rfFixWire(root, ctx, box, R, j, rerun) {
 
 // ---------- 3D preview served by the engine ----------
 function rfPreviewOpen(buildings, openings) {
-  const w = window.open(RF_URL() + '/preview3d', 'rf_preview3d', 'width=1280,height=820'); if (!w) return toast(L('المتصفح منع النافذة — اسمح بالـ popups', 'The browser blocked the window — allow pop-ups'), true);
+  // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
   const msg = { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
-  [700, 1500, 3000, 5000].forEach(t => setTimeout(() => { try { w.postMessage(msg, '*'); } catch (e) { /* closed */ } }, t));
+  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write; fullscreen"></iframe>
+    <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
+  m.el.classList.add('rf-pv-modal');
+  const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(msg, '*'); } catch (e) { /* */ } };
+  f.addEventListener('load', () => { send(); [600, 1500, 3000].forEach(t => setTimeout(send, t)); });
 }
 
 // ---------- DXF (wire frame) → nodes / members ----------
