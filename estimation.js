@@ -244,6 +244,7 @@ async function renderEstimation(B, r, blds) {
         ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
 
         ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ ${L('موافق — جهّز الكوتيشن', 'Approve — prepare the quotation')}</button>` : ''}
+        ${cur && cur.status === 'approved' && canUnapprove() ? `<button class="btn ghost sm" id="ew-unl" title="${L('يرجّع المبنى ده مسودة علشان تعدّل وتحط أوزان جديدة في التسعير', 'Back to draft so you can edit and apply new weights')}">🔓 ${L('فك الاعتماد', 'Unlock')}</button>` : ''}
         ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
@@ -257,6 +258,7 @@ async function renderEstimation(B, r, blds) {
     if (!cur) return;
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
+    if ($('#ew-unl', B)) $('#ew-unl', B).onclick = unapprove;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
     $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ...(typeof rfTab === 'function' ? [['design', L('🏗 تصميم RAFCO-Frame', '🏗 RAFCO-Frame design')]] : []), ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
@@ -554,6 +556,18 @@ async function renderEstimation(B, r, blds) {
     const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: n }); if (error) return fail(error);
     await ensureEstimating(); await logEvent(r, 'ai:salesman', n);
     modal({ title: 'تم تسجيل الطلب', body: `<p>الطلب اتسجل على <b class="ltr">${esc(r.pcode)}</b>. قول للسيلزمان في RAFCO AI: <b>"شغل السيلزمان على ${esc(r.pcode)}"</b> — هيصمم بـ RAFCO-Frame ويرجّع الأوزان والمواصفات هنا كاقتراح تراجعه وتوافق عليه.</p>` });
+  }
+  // ---------- unlock an approved estimation (estimation manager / CEO) ----------
+  async function unapprove() {
+    if (dirty && !(await save(true))) return;
+    const docs = await fetchAll(() => S.sb.from('quote_docs').select('id,rev,released_at,status').eq('rfq_id', r.id).order('rev', { ascending: false })), last = docs[0];
+    const sent = last && last.released_at;
+    if (!(await confirmBox(`${L('فك اعتماد استيميشن', 'Unlock the estimation of')} ${cur.building}؟\n${sent ? L(`الكوتيشن Rev${last.rev} اتبعتت — لما توافق تاني هتطلع ريفيجن جديدة Rev${last.rev + 1}.`, `Quotation Rev${last.rev} was released — approving again makes Rev${last.rev + 1}.`) : last ? L(`الكوتيشن Rev${last.rev} لسه ما اتبعتتش — لما توافق تاني هتتحدث بنفس الريفيجن.`, `Quotation Rev${last.rev} is not released — approving again updates the same revision.`) : ''}`))) return;
+    const { error } = await S.sb.from('estimations').update({ status: 'draft', approved_by: null, approved_at: null, updated_at: new Date().toISOString() }).eq('id', cur.id); if (error) return fail(error);
+    cur.status = 'draft'; delete cur.approved_at;
+    await logEvent(r, 'note', `🔓 ${L('فك اعتماد الاستيميشن', 'Estimation unlocked')} — ${cur.building} — ${myName()}`).catch(() => {});
+    await notify(['sales', 'dept:sales', 'ceo'], `🔓 ${r.pcode} — ${cur.building}: ${L('الاستيميشن اتفك اعتماده للتعديل — الكوتيشن هتتحدث بعد الموافقة تاني', 'estimation unlocked for changes — the quotation is updated after it is approved again')}`, { project_no: r.pcode, kind: 'est' }).catch(() => {});
+    toast(L('اتفك الاعتماد — عدّل وبعدين "موافق — جهّز الكوتيشن"', 'Unlocked — edit, then "Approve — prepare the quotation"')); open(cur);
   }
   // ---------- approve → quotation draft ----------
   async function approve() {

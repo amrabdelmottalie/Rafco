@@ -380,3 +380,6 @@ async function qt3dInject(z, D) {
   z.file('word/document.xml', x); z.file('word/_rels/document.xml.rels', rels);
   const ct = z.file('[Content_Types].xml').asText(); if (!/Extension="png"/i.test(ct)) z.file('[Content_Types].xml', ct.replace('<Types ', '<Types ').replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>'));
 }
+
+// who may unlock an approved estimation: the CEO and the estimation / engineering heads
+function canUnapprove() { return isCEO() || isHead('estimation') || isHead('engineering'); }
