@@ -81,7 +81,16 @@ function rfVis(scope, get) {   // show only what applies
     $$('[data-md]', box).forEach(c => c.onclick = () => { root.dataset.mode = c.dataset.md; R.mode = c.dataset.md; $$('[data-md]', box).forEach(x => x.classList.toggle('on', x === c)); drawB(); drawF(); vis(); });
     $$('[data-rf]', box).forEach(i => i.addEventListener('change', vis));
     drawB(); drawF(); vis();
-    $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))]); };
+    $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))], null, ro ? null : {
+      fields: d => { let n = 0;
+        Object.entries(d.fields || {}).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); if (!i || v == null) return; const sv = String(v);
+          if (i.tagName === 'SELECT' && ![...i.options].some(o => o.value === sv)) i.insertAdjacentHTML('beforeend', `<option>${esc(sv)}</option>`);
+          if (i.value !== sv) { i.value = sv; n++; } });
+        if (Array.isArray(d.buildings)) { blds.splice(0, blds.length, ...d.buildings.map(x => rfClean(x))); n++; drawB(); }
+        if (d.free && Array.isArray(d.free.mems)) { R.free = { ...(R.free || {}), ...d.free, src: L('من المعاينة 3D', 'from the 3D preview') }; n++; drawF(); }
+        vis(); const cur = ctx.est(); if (n) { cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields: rfFields(box), buildings: blds.map(rfClean), free: R.free || null } }; if (cur.status !== 'approved') ctx.markDirty(); } },
+      job: d => { const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields: rfFields(box), buildings: blds.map(rfClean), job: d.id, at: new Date().toISOString() } };
+        if (cur.status !== 'approved') ctx.markDirty(); if (d.status === 'error') $('#rf-run', root).innerHTML = `<div class="ai-box neg">⚠ ${esc(d.error || '')}</div>`; else rfPoll(root, ctx, d.id); } }); };
     if (ro) return;
     // our own "Design" — preview check, buildings / free model, keeps the engine's error help
     const go = $('#rf-go', box); const go2 = go.cloneNode(true); go2.disabled = false; go.replaceWith(go2);
@@ -164,7 +173,7 @@ function rfFixWire(root, ctx, box, R, j, rerun) {
   }; }
 
 // ---------- 3D preview served by the engine ----------
-function rfPreviewOpen(buildings, openings) {
+function rfPreviewOpen(buildings, openings, on) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
   const msg = { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
   const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write; fullscreen"></iframe>
@@ -172,6 +181,14 @@ function rfPreviewOpen(buildings, openings) {
   m.el.classList.add('rf-pv-modal');
   const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(msg, '*'); } catch (e) { /* */ } };
   f.addEventListener('load', () => { send(); [600, 1500, 3000].forEach(t => setTimeout(send, t)); });
+  // N13: what is changed inside the preview comes back to the form (engine sends rafco-frame-fields / -job / -close)
+  let origin = ''; try { origin = new URL(RF_URL()).origin; } catch (e) { /* */ }
+  const lis = ev => { if (ev.source !== f.contentWindow || (origin && ev.origin !== origin)) return; const d = ev.data || {};
+    if (d.type === 'rafco-frame-fields' && on?.fields) on.fields(d);
+    else if (d.type === 'rafco-frame-job' && d.id && on?.job) on.job(d);
+    else if (d.type === 'rafco-frame-close') m.close(); };
+  window.addEventListener('message', lis);
+  const obs = new MutationObserver(() => { if (!document.body.contains(f)) { window.removeEventListener('message', lis); obs.disconnect(); } }); obs.observe(document.body, { childList: true, subtree: true });
 }
 
 // ---------- DXF (wire frame) → nodes / members ----------

@@ -297,7 +297,7 @@ function qt3dEditorHtml(b, ed) {
   return `<div class="qt3d"><b>🧊 ${L('عرض 3D للمبنى — بيتحط في العرض مكان جدول الوصف', '3D view of the building — replaces the description table in the quotation')}</b>
     ${b.img3d ? `<div class="qt3d-img"><img src="${esc(b.img3d)}" alt=""></div>` : `<div class="muted">${L('ارفع أو الصق صورة الـ 3D من RAFCO-Frame (شاشة المعاينة فيها الأبعاد والارتفاعات). من غير صورة، العرض بيطلع بالجدول زي ما هو.', 'Upload or paste the 3D view from RAFCO-Frame (the preview shows the dimensions and heights). Without a picture the quotation keeps the table.')}</div>`}
     ${ed ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><label class="btn ghost sm">📷 ${L('ارفع صورة', 'Upload picture')}<input type="file" id="q3-f" accept="image/*" hidden></label>
-      <button class="btn ghost sm" id="q3-p">📋 ${L('الصق من الكليب بورد', 'Paste from clipboard')}</button>${typeof rfPreviewOpen === 'function' ? `<button class="btn ghost sm" id="q3-rf">🧊 ${L('افتح المعاينة 3D', 'Open the 3D preview')}</button>` : ''}
+      <button class="btn sm" id="q3-auto">🧊 ${L('خد الصورة من RAFCO-Frame', 'Take it from RAFCO-Frame')}</button><button class="btn ghost sm" id="q3-p">📋 ${L('الصق من الكليب بورد', 'Paste from clipboard')}</button>${typeof rfPreviewOpen === 'function' ? `<button class="btn ghost sm" id="q3-rf">🧊 ${L('افتح المعاينة 3D', 'Open the 3D preview')}</button>` : ''}
       ${b.img3d ? `<button class="btn red sm" id="q3-x">✕ ${L('شيل الصورة (يرجع الجدول)', 'Remove (back to the table)')}</button>` : ''}</div>` : ''}</div>`;
 }
 async function qt3dShrink(blob) {
@@ -307,8 +307,22 @@ async function qt3dShrink(blob) {
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.86);
 }
-function qt3dWire(B, b, ed, redraw) {
+// N14: picture of the building from the engine — the job's view3d.png, or POST /render3d with the saved design inputs
+const QT3D_TRIED = new WeakSet();
+async function qt3dFromEngine(b, ests) {
+  if (typeof RF_URL !== 'function') return null;
+  const e = (ests || []).find(x => x.building === b.name) || (ests || []).find(x => x.inputs?._rframe); const R = e?.inputs?._rframe; if (!R?.fields) return null;
+  const ask = async (url, opt) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 20000); try { const r = await fetch(url, { ...opt, signal: c.signal }); if (!r.ok || !/image\//.test(r.headers.get('content-type') || '')) return null; return await r.blob(); } catch (x) { return null; } finally { clearTimeout(t); } };
+  let blob = R.job ? await ask(`${RF_URL()}/jobs/${encodeURIComponent(R.job)}/files/view3d.png`) : null;
+  if (!blob) blob = await ask(`${RF_URL()}/render3d`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: R.fields, options: { ...(R.buildings?.length ? { buildings: R.buildings } : {}) }, view: 'iso', width: 1800, height: 1100 }) });
+  return blob ? qt3dShrink(blob) : null;
+}
+function qt3dWire(B, b, ed, redraw, ests) {
   if (!ed || !b) return;
+  const auto = $('#q3-auto', B); if (auto) auto.onclick = async () => { auto.disabled = true; const im = await qt3dFromEngine(b, ests); auto.disabled = false;
+    if (!im) return toast(L('مش قادر آخد الصورة من RAFCO-Frame — اتأكد إن المحرك شغال ومحدّث، أو ارفع الصورة بإيدك', 'Could not get the picture from RAFCO-Frame — check the engine is running and up to date, or upload it'), true);
+    b.img3d = im; redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame — احفظ المسودة', '3D picture taken from RAFCO-Frame — save the draft')); };
+  if (!b.img3d && !QT3D_TRIED.has(b) && ests?.some(x => x.inputs?._rframe?.fields)) { QT3D_TRIED.add(b); qt3dFromEngine(b, ests).then(im => { if (im && !b.img3d) { b.img3d = im; redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame', '3D picture taken from RAFCO-Frame')); } }); }
   const set = async blob => { try { b.img3d = await qt3dShrink(blob); redraw(); toast(L('اتحطت الصورة — احفظ المسودة', 'Picture set — save the draft')); } catch (e) { fail(e); } };
   const f = $('#q3-f', B); if (f) f.onchange = () => { if (f.files[0]) set(f.files[0]); };
   const p = $('#q3-p', B); if (p) p.onclick = async () => { try { const items = await navigator.clipboard.read(); for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) return set(await it.getType(t)); } toast(L('مفيش صورة في الكليب بورد', 'No picture on the clipboard'), true); } catch (e) { toast(L('مش قادر أقرا الكليب بورد — استخدم "ارفع صورة"', 'Cannot read the clipboard — use "Upload picture"'), true); } };

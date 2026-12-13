@@ -239,7 +239,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     $('#qe-word', B).onclick = () => issue();
     $('#qe-prev', B).onclick = () => quotePreview(D, r);
     if (typeof chkMarks === 'function') chkMarks(D, B, bi, ed, () => draw());
-    if (typeof qt3dWire === 'function') qt3dWire(B, D.buildings[bi], ed, () => draw());
+    if (typeof qt3dWire === 'function') qt3dWire(B, D.buildings[bi], ed, () => draw(), ests);
     const rb = $('#qe-rel', B); if (rb) rb.onclick = () => release();
     const pb = $('#qe-pdf', B); if (pb) pb.onclick = () => downloadPath(doc.pdf_path);
     if (!ed) return;
