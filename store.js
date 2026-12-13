@@ -377,6 +377,21 @@ function printVoucher(h, rows) {
 }
 const PRSTK = { at: 0, rows: [] };
 async function prStockLoad() { if (Date.now() - PRSTK.at < 60000) return; try { PRSTK.rows = (await fetchAll(() => S.sb.from('v_stock').select('*'))).filter(r => nz(r.rafco_balance) > 0); PRSTK.at = Date.now(); } catch (e) { PRSTK.rows = []; } }
+async function poRecvExtras(p, pr, rows, site) {
+      const cat = p.category || pr?.category;
+      if (cat === 'sheeting') {          // sheeting → erection items on site (note 6)
+        const sub = pr?.sub || 'sheeting';
+        const its = rows.map(({ l, q }, i) => ({ project_no: p.project_no, kind: 'sheet', sheet_sub: sub, mark: l.code || `${(SHEET_SUB[sub]?.[0] || 'SHEET').split(' ').map(w => w[0]).join('')}-${(l.sort ?? i) + 1}`, description: l.descr, profile: l.code || null,
+          qty: q, unit: l.unit || 'PCS', weight_kg: l.unit_wt || null, approved: true, location: 'site', received: 'yes', po_line_id: l.id, phase: 1, rev: 0 }));
+        const { error: e2 } = await S.sb.from('fab_items').insert(its); if (e2) throw e2;
+        await logEvent({ pcode: p.project_no }, 'order:installation:received', `${p.po_no}: ${its.length} ${SHEET_SUB[sub]?.[0] || 'sheeting'} ${L('في الموقع', 'on site')}`);
+      }
+      if (['tools', 'equipment'].includes(cat)) {   // tools & equipment → custody, the store keeper hands them to a person
+        const cs = rows.map(({ l, q }) => ({ active: true, condition: 'good', since: today(), name: l.descr || l.code || 'Item', category: cat === 'tools' ? 'tool' : 'equipment', code: l.code || null, qty: q, unit: l.unit || 'pcs', holder_type: 'stock',
+          project_no: p.project_no, location: site ? (p.project_no + ' SITE') : 'RAFCO store', po_id: p.id, value: nz(l.unit_price) || null, notes: p.rent ? L('إيجار', 'Rented') + ' ' + (p.rent_days || '') + ' ' + L('يوم', 'days') + ' — ' + (p.supplier_name || '') : null }));
+        const { data: cr, error: e3 } = await S.sb.from('custody_items').insert(cs).select(); if (e3) throw e3;
+        await S.sb.from('custody_moves').insert((cr || []).map(c => ({ custody_id: c.id, action: 'in', to_name: c.location, project_no: c.project_no, qty: c.qty, notes: p.po_no, by_name: ME().full_name || null }))); }
+}
 async function receivePo(p, lines) {
   const open = lines.filter(l => nz(l.qty) - nz(l.received) > 0), site = p.deliver_to === 'site';
   const { data: pr } = p.pr_id ? await S.sb.from('purchase_requests').select('*').eq('id', p.pr_id).maybeSingle() : { data: null };
@@ -412,21 +427,24 @@ async function receivePo(p, lines) {
       // partial receipt: the PO is "received" only when every line is complete (round 10) — each batch is kept in po_receipts
       const full = lines.every(l => { const r = rows.find(x => x.l.id === l.id); return nz(l.received) + (r ? r.q : 0) >= nz(l.qty) - 1e-9; });
       const patch = full ? { received_at: new Date().toISOString(), received_by_name: ME().full_name || null } : {}; if (dnPath) patch.dn_path = dnPath;
-      const { error } = await S.sb.rpc('store_receive', { p_po_id: p.id, p_moves: ins, p_po_patch: patch, p_receipt: { rcv_date: d, dn_no: dn, dn_path: dnPath, by_name: ME().full_name || null, site, full, mtc_path: mtcPath,
-        lines: rows.map(({ l, q, heat }) => ({ id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit, heat })) } }); if (error) throw error;
-      const cat = p.category || pr?.category;
-      if (cat === 'sheeting') {          // sheeting → erection items on site (note 6)
-        const sub = pr?.sub || 'sheeting';
-        const its = rows.map(({ l, q }, i) => ({ project_no: p.project_no, kind: 'sheet', sheet_sub: sub, mark: l.code || `${(SHEET_SUB[sub]?.[0] || 'SHEET').split(' ').map(w => w[0]).join('')}-${(l.sort ?? i) + 1}`, description: l.descr, profile: l.code || null,
-          qty: q, unit: l.unit || 'PCS', weight_kg: l.unit_wt || null, approved: true, location: 'site', received: 'yes', po_line_id: l.id, phase: 1, rev: 0 }));
-        const { error: e2 } = await S.sb.from('fab_items').insert(its); if (e2) throw e2;
-        await logEvent({ pcode: p.project_no }, 'order:installation:received', `${p.po_no}: ${its.length} ${SHEET_SUB[sub]?.[0] || 'sheeting'} ${L('في الموقع', 'on site')}`);
+      // 2.26 (N32): a factory receipt waits for QC before anything enters the stock; a site receipt is signed by the site receiver
+      const sign = await mySign(); if (!sign) { $('#r-ok', m.el).disabled = false; return; }
+      const receipt = { rcv_date: d, dn_no: dn, dn_path: dnPath, by_name: ME().full_name || null, site, full, mtc_path: mtcPath, lines: rows.map(({ l, q, heat }) => ({ id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit, heat })) };
+      if (!site) {
+        const doc_no = await sdNo('grn');
+        const { error: eg } = await S.sb.from('store_docs').insert({ doc_no, kind: 'grn', project_no: p.project_no, ref_table: 'purchase_orders', ref_id: p.id, status: 'wait_qc', created_by_name: myName(),
+          s1_by: S.user.id, s1_name: myName(), s1_at: new Date().toISOString(), s1_role: 'store',
+          data: { po_no: p.po_no, supplier: sup?.name || p.supplier_name || null, dn, dn_path: dnPath, mtc_path: mtcPath, store, date: d, moves: ins, patch, receipt, cat: p.category || pr?.category || null, sub: pr?.sub || null,
+            lines: rows.map(({ l, q, heat }) => ({ line_id: l.id, code: l.code, descr: l.descr, qty: q, unit: l.unit, heat, unit_wt: l.unit_wt })) } }); if (eg) throw eg;
+        await notify(['qa', 'dept:qa'], `📥 ${doc_no} — ${p.po_no} ${p.project_no || ''}: ${L('استلام من المورد مستني فحص QC قبل ما يدخل المخزن', 'a supplier delivery waits for QC before entering the stock')} (${rows.length} ${L('بند', 'lines')})`, { project_no: p.project_no, kind: 'grnqc' });
+        await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${doc_no} — ${L('اتستلم في المخزن ومستني QC', 'received, waiting for QC')} — DN ${dn}`);
+        m.close(); toast(L('اتسجل الاستلام ✔ — مستني فحص الجودة قبل ما يدخل الرصيد', 'Receipt recorded ✔ — waiting for QC before it enters the stock')); refreshInbox(); openPo(p.id); return;
       }
-      if (['tools', 'equipment'].includes(cat)) {   // tools & equipment → custody, the store keeper hands them to a person
-        const cs = rows.map(({ l, q }) => ({ active: true, condition: 'good', since: today(), name: l.descr || l.code || 'Item', category: cat === 'tools' ? 'tool' : 'equipment', code: l.code || null, qty: q, unit: l.unit || 'pcs', holder_type: 'stock',
-          project_no: p.project_no, location: site ? (p.project_no + ' SITE') : 'RAFCO store', po_id: p.id, value: nz(l.unit_price) || null, notes: p.rent ? L('إيجار', 'Rented') + ' ' + (p.rent_days || '') + ' ' + L('يوم', 'days') + ' — ' + (p.supplier_name || '') : null }));
-        const { data: cr, error: e3 } = await S.sb.from('custody_items').insert(cs).select(); if (e3) throw e3;
-        await S.sb.from('custody_moves').insert((cr || []).map(c => ({ custody_id: c.id, action: 'in', to_name: c.location, project_no: c.project_no, qty: c.qty, notes: p.po_no, by_name: ME().full_name || null }))); }
+      const { error } = await S.sb.rpc('store_receive', { p_po_id: p.id, p_moves: ins, p_po_patch: patch, p_receipt: receipt }); if (error) throw error;
+      await poRecvExtras(p, pr, rows, site);
+      { const doc_no = await sdNo('grn'); await S.sb.from('store_docs').insert({ doc_no, kind: 'grn', project_no: p.project_no, ref_table: 'purchase_orders', ref_id: p.id, status: 'done', created_by_name: myName(),
+          s1_by: S.user.id, s1_name: myName(), s1_at: new Date().toISOString(), s1_role: 'site',
+          data: { po_no: p.po_no, supplier: sup?.name || p.supplier_name || null, dn, dn_path: dnPath, mtc_path: mtcPath, store, date: d, site: true, lines: rows.map(({ l, q, heat }) => ({ line_id: l.id, code: l.code, descr: l.descr, qty: q, acc: q, unit: l.unit, heat, unit_wt: l.unit_wt })) } }).then(() => {}, e => console.warn(e)); }
       await logEvent({ pcode: p.project_no }, 'note', `${p.po_no}: ${full ? L('اتستلم بالكامل', 'fully received') : L('استلام جزئي', 'partial receipt')} — DN ${dn}`);
       m.close(); toast(full ? L('تم الاستلام بالكامل ✔', 'Fully received ✔') : L('استلام جزئي ✔ — أمر الشراء فاضل في الطريق لحد ما يكمل', 'Partial receipt ✔ — the PO stays on the way until complete')); refreshInbox(); openPo(p.id);
     } catch (e) { fail(e); $('#r-ok', m.el).disabled = false; }
@@ -704,7 +722,7 @@ const MAIN_STORE = L('المخزن الرئيسي — رافكو', 'Main store �
 async function saveRemnants(pno, used, fresh) {
   const nid = await lastNest(pno);
   for (const code of used) await S.sb.from('remnants').update({ status: 'used', used_project: pno, used_nest_id: nid, used_at: new Date().toISOString() }).eq('code', code).eq('status', 'in_stock');
-  const rows = fresh.filter(x => x.length_mm > 0.5).map(x => ({ ...x, source_project: pno, source_nest_id: nid, created_by_name: myName() }));
+  const rows = fresh.filter(x => x.length_mm > 0.5).map(x => ({ ...x, status: 'pending_return', source_project: pno, source_nest_id: nid, created_by_name: myName() }));   // 2.26 (N28): in the stock only after production returns them
   if (rows.length) { const { error } = await S.sb.from('remnants').insert(rows); if (error) return fail(error);
     await notify(['storekeeper'], `♻ ${pno}: ${rows.length} ${L('بواقي جديدة من النستنج راجعة لستوك رافكو — اطبع الليبل وعلّمها', 'new nesting remnants back to RAFCO stock — print the labels and mark them')}`, { project_no: pno, kind: 'remnant' }); }
   if (used.length || rows.length) toast(`♻ ${used.length ? used.length + ' ' + L('بواقي اتستخدمت', 'remnants used') : ''} ${rows.length ? rows.length + ' ' + L('بواقي جديدة اتسجلت', 'new remnants recorded') : ''}`);

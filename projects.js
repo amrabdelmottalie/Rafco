@@ -842,12 +842,15 @@ function quotePayRows(D, cv) {
       out.push({ description: desc.slice(0, 160), pct, amount: cv ? Math.round(cv * pct) / 100 : null, event: ev(part) }); } }
   return out;
 }
+// 2.26 (N25): contract type, required when the contract is submitted; shown highlighted to project management
+const CT_TYPES = [['lump', 'Lump Sum (مقطوعية)', 'Lump Sum'], ['ton', 'Per Ton (بالطن)', 'Per Ton'], ['m2', 'Per m² (بالمتر المسطح)', 'Per m²']];
 function submitContract(r) {
   let rows = [], src = 'manual';
   const m = modal({ wide: true, title: L('رفع العقد للاعتماد — ', 'Contract for approval — ') + r.pcode, body: `<div class="form-grid">
       <div class="field"><label>${L('قيمة العقد SAR (شامل الضريبة) *', 'Contract value SAR (incl. VAT) *')}</label><input id="ct-v" class="ltr" value="${esc(r.doc_total ? Math.round(r.doc_total * 1.15 * 100) / 100 : '')}"></div>
       <div class="field"><label>${L('رقم أمر الشراء / العقد', 'PO / contract no.')}</label><input id="ct-po" class="ltr"></div>
       <div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="ct-d" value="${today()}"></div>
+      <div class="field"><label>${L('نوع العقد *', 'Contract type *')}</label><select id="ct-t"><option value="">—</option>${CT_TYPES.map(([k, a2, e2]) => `<option value="${k}">${L(a2, e2)}</option>`).join('')}</select></div>
       <div class="field span2"><label>${L('ملف العقد / PO *', 'Contract / PO file *')}</label><input type="file" id="ct-f" multiple></div>
       <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="ct-n"></div></div>
     <h3 class="sec">💰 ${L('جدول الدفعات (إجباري)', 'Payment schedule (required)')}</h3>
@@ -892,13 +895,14 @@ function submitContract(r) {
   $('#ct-ok', m.el).onclick = async () => {
     const v = cv(), fs = [...$('#ct-f', m.el).files], tp = rows.reduce((a, x) => a + nz(x.pct), 0);
     if (!TEST_MODE() && (!v || !fs.length)) return toast(L('القيمة وملف العقد مطلوبين', 'Value and file are required'), true);
+    if (!$('#ct-t', m.el).value) return toast(L('اختار نوع العقد: Lump Sum / Per Ton / Per m²', 'Choose the contract type'), true);
     if (!rows.length) return toast(L('جدول الدفعات إجباري', 'The payment schedule is required'), true);
     if (rows.some(x => !nz(x.pct) && !nz(x.amount))) return toast(L('كل دفعة لازم ليها نسبة أو قيمة', 'Every payment needs a % or an amount'), true);
     if (Math.abs(tp - 100) > 0.5 && !(TEST_MODE() && await confirmBox(`${L('مجموع النسب', 'Total %')} = ${fmt(tp, 1)}% — ${L('تيست: تكمل برضه؟', 'test: continue?')}`))) return toast(`${L('مجموع النسب لازم يبقى 100% — دلوقتي', 'The total must be 100 % — now')} ${fmt(tp, 1)}%`, true);
     $('#ct-ok', m.el).disabled = true;
     try {
       const paths = fs.length ? await uploadFiles(r.pcode, 'contract', fs) : [null];
-      const { error } = await S.sb.from('contracts').insert({ rfq_id: r.id, pcode: r.pcode, value: v, po_no: $('#ct-po', m.el).value.trim() || null, po_date: $('#ct-d', m.el).value || null, file_path: paths[0], notes: $('#ct-n', m.el).value.trim() || null, schedule_status: 'confirmed' });
+      const { error } = await S.sb.from('contracts').insert({ rfq_id: r.id, pcode: r.pcode, value: v, po_no: $('#ct-po', m.el).value.trim() || null, po_date: $('#ct-d', m.el).value || null, file_path: paths[0], notes: $('#ct-n', m.el).value.trim() || null, schedule_status: 'confirmed', contract_type: $('#ct-t', m.el).value });
       if (error) throw error;
       await S.sb.from('pay_schedule').delete().eq('project_no', r.pcode).eq('status', 'waiting');   // a re-submitted contract replaces the old schedule
       const { error: e2 } = await S.sb.from('pay_schedule').insert(rows.map((x, i) => ({ project_no: r.pcode, seq: i + 1, description: x.description || null, pct: x.pct, amount: x.amount ?? (v && x.pct ? Math.round(v * x.pct) / 100 : null), event: x.event, status: 'waiting', source: src, confirmed_by_name: myName() })));
@@ -992,7 +996,7 @@ async function projGate(pno) { if (!pno) return null; const os = await fetchAll(
     if (o.dept === 'fabrication' && o.val === 'yes' && QC_PREV[o.stage]) { const bad = o.items.filter(i => qcBlocked(i, o.stage));
       if (bad.length) { toast(`${bad.length} ${L('قطعة مستنية QC OK على المرحلة اللي قبلها', 'pieces are waiting for QC OK on the previous stage')}: ${bad.slice(0, 5).map(i => i.mark + '-' + (i.piece_no || 1)).join('، ')}`, true); return false; } }
     const r = await base(o);
-    if (r && o.dept === 'fabrication' && o.val === 'yes') await notify(['qa', 'dept:qa'], `🔍 ${o.pno}: ${o.items.length} ${L('قطعة خلصت', 'pieces finished')} ${STAGE_LBL(o.stage === 'cut' ? 'cut' : o.stage)} — ${L('مستنية QC', 'waiting for QC')}`, { project_no: o.pno, kind: 'qa' });
+    // 2.26: the QA notice (with the marks) is sent by r19.js for every finish path
     return r; }; }
 { const base = issueOrder; issueOrder = function (p, stage) { const r = base(p, stage); if (stage !== 'installation') return r;
     try { const box = lastModal().bg; if (!box) return r;

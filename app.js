@@ -68,7 +68,8 @@ function errText(e) {
   if (/Failed to fetch|NetworkError|network request failed|Load failed|ERR_INTERNET|ERR_NETWORK|timeout|timed out/i.test(m)) return T('النت فاصل أو بطيء — اتأكد من الاتصال وجرّب تاني', 'No or slow internet — check the connection and try again');
   if (/non-2xx|Edge Function/i.test(m)) return T('السيرفر ما ردّش صح — جرّب تاني بعد شوية', 'The server did not answer properly — try again shortly');
   if (/duplicate key|unique constraint|23505/i.test(m)) return T('الرقم أو البيان ده متسجل قبل كده', 'This number or record already exists');
-  if (/row-level security|permission denied|42501|not allowed/i.test(m)) return T('مالكش صلاحية تعمل الحركة دي', 'You do not have permission for this');
+  if (/row-level security|permission denied|42501|not allowed/i.test(m)) { const tb = (m.match(/(?:for table|relation|table) "?([a-z_0-9]+)"?/i) || [])[1];   // 2.26: name the table, so the failing step is known
+    return T('مالكش صلاحية تعمل الحركة دي', 'You do not have permission for this') + (tb ? ` (${tb})` : ''); }
   if (/JWT expired|invalid JWT|refresh token|not authenticated/i.test(m)) return T('الجلسة خلصت — اقفل البرنامج وافتحه تاني', 'Your session expired — close and reopen the app');
   if (/violates foreign key|23503/i.test(m)) return T('البيان ده مرتبط بحاجات تانية ومينفعش يتغير/يتمسح', 'This record is linked to other data and cannot be changed/deleted');
   if (/violates not-null|23502/i.test(m)) return T('فيه خانة مطلوبة فاضية', 'A required field is empty');

@@ -467,11 +467,11 @@ async function subReview(poId) {
   const ls = await fetchAll(() => S.sb.from('po_lines').select('*').eq('po_id', poId).eq('sub_status', 'pending'));
   if (!ls.length) return toast(L('مفيش تبديل مستني', 'No substitution waiting'));
   const m = modal({ wide: true, title: `⇄ ${p.po_no} — ${p.pr_no || ''} — ${L('تبديل أصناف', 'Substituted items')}`, body: `<p>${esc(p.supplier_name || '')} — <span class="ltr">${esc(p.project_no || '')}</span> ${esc(pname(p.project_no))}</p>
-    <table class="lines"><thead><tr><th>${L('الأصلي', 'Original')}</th><th>${L('البديل', 'Substitute')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('السبب', 'Reason')}</th><th>${L('طلبه', 'By')}</th><th></th></tr></thead><tbody>
-    ${ls.map(l => `<tr><td class="ltr">${esc(l.sub_from || '')}</td><td class="ltr"><b>${esc(l.descr || '')}</b></td><td class="num">${fmt(l.qty)} ${esc(l.unit || '')}</td><td>${esc(l.sub_reason || '')}</td><td>${esc(l.sub_by_name || '')}</td>
+    <table class="lines"><thead><tr><th>${L('طلب الشراء (الأصلي)', 'Purchase request (original)')}</th><th>${L('أمر الشراء (بعد تعديل المشتريات)', 'Purchase order (after procurement)')}</th><th>${L('اللي اتغير', 'What changed')}</th><th>${L('السبب', 'Reason')}</th><th>${L('طلبه', 'By')}</th><th></th></tr></thead><tbody>
+    ${ls.map(l => `<tr><td class="ltr">${esc(l.sub_from || '')}${l.pr_snap?.qty != null ? `<div class="muted num">${fmt(l.pr_snap.qty)} ${esc(l.pr_snap.unit || '')}</div>` : ''}</td><td class="ltr"><b>${esc(l.descr || '')}</b><div class="num">${fmt(l.qty)} ${esc(l.unit || '')}</div></td><td>${poDiffHtml(l)}</td><td>${esc(l.sub_reason || '')}</td><td>${esc(l.sub_by_name || '')}</td>
       <td style="white-space:nowrap"><button class="btn green sm" data-ok="${l.id}">✔ Approve</button> <button class="btn red sm" data-no="${l.id}">✖ Reject</button></td></tr>`).join('')}</tbody></table>`, foot: '' });
   const act = async (id, ok) => { const l = ls.find(x => x.id === id); const note = ok ? '' : await prompt2(L('سبب الرفض / تعليق', 'Reason / comment'), ''); if (!ok && !note) return;
-    const patch = ok ? { sub_status: 'approved', sub_note: null, sub_dec_by: myName() } : { sub_status: 'rejected', sub_note: note, sub_dec_by: myName(), descr: l.sub_from };
+    const patch = ok ? { sub_status: 'approved', sub_note: null, sub_dec_by: myName() } : { sub_status: 'rejected', sub_note: note, sub_dec_by: myName(), descr: l.sub_from, ...(l.pr_snap ? { code: l.pr_snap.code ?? l.code, ...(l.pr_snap.qty != null ? { qty: l.pr_snap.qty } : {}), ...(l.pr_snap.unit ? { unit: l.pr_snap.unit } : {}) } : {}) };
     const { error } = await S.sb.from('po_lines').update(patch).eq('id', id); if (error) return fail(error);
     await logEvent({ pcode: p.project_no }, 'note', `⇄ ${p.po_no}: ${l.sub_from} → ${l.descr} — ${ok ? L('موافقة مدير المشروع', 'approved by the PM') : L('رفض مدير المشروع', 'rejected by the PM') + ': ' + note} (${myName()})`);
     await notify(['procurement', 'dept:procurement'], `⇄ ${p.po_no}: ${l.sub_from} → ${l.descr} — ${ok ? '✔ ' + L('مدير المشروع وافق', 'PM approved') : '✖ ' + L('مدير المشروع رفض — رجع للصنف الأصلي أو دوّر على بديل تاني', 'PM rejected — back to the original or find another substitute') + ': ' + note}`, { project_no: p.project_no, kind: 'po', ref: p.id });
@@ -525,3 +525,11 @@ PR_COLS.subcontract = [['item', 'Scope of work'], ['spec', 'Details'], ['unit', 
     const free = cat === 'subcontract' || (!['fasteners', 'plates', 'hot_rolled', 'sheeting'].includes(cat) && (PR_COLS[cat] || []).some(c => c[0] === 'item'));
     if (free) return { code: '', descr: [l.item, l.spec].filter(Boolean).join(' — '), unit_wt: null };
     return base(cat, l, P, sub); }; }
+
+// 2.26 (N33): the fields procurement changed against the PR line, highlighted, with the weight difference
+function poDiffHtml(l) { const o = l.pr_snap; if (!o) return `<span class="muted">${esc(l.sub_from || '')} → ${esc(l.descr || '')}</span>`;
+  const F = [['descr', L('الوصف', 'Description')], ['code', L('الكود', 'Code')], ['type', L('النوع', 'Type')], ['grade', L('الرتبة', 'Grade')], ['thk', L('التخانة', 'Thk')], ['size', L('المقاس', 'Size')], ['length', L('الطول', 'Length')], ['qty', L('الكمية', 'Qty')], ['unit', L('الوحدة', 'Unit')]];
+  const sv = v => v == null || v === '' ? '—' : String(v), rows = F.filter(([k]) => o[k] !== undefined && sv(o[k]).toLowerCase() !== sv(l[k]).toLowerCase());
+  const kg = (q, w) => nz(q) * nz(w), dw = l.unit_wt || o.unit_wt ? kg(l.qty, l.unit_wt) - kg(o.qty, o.unit_wt) : 0;
+  return (rows.map(([k, t]) => `<div>${t}: <span class="ltr">${esc(sv(o[k]))}</span> → <b class="ltr" style="background:#fef3c7;padding:0 4px;border-radius:4px">${esc(sv(l[k]))}</b></div>`).join('') || `<span class="muted">${L('مفيش فرق في البيانات', 'No data difference')}</span>`)
+    + (Math.abs(dw) > 0.05 ? `<div class="${dw > 0 ? 'neg' : ''}">${L('فرق الوزن', 'Weight diff')}: <b class="num">${dw > 0 ? '+' : ''}${fmt(dw, 1)} kg</b></div>` : ''); }

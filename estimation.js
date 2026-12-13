@@ -362,7 +362,9 @@ async function renderEstimation(B, r, blds) {
   // round 12: native pricing screens (no Excel grid) — the same PRICING cells, shown as cards with icons
   function drawPricing() {
     const sh = 'PRICING', IN = EST_INPUTS.PRICING, dvs = EST_TEMPLATE.dv.PRICING || {};
+    const OVR = new Set(['B45', 'B46']);   // cladding price per m²: automatic from the cladding type, can be typed over (↺ back to automatic)
     const cell = (a1, k) => { const v = eng.get(sh, a1);
+      if (OVR.has(a1) && ed) { const on = (cur.inputs || {})[sh + '!' + a1] != null; return `<input data-a="${a1}" class="num ${on ? 'ed' : ''}" value="${esc(v == null ? '' : Math.round(Number(v) * 100) / 100)}" title="${L('سعر المتر — بيتحسب من نوع التغطية، وتقدر تكتب سعرك', 'Price per m² — from the cladding type, or type your own')}">${on ? ` <span class="link" data-rst="${a1}" title="${L('رجّع السعر الأوتوماتيك', 'Back to the automatic price')}">↺</span>` : ''}`; }
       if (!IN.has(a1)) return `<b class="pv" data-v="${a1}">${fmtv(v)}</b>`;
       const dv = dvs[a1]; if (dv) { const o = eng.list(dv.sheet, dv.range); const vs = v == null ? '' : String(v);
         return `<select data-a="${a1}" ${ed ? '' : 'disabled'}><option value=""></option>${o.concat(vs && !o.includes(vs) ? [vs] : []).map(x => `<option ${x === vs ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`; }
@@ -399,6 +401,8 @@ async function renderEstimation(B, r, blds) {
       </div>`;
     $('#pr-all', B).onchange = e => { S._prAll = e.target.checked; drawPricing(); const rs = $('.est-sum', B); if (!rs) $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`); };
     wireInputs(sh);
+    ['B45', 'B46'].forEach(a1 => { const i = $(`[data-a="${a1}"]`, B); if (i) i.addEventListener('change', () => setTimeout(() => { view = 'pricing'; draw(); }, 0)); });
+    $$('[data-rst]', B).forEach(x => x.onclick = () => { const I2 = { ...(cur.inputs || {}) }; delete I2['PRICING!' + x.dataset.rst]; cur.inputs = I2; eng = Est.create({ ...defaults, ...I2 }); markDirty(); draw(); });
   }
   // 2.17: changes not saved yet are kept on this computer, so a closed window or a cut connection loses nothing
   const estKey = id => 'est_draft_' + id;

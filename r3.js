@@ -85,6 +85,7 @@ async function printPages(inner, name, opt = {}) {
   await waitImgs($('#print-area'));
   document.body.classList.remove('printing-quote', 'printing-lh');
   document.documentElement.classList.add('printing-pg');
+  if (opt.bytes) return window.desktop.pdfBytes();   // 1.6.0 shell: the PDF as bytes (uploaded by the app)
   if (opt.print) return window.desktop.print();
   const r = await window.desktop.pdf(String(name).replace(/[\\/:*?"<>|]+/g, '_'));
   if (r) toast(L('تم حفظ PDF', 'PDF saved'));

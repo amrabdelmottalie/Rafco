@@ -247,12 +247,24 @@ function rniModal(list) {
 async function nzProjectFiles(pno) {
   const jobs = await fetchAll(() => S.sb.from('eng_jobs').select('id,stage,phase,rev').eq('project_no', pno).eq('stage', 'detailing')).catch(() => []);
   let fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', pno)).catch(() => []);
-  fs = fs.filter(f => /\.(dxf|zip|rar)$/i.test(f.name || '') || (/\.(xlsx|xls|csv)$/i.test(f.name || '') && /part/i.test(f.name || '')));
+  const isB = f => /_NEST_BUNDLE\.zip$/i.test(String(f.name || ''));
+  const bundles = fs.filter(isB).sort((a, b) => a.id - b.id);
+  fs = fs.filter(f => !isB(f) && (/\.(dxf|zip|rar)$/i.test(f.name || '') || (/\.(xlsx|xls|csv)$/i.test(f.name || '') && /part/i.test(f.name || ''))));
   const det = new Set(jobs.map(j => j.id)), fromDet = fs.filter(f => det.has(f.job_id)); if (fromDet.length) fs = fromDet;
   // newest revision of each file name only
   const by = new Map(); fs.sort((a, b) => a.id - b.id).forEach(f => by.set(String(f.name).split('/').pop().toLowerCase(), f));
   const all = [...by.values()], dxf = all.filter(f => /\.dxf$/i.test(f.name)), arc = all.filter(f => /\.(zip|rar)$/i.test(f.name)), pl = all.filter(f => /\.(xlsx|xls|csv)$/i.test(f.name));
-  return { dxf, arc, pl };
+  // 2.26 (N24): one zip of all the files, made the first time and reused while no newer file is uploaded
+  const newest = Math.max(0, ...all.map(f => f.id)), bundle = bundles.length && bundles[bundles.length - 1].id > newest ? bundles[bundles.length - 1] : null;
+  return { dxf, arc, pl, bundle };
+}
+// several downloads at once, each with a time limit and one retry; failed files are reported, not fatal
+async function nzFetchAll(rows, onProg, n = 8) {
+  const out = new Array(rows.length), bad = []; let i = 0, done = 0;
+  const one = async f => { for (let t = 0; t < 2; t++) { try { return await Promise.race([fileBlob(f), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 60000))]); } catch (e) { if (t) throw e; } } };
+  await Promise.all(Array.from({ length: Math.min(n, rows.length) }, async () => { while (i < rows.length) { const k = i++;
+      try { out[k] = await one(rows[k]); } catch (e) { bad.push(String(rows[k].name).split('/').pop()); } onProg?.(++done, rows.length); } }));
+  return { blobs: out, bad };
 }
 { const base = nestZipUI; nestZipUI = async function (el) {
     await base(el);
@@ -271,14 +283,20 @@ async function nzProjectFiles(pno) {
       if (go.dataset.auto === '1') { delete go.dataset.auto; return; }
       if (zin.files[0] || !auto || !(auto.dxf.length + auto.arc.length)) return;
       ev.stopImmediatePropagation(); ev.preventDefault(); go.disabled = true; const R = $('#nz-r', el); R.innerHTML = `<div class="muted">${L('بنزّل ملفات المشروع…', 'Downloading the project files…')}</div>`;
-      try { let file;
-        if (!auto.dxf.length && auto.arc.length === 1) { const b = await fileBlob(auto.arc[0]); file = new File([b], auto.arc[0].name.split('/').pop()); }
+      try { let file; const prog = (a, b) => { R.innerHTML = `<div class="muted">${L('بنزّل ملفات المشروع…', 'Downloading the project files…')} <b class="num">${a}</b> / <b class="num">${b}</b></div>`; };
+        if (auto.bundle) { prog(0, 1); file = new File([await fileBlob(auto.bundle)], `${sel.value}_project_files.zip`); prog(1, 1); }
+        else if (!auto.dxf.length && auto.arc.length === 1) { const b = await fileBlob(auto.arc[0]); file = new File([b], auto.arc[0].name.split('/').pop()); }
         else { await loadScript('pizzip.min.js'); const z = new PizZip();
-          for (const f of auto.dxf) z.file(f.name.split('/').pop(), new Uint8Array(await (await fileBlob(f)).arrayBuffer()));
-          for (const f of auto.arc) { const b = await fileBlob(f); try { for (const e of await unpackBytes(f.name, new Uint8Array(await b.arrayBuffer()))) if (/\.(dxf|xlsx|xls|csv)$/i.test(e.name)) z.file(stemOf(e.name) + e.name.slice(e.name.lastIndexOf('.')), e.bytes); } catch (x) { console.warn(x); } }
-          file = new File([z.generate({ type: 'uint8array' })], `${sel.value}_project_files.zip`); }
+          const { blobs, bad } = await nzFetchAll(auto.dxf.concat(auto.arc, auto.pl.slice(-1)), prog);
+          for (const [k, f] of auto.dxf.entries()) if (blobs[k]) z.file(f.name.split('/').pop(), new Uint8Array(await blobs[k].arrayBuffer()));
+          for (const [k, f] of auto.arc.entries()) { const b = blobs[auto.dxf.length + k]; if (!b) continue; try { for (const e of await unpackBytes(f.name, new Uint8Array(await b.arrayBuffer()))) if (/\.(dxf|xlsx|xls|csv)$/i.test(e.name)) z.file(stemOf(e.name) + e.name.slice(e.name.lastIndexOf('.')), e.bytes); } catch (x) { console.warn(x); } }
+          const plb = auto.pl.length ? blobs[auto.dxf.length + auto.arc.length] : null; if (plb) z.file(auto.pl[auto.pl.length - 1].name.split('/').pop(), new Uint8Array(await plb.arrayBuffer()));
+          file = new File([z.generate({ type: 'uint8array' })], `${sel.value}_project_files.zip`);
+          if (bad.length) toast(`${bad.length} ${L('ملف ما نزلش', 'files could not be downloaded')}: ${bad.slice(0, 8).join('، ')}${bad.length > 8 ? ' …' : ''}`, true);
+          // save the bundle on the project, so the next nesting downloads one file (only when every file came down)
+          else attachFiles(sel.value, 'detailing', [new File([file], `${sel.value}_NEST_BUNDLE.zip`, { type: 'application/zip' })]).catch(e => console.warn(e)); }
         const dt = new DataTransfer(); dt.items.add(file); zin.files = dt.files;
-        if (pin && !pin.files[0] && auto.pl.length) { const f = auto.pl[auto.pl.length - 1], b = await fileBlob(f); const d2 = new DataTransfer(); d2.items.add(new File([b], f.name.split('/').pop())); pin.files = d2.files; }
+        if (pin && !pin.files[0] && auto.pl.length && !auto.bundle) { const f = auto.pl[auto.pl.length - 1], b = await fileBlob(f); const d2 = new DataTransfer(); d2.items.add(new File([b], f.name.split('/').pop())); pin.files = d2.files; }
         go.disabled = false; go.dataset.auto = '1'; go.click();
       } catch (e) { go.disabled = false; R.innerHTML = ''; fail(e); } }, true);
   }; }
@@ -295,6 +313,7 @@ const QT3D_GROUPS = [
 const QT3D_UNIT = { dead_load: ' kN/m²', collateral: ' kN/m²', live_load: ' kN/m²', wind: ' m/sec' };
 function qt3dEditorHtml(b, ed) {
   return `<div class="qt3d"><b>🧊 ${L('عرض 3D للمبنى — بيتحط في العرض مكان جدول الوصف', '3D view of the building — replaces the description table in the quotation')}</b>
+    ${b.page3 ? `<div class="muted" style="margin:4px 0">📄 ${L('صفحة 3 من RAFCO-Frame (منظور + قطاع عرضي + قطاع طولي) — هتتحط في العرض', 'Page 3 from RAFCO-Frame (3D + cross + longitudinal sections) — goes into the quotation')} <img src="${esc(b.page3)}" alt="" style="height:70px;vertical-align:middle;border:1px solid #ddd"></div>` : ''}
     ${b.img3d ? `<div class="qt3d-img"><img src="${esc(b.img3d)}" alt=""></div>` : `<div class="muted">${L('ارفع أو الصق صورة الـ 3D من RAFCO-Frame (شاشة المعاينة فيها الأبعاد والارتفاعات). من غير صورة، العرض بيطلع بالجدول زي ما هو.', 'Upload or paste the 3D view from RAFCO-Frame (the preview shows the dimensions and heights). Without a picture the quotation keeps the table.')}</div>`}
     ${ed ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><label class="btn ghost sm">📷 ${L('ارفع صورة', 'Upload picture')}<input type="file" id="q3-f" accept="image/*" hidden></label>
       <button class="btn sm" id="q3-auto">🧊 ${L('خد الصورة من RAFCO-Frame', 'Take it from RAFCO-Frame')}</button><button class="btn ghost sm" id="q3-p">📋 ${L('الصق من الكليب بورد', 'Paste from clipboard')}</button>${typeof rfPreviewOpen === 'function' ? `<button class="btn ghost sm" id="q3-rf">🧊 ${L('افتح المعاينة 3D', 'Open the 3D preview')}</button>` : ''}
@@ -317,23 +336,35 @@ async function qt3dFromEngine(b, ests) {
   if (!blob) blob = await ask(`${RF_URL()}/render3d`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: R.fields, options: { ...(R.buildings?.length ? { buildings: R.buildings } : {}) }, view: 'iso', width: 1800, height: 1100 }) });
   return blob ? qt3dShrink(blob) : null;
 }
+// 2.26 (engine 0.9.6): the ready A4 page-3 picture (3D view + cross + longitudinal sections) — the job's quote_page3.png or /render3d view "page3"
+async function qt3dPage3FromEngine(b, ests) {
+  if (typeof RF_URL !== 'function') return null;
+  const e = (ests || []).find(x => x.building === b.name) || (ests || []).find(x => x.inputs?._rframe); const R = e?.inputs?._rframe; if (!R?.fields) return null;
+  const ask = async (url, opt) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 30000); try { const r = await fetch(url, { ...opt, signal: c.signal }); if (!r.ok || !/image\//.test(r.headers.get('content-type') || '')) return null; return await r.blob(); } catch (x) { return null; } finally { clearTimeout(t); } };
+  let blob = R.job ? await ask(`${RF_URL()}/jobs/${encodeURIComponent(R.job)}/files/quote_page3.png`) : null;
+  if (!blob) blob = await ask(`${RF_URL()}/render3d`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: R.fields, options: { ...(R.buildings?.length ? { buildings: R.buildings } : {}) }, view: 'page3' }) });
+  if (!blob) return null;
+  return await new Promise((res, rej) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 1654 / i.naturalWidth); c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.88)); }; i.onerror = rej;
+    const fr = new FileReader(); fr.onload = () => { i.src = fr.result; }; fr.onerror = rej; fr.readAsDataURL(blob); }).catch(() => null);
+}
 function qt3dWire(B, b, ed, redraw, ests) {
   if (!ed || !b) return;
   const auto = $('#q3-auto', B); if (auto) auto.onclick = async () => { auto.disabled = true; const im = await qt3dFromEngine(b, ests); auto.disabled = false;
     if (!im) return toast(L('مش قادر آخد الصورة من RAFCO-Frame — اتأكد إن المحرك شغال ومحدّث، أو ارفع الصورة بإيدك', 'Could not get the picture from RAFCO-Frame — check the engine is running and up to date, or upload it'), true);
-    b.img3d = im; redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame — احفظ المسودة', '3D picture taken from RAFCO-Frame — save the draft')); };
-  if (!b.img3d && !QT3D_TRIED.has(b) && ests?.some(x => x.inputs?._rframe?.fields)) { QT3D_TRIED.add(b); qt3dFromEngine(b, ests).then(im => { if (im && !b.img3d) { b.img3d = im; redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame', '3D picture taken from RAFCO-Frame')); } }); }
+    b.img3d = im; qt3dPage3FromEngine(b, ests).then(p3 => { if (p3) { b.page3 = p3; redraw(); } }); redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame — احفظ المسودة', '3D picture taken from RAFCO-Frame — save the draft')); };
+  if (!b.img3d && !QT3D_TRIED.has(b) && ests?.some(x => x.inputs?._rframe?.fields)) { QT3D_TRIED.add(b); qt3dPage3FromEngine(b, ests).then(p3 => { if (p3 && !b.page3) { b.page3 = p3; redraw(); } }); qt3dFromEngine(b, ests).then(im => { if (im && !b.img3d) { b.img3d = im; redraw(); toast(L('اتحطت صورة الـ 3D من RAFCO-Frame', '3D picture taken from RAFCO-Frame')); } }); }
   const set = async blob => { try { b.img3d = await qt3dShrink(blob); redraw(); toast(L('اتحطت الصورة — احفظ المسودة', 'Picture set — save the draft')); } catch (e) { fail(e); } };
   const f = $('#q3-f', B); if (f) f.onchange = () => { if (f.files[0]) set(f.files[0]); };
   const p = $('#q3-p', B); if (p) p.onclick = async () => { try { const items = await navigator.clipboard.read(); for (const it of items) { const t = it.types.find(x => x.startsWith('image/')); if (t) return set(await it.getType(t)); } toast(L('مفيش صورة في الكليب بورد', 'No picture on the clipboard'), true); } catch (e) { toast(L('مش قادر أقرا الكليب بورد — استخدم "ارفع صورة"', 'Cannot read the clipboard — use "Upload picture"'), true); } };
-  const x = $('#q3-x', B); if (x) x.onclick = () => { delete b.img3d; redraw(); };
+  const x = $('#q3-x', B); if (x) x.onclick = () => { delete b.img3d; delete b.page3; redraw(); };
   const r = $('#q3-rf', B); if (r) r.onclick = () => rfPreviewOpen([{ span: String(b.width || '').replace(/[^\d.]/g, '') / 1000 || '', length: String(b.length || '').replace(/[^\d.]/g, '') / 1000 || '', eave: String(b.eave_height || '').replace(/[^\d.]/g, '') / 1000 || '', slope: b.roof_slope || '' }]);
 }
 // the picture + the schedule → one PNG (A4 content width)
-async function qt3dCard(b) {
+async function qt3dCard(b, part) {   // part: 'pic' (title + full-width picture) | 'sched' (the schedule) | undefined (both)
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = b.img3d; });
   const W = 1600, pad = 24, c = document.createElement('canvas'), g = c.getContext('2d');
-  const ih = Math.min(820, Math.round(img.naturalHeight * (W - 2 * pad) / img.naturalWidth)), iw = Math.round(img.naturalWidth * ih / img.naturalHeight);
+  const ih = part === 'sched' ? 0 : part === 'pic' ? Math.min(Math.round((W - 2 * pad) * 1.3), Math.round(img.naturalHeight * (W - 2 * pad) / img.naturalWidth)) : Math.min(820, Math.round(img.naturalHeight * (W - 2 * pad) / img.naturalWidth)), iw = ih ? Math.round(img.naturalWidth * ih / img.naturalHeight) : 0;
   const QL = Object.fromEntries(QB_FIELDS.filter(x => x[0] !== '§').map(x => [x[0], x[1]]));
   const v = k => String(b[k] ?? '').trim(), unit = k => v(k) + (QT3D_UNIT[k] && /^[\d.,\s]+$/.test(v(k)) ? QT3D_UNIT[k] : '');
   const wall = w => [v(w + '_len') && 'L ' + v(w + '_len'), v(w + '_h') && 'H ' + v(w + '_h'), v(w + '_desc')].filter(Boolean).join(' — ');
@@ -346,11 +377,11 @@ async function qt3dCard(b) {
   const wrap = (txt, w) => { const out = []; for (const para of String(txt).split('\n')) { let line = ''; for (const word of para.split(' ')) { const t = line ? line + ' ' + word : word; if (g.measureText(t).width > w && line) { out.push(line); line = word; } else line = t; } out.push(line); } return out; };
   const blocks = groups.map(([t, rows]) => { const r2 = rows.map(([k, v]) => [k, wrap(v, colW * 0.55 - 12)]); return { t, rows: r2, h: 44 + r2.reduce((a, r) => a + r[1].length * lh + 6, 0) }; });
   const cols = [[], []], hc = [0, 0]; blocks.forEach(bk => { const i = hc[0] <= hc[1] ? 0 : 1; cols[i].push(bk); hc[i] += bk.h + 16; });
-  const H = pad + 56 + ih + 20 + Math.max(hc[0], hc[1]) + pad;
+  const top = part === 'sched' ? pad : pad + 56 + ih + 20, H = part === 'pic' ? pad + 56 + ih + pad : top + Math.max(hc[0], hc[1]) + pad;
   c.width = W; c.height = H; g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
-  g.fillStyle = '#c8102e'; g.fillRect(pad, pad, W - 2 * pad, 50); g.fillStyle = '#fff'; g.font = 'bold 28px Arial'; g.textBaseline = 'middle'; g.fillText(`Building Description — ${b.name || ''}`, pad + 16, pad + 25);
-  g.drawImage(img, Math.round((W - iw) / 2), pad + 56, iw, ih); g.strokeStyle = '#d0d5dd'; g.lineWidth = 2; g.strokeRect(pad, pad + 56, W - 2 * pad, ih);
-  cols.forEach((col, ci) => { let y = pad + 56 + ih + 20; const x0 = pad + ci * (colW + 16);
+  if (part !== 'sched') { g.fillStyle = '#c8102e'; g.fillRect(pad, pad, W - 2 * pad, 50); g.fillStyle = '#fff'; g.font = 'bold 28px Arial'; g.textBaseline = 'middle'; g.fillText(`Building Description — ${b.name || ''}`, pad + 16, pad + 25);
+  g.drawImage(img, Math.round((W - iw) / 2), pad + 56, iw, ih); g.strokeStyle = '#d0d5dd'; g.lineWidth = 2; g.strokeRect(pad, pad + 56, W - 2 * pad, ih); }
+  if (part !== 'pic') cols.forEach((col, ci) => { let y = top; const x0 = pad + ci * (colW + 16);
     col.forEach(bk => { g.fillStyle = '#1f3864'; g.fillRect(x0, y, colW, 38); g.fillStyle = '#fff'; g.font = 'bold 24px Arial'; g.fillText(bk.t, x0 + 12, y + 19); y += 44;
       bk.rows.forEach(([k, lines], ri) => { const h = lines.length * lh + 6; g.fillStyle = ri % 2 ? '#f5f7fa' : '#fff'; g.fillRect(x0, y - 3, colW, h); g.fillStyle = '#555'; g.font = '22px Arial'; g.fillText(k, x0 + 12, y + lh / 2);
         g.fillStyle = '#111'; g.font = 'bold 24px Arial'; lines.forEach((ln, li) => g.fillText(ln, x0 + colW * 0.45, y + lh / 2 + li * lh)); y += h; });
@@ -360,7 +391,7 @@ async function qt3dCard(b) {
 }
 // docx: each building's description table → its picture card
 async function qt3dInject(z, D) {
-  const want = (D.buildings || []).filter(b => b.img3d); if (!want.length) return;
+  const want = (D.buildings || []).filter(b => b.img3d); if (!want.length && !(D.buildings || []).some(b => b.page3)) return;
   let x = z.file('word/document.xml').asText();
   const body = x.indexOf('<w:body>') + 8, close = (tag, st) => { const r = new RegExp(`<w:${tag}[ >]|</w:${tag}>`, 'g'); r.lastIndex = st; let d = 0, m; while ((m = r.exec(x))) { if (m[0][1] === '/') { if (--d === 0) return m.index + m[0].length; } else d++; } return -1; };
   const blocks = []; { const re = /<w:(p|tbl|sectPr)[ >]/g; re.lastIndex = body; let m; while ((m = re.exec(x)) && m[1] !== 'sectPr') { const e = close(m[1], m.index); if (e < 0) break; blocks.push({ t: m[1], s: m.index, e }); re.lastIndex = e; } }
@@ -370,15 +401,30 @@ async function qt3dInject(z, D) {
   let rels = z.file('word/_rels/document.xml.rels').asText(); const edits = []; let n = 0;
   for (const b of want) {
     const bk = blocks.find(k => k.t === 'tbl' && /Building Parameters/.test(txt(k)) && txt(k).includes(String(b.name || ''))); if (!bk) continue;
-    let card; try { card = await qt3dCard(b); } catch (e) { console.warn(e); continue; }
+    // 2.26 (engine 0.9.6): the picture always at the full text width, the schedule as its own full-width picture under it
+    let parts; try { parts = [await qt3dCard(b, 'pic'), await qt3dCard(b, 'sched')]; } catch (e) { console.warn(e); continue; }
+    let pic = '';
+    for (const card of parts) { if (card.h < 40) continue;
+
     n++; const rid = 'rIdRF3D' + n, file = `media/rf3d_${n}.png`; z.file('word/' + file, card.bytes);
     rels = rels.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${file}"/></Relationships>`);
-    const maxH = 610 * 12700; let cx = cw, cy = Math.round(cw * card.h / card.w); if (cy > maxH) { cx = Math.round(maxH * card.w / card.h); cy = maxH; } const id = 9100 + n;
-    const pic = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Building ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="rf3d_${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const maxH = 660 * 12700; let cx = cw, cy = Math.round(cw * card.h / card.w); if (cy > maxH) { cx = Math.round(maxH * card.w / card.h); cy = maxH; } const id = 9100 + n;
+    pic += `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Building ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="rf3d_${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    }
     edits.push([bk.s, bk.e, pic]); }
+  // 2.26 (engine 0.9.6): page 3 = the engine's A4 picture (one page per building that has it), before "Project Location"
+  const p3s = (D.buildings || []).filter(b => b.page3), loc = blocks.find(k => k.t === 'p' && /Project Location/.test(txt(k)));
+  if (p3s.length && loc) { let html = '';
+    for (const b of p3s) { n++; const rid = 'rIdRF3D' + n, file = `media/rf3d_${n}.jpeg`, raw = atob(b.page3.split(',')[1]), u8 = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
+      z.file('word/' + file, u8); rels = rels.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${file}"/></Relationships>`);
+      const im = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = b.page3; }); const ar = im ? im.naturalHeight / im.naturalWidth : 2339 / 1654;
+      const maxH = 668 * 12700; let cx = cw + 12700 * 4, cy = Math.round(cx * ar); if (cy > maxH) { cy = maxH; cx = Math.round(cy / ar); }
+      html += `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9100 + n}" name="Page 3 ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9100 + n}" name="p3_${n}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p>`; }
+    edits.push([loc.s, loc.s, html]); }
   edits.sort((a, b) => b[0] - a[0]).forEach(([s, e, r]) => { x = x.slice(0, s) + r + x.slice(e); });
   z.file('word/document.xml', x); z.file('word/_rels/document.xml.rels', rels);
   const ct = z.file('[Content_Types].xml').asText(); if (!/Extension="png"/i.test(ct)) z.file('[Content_Types].xml', ct.replace('<Types ', '<Types ').replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>'));
+  { const c2 = z.file('[Content_Types].xml').asText(); if (!/Extension="jpe?g"/i.test(c2)) z.file('[Content_Types].xml', c2.replace(/(<Types[^>]*>)/, '$1<Default Extension="jpeg" ContentType="image/jpeg"/>')); }
 }
 
 // who may unlock an approved estimation: the CEO and the estimation / engineering heads

@@ -95,14 +95,16 @@ prToPo = async function (pr, lines, stock = {}) {
         status: 'draft', issued_by_name: ME().full_name || ME().email, deliver_to: pr.deliver_to || 'factory', rent: !!pr.rent, rent_days: pr.rent_days || null,
         pay_terms: PT2.length ? PT2 : null, ...(PT2.length ? { payment_terms: PT2.map(x => `${fmt(x.pct, 0)}% ${x.text || ''}`.trim()).join(' / ') } : {}) }).select().single(); if (error) throw error;
       const pl = D.filter(d => d.qty > 0).map((d, i) => ({ po_id: po.id, sort: i, pr_line_id: d.l.id, type: d.l.type, grade: d.l.grade, thk: d.l.thk, size: d.l.size, length: d.l.length, code: d.sub ? (d.sub.code || null) : d.l.code, descr: d.sub ? d.sub.descr : d.l.descr,
-        ...(d.sub ? { sub_status: 'pending', sub_from: d.l.descr || d.l.code, sub_reason: d.sub.reason, sub_by_name: myName() } : {}),
+        ...(d.sub ? { sub_status: 'pending', sub_from: d.l.descr || d.l.code, sub_reason: d.sub.reason, sub_by_name: myName() }
+          : poLineEdited(d, svc) ? { sub_status: 'pending', sub_from: d.l.descr || d.l.code, sub_reason: L('تعديل الكمية / الوحدة', 'Qty / unit changed'), sub_by_name: myName() } : {}),
+        pr_snap: { descr: d.l.descr || null, code: d.l.code || null, type: d.l.type || null, grade: d.l.grade || null, thk: d.l.thk ?? null, size: d.l.size || null, length: d.l.length ?? null, qty: poLineExpQty(d, svc), unit: d.l.unit || null, unit_wt: d.l.unit_wt ?? null },
         unit: (svc ? d.unit : '') || d.l.unit || 'pcs', qty: d.qty, unit_price: basis() === 't' ? Math.round(nz(d.price) * nz(d.l.unit_wt) / 1000 * 100) / 100 : nz(d.price), unit_wt: d.l.unit_wt, attrs: d.l.attrs }));
       const { error: e2 } = await S.sb.from('po_lines').insert(pl); if (e2) { await S.sb.from('purchase_orders').delete().eq('id', po.id); throw e2; }
       await S.sb.from('purchase_requests').update({ status: 'po' }).eq('id', pr.id);
       await logEvent({ pcode: pr.project_no }, 'note', `${pr.pr_no} → ${no} (Draft)`);
-      const subs = D.filter(d => d.qty > 0 && d.sub);
-      for (const d of subs) { await notify(['pm'], `⇄ ${no} / ${pr.pr_no}: ${L('البند', 'item')} "${d.l.descr || d.l.code}" ${L('هيتغير لـ', 'to be changed to')} "${d.sub.descr}" — ${d.sub.reason} — ${L('وافق أو ارفض', 'approve or reject')}`, { project_no: pr.project_no, kind: 'po_sub', ref: po.id });
-        await logEvent({ pcode: pr.project_no }, 'note', `⇄ ${pr.pr_no} ${no}: ${d.l.descr || d.l.code} → ${d.sub.descr} — ${d.sub.reason} (${myName()})`); }
+      const subs = D.filter(d => d.qty > 0 && (d.sub || poLineEdited(d, svc)));
+      for (const d of subs) { await notify(['pm'], `⇄ ${no} / ${pr.pr_no}: ${L('البند', 'item')} "${d.l.descr || d.l.code}" ${d.sub ? `${L('هيتغير لـ', 'to be changed to')} "${d.sub.descr}" — ${d.sub.reason}` : `${L('الكمية / الوحدة اتغيرت', 'qty / unit changed')}: ${fmt(poLineExpQty(d, svc))} ${d.l.unit || ''} → ${fmt(d.qty)} ${d.unit || ''}`} — ${L('وافق أو ارفض', 'approve or reject')}`, { project_no: pr.project_no, kind: 'po_sub', ref: po.id });
+        await logEvent({ pcode: pr.project_no }, 'note', `⇄ ${pr.pr_no} ${no}: ${d.l.descr || d.l.code} → ${d.sub ? d.sub.descr + ' — ' + d.sub.reason : fmt(d.qty) + ' ' + (d.unit || '')} (${myName()})`); }
       if (!subs.length) await poNotifyApprover(po, need, t.net);
       m.close(); toast(`${no} — Draft ✔ ${L('راح للاعتماد عند', 'sent for approval to')} ${NEED_AR[need]}`); refreshInbox(); openPo(po.id);
     } catch (e) { fail(e); $('#tp-ok', m.el).disabled = false; }
@@ -188,3 +190,7 @@ NOTICE_GO.po = 'pos';
 // ======================================================================
 //  5. detailing: the bolt list is its own (required) file; PRs from bolts / nesting open after the detailing manager releases
 // ======================================================================
+
+// 2.26 (N33): the quantity the PR asked to buy for a line, and whether procurement changed qty / unit on it
+function poLineExpQty(d, svc) { return svc ? nz(d.l.ordered ?? d.l.qty) : Math.max(0, nz(d.l.ordered ?? d.l.qty) - nz(d.l.store_qty)); }
+function poLineEdited(d, svc) { if (!svc) return false; return Math.abs(nz(d.qty) - poLineExpQty(d, svc)) > 1e-9 || String(d.unit || '').trim().toLowerCase() !== String(d.l.unit || '').trim().toLowerCase(); }

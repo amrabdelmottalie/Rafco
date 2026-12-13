@@ -23,10 +23,14 @@ async function rfPostRaw(p, body) { const r = await fetch(RF_URL() + p, { method
 // ---------- the form ----------
 function rfFieldHtml(f, v, attr, dis) {
   const lab = `<label title="${esc(f.hint || '')}">${esc(L(f.ar, f.en))}${f.unit ? ` <span class="muted ltr">${esc(f.unit)}</span>` : ''}</label>`;
-  if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); return `<div class="ef" data-k="${f.key}">${lab}<select ${attr} ${dis}>${o.concat(o.includes(String(v)) || v === '' ? [] : [String(v)]).map(x => `<option ${String(x) === String(v) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
+  if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); return `<div class="ef" data-k="${f.key}">${lab}<select ${attr} ${dis}>${o.concat(o.includes(String(v)) || v === '' ? [] : [String(v)]).map(x => `<option value="${esc(x)}" ${String(x) === String(v) ? 'selected' : ''}>${esc(RF_OPT_LBL[f.key + '|' + x] || x)}</option>`).join('')}</select></div>`; }
   return `<div class="ef" data-k="${f.key}">${lab}<input ${attr} class="${f.kind === 'n' ? 'num' : 'ltr'}" value="${esc(v ?? '')}" placeholder="${esc(f.hint || '')}" ${dis}></div>`;
 }
 const rfDef = k => (RF_FIELDS || []).find(f => f.key === k);
+// 2.26 (engine 0.9.6): option captions, and the fields that only make sense when the building has walls
+const RF_OPT_LBL = { 'enclosure|Open': L('مبنى مفتوح (من غير حوائط)', 'Open building (no walls)') };
+const RF_WALL_ONLY = new Set(['girt_sp', 'wall', 'ewc', 'block', 'block_h']);
+const RF_CLAD = ['panel_core', 'panel_density', 'skin_out', 'skin_in', 'skin_coat', 'skin_colour', 'cladding_acc'];
 function rfVis(scope, get) {   // show only what applies
   const on = k => String(get(k) || '').trim(), yes = k => /^y/i.test(on(k));
   $$('.ef[data-k]', scope).forEach(d => { const k = d.dataset.k; let show = true;
@@ -37,6 +41,7 @@ function rfVis(scope, get) {   // show only what applies
     if (k === 'low_side') show = /mono/i.test(on('roof_type'));
     if (k === 'block_h') show = yes('block');
     if (k === 'floor_DL' || k === 'floor_LL') show = d.closest('.rf')?.dataset.mode === 'free';
+    if (RF_WALL_ONLY.has(k) && /^open/i.test(on('enclosure'))) show = false;
     if (d.closest('.rf')?.dataset.mode === 'free' && !d.closest('.rf-bld') && ((RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k))) show = false;
     d.style.display = show ? '' : 'none'; });
   $$('.ef[data-k="cr_combo"]', scope).forEach(d => { const s = $('select', d); let h = $('.rf-why', d); if (!h) { h = document.createElement('div'); h.className = 'rf-why muted'; d.appendChild(h); } h.textContent = RF_COMBO[s?.value] || ''; });

@@ -63,7 +63,7 @@ async function pageDaily(dept) {
 async function dailyProject(dept, pno, day, el, canLog) {
   const [items, emps, logs] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('approved', true).order('mark').order('piece_no')),
     fetchAll(() => S.sb.from('v_people').select('*').eq('active', true)).catch(() => []), fetchAll(() => S.sb.from('work_logs').select('*').eq('project_no', pno).eq('dept', dept).eq('log_date', day).order('id')).catch(() => [])]);
-  const wp = dept === 'fabrication' ? ['factory'] : ['installation', 'site'], people = emps.filter(e => wp.includes(e.work_place)).concat(emps.filter(e => !wp.includes(e.work_place) && e.work_place == null));
+  const wp = dept === 'fabrication' ? ['factory'] : ['installation', 'site'], people = emps.filter(e => wp.includes(e.work_place)).concat(emps.filter(e => !wp.includes(e.work_place) && (e.work_place == null || (dept === 'fabrication' && e.emp_type === 'daily'))));   // 2.26 (N20): daily workers can work in the factory too
   const hasParts = items.some(i => i.kind === 'part');
   const pool = items.filter(i => dept === 'fabrication' ? (i.kind === 'part' || (i.kind === 'assembly' && !i.ready_ship)) : (i.kind === 'assembly' && i.location === 'site'));
   const stOpts = LOG_ST[dept];

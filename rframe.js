@@ -132,8 +132,10 @@ function rfBays(t) {
 }
 function rfGeoCells(fields) {
   const f = fields || {}, num = v => { const x = Number(String(v ?? '').trim()); return isFinite(x) && x > 0 ? x : null; }, out = [];
-  const bays = rfBays(f.bays), L = bays.length ? Math.round(bays.reduce((a, b) => a + b, 0) * 1000) / 1000 : num(f.length);
-  if (num(f.span)) out.push(['B8', num(f.span)]); if (L) out.push(['B9', L]); if (num(f.eave)) out.push(['B10', num(f.eave)]); if (bays.length) out.push(['B12', bays.length]);
+  // engine ≥ 0.9.1: "bays" is the number of bays and "length" the building length; older: bay spacings (10@7 / 6.5, 7, 7)
+  const bt = String(f.bays ?? '').trim(), count = /^\d+$/.test(bt) && (num(f.length) || +bt <= 30) ? +bt : null;
+  const bays = count ? [] : rfBays(bt), L = num(f.length) || (bays.length ? Math.round(bays.reduce((a, b) => a + b, 0) * 1000) / 1000 : null), nb = count || bays.length;
+  if (num(f.span)) out.push(['B8', num(f.span)]); if (L) out.push(['B9', L]); if (num(f.eave)) out.push(['B10', num(f.eave)]); if (nb) out.push(['B12', nb]);
   const sl = String(f.slope ?? '').trim(), m = sl.match(/^([\d.]+)\s*:\s*([\d.]+)$/);
   if (m && +m[1] > 0 && +m[2] > 0) { out.push(['F68', +m[1]]); out.push(['H68', +m[2]]); }
   else if (num(sl) && num(sl) < 1) { out.push(['F68', 1]); out.push(['H68', Math.round(1 / num(sl) * 100) / 100]); }

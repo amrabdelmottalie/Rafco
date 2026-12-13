@@ -418,7 +418,7 @@ async function nestFromFiles(pno, archive, plFile) {
   const stock = NZ.plates.stock.map(s => ({ t: s.t === '' ? null : Number(s.t), w: Number(s.w), l: Number(s.l) })).filter(s => s.w > 0 && s.l > 0).map(s => s.w > s.l ? { ...s, w: s.l, l: s.w } : s);
   const pres = plates.length ? nestPlates(plates, stock, NZ.plates.gap, NZ.plates.margin) : [];
   const stocks = NZ.bars.stocks.split(/[,\s،]+/).map(Number).filter(n => n > 0);
-  const bres = Object.keys(bars).sort().map(k => { const g = bars[k], r = nestBars(g.pcs, stocks, { kerf: NZ.bars.kerf, splice: NZ.bars.splice, spliceType: NZ.bars.spliceType, minSeg: NZ.bars.minSeg, depth: g.depth });
+  const bres = Object.keys(bars).sort().map(k => { const g = bars[k], r = nestBars(g.pcs, stocks, { key: k, kerf: NZ.bars.kerf, splice: NZ.bars.splice, spliceType: NZ.bars.spliceType, minSeg: NZ.bars.minSeg, depth: g.depth });
     const cnt = {}; r.bars.forEach(b => { cnt[b.stock] = (cnt[b.stock] || 0) + 1; });
     const usedL = r.bars.reduce((a, b) => a + b.cuts.reduce((x, c) => x + c.len, 0), 0), stockL = r.bars.reduce((a, b) => a + b.stock, 0);
     return { k, g, ...r, cnt, use: stockL ? usedL / stockL : 0, kg: stockL / 1000 * g.kgm }; });
