@@ -6,14 +6,17 @@
 //  The result has the same shape as before (sheets → parts with x, y and their outline), so saving, reservations,
 //  the PR and the cutting screen do not change.
 // ======================================================================
-const NZ_TS = { on: true, time: 45 };
+// 2.28: off by default — on P0016 (3930 mostly strip plates) it took ~5 min and came out 2.6 t WORSE than rectangles.
+// The detailer turns it on per run for jobs with complex parts (gussets, holes, curved plates); capped to ~45 s.
+const NZ_TS = { on: false, time: 45 };
 function tsRun(groups, opt, onProg) {
-  return new Promise((res, rej) => { let w;
+  return new Promise((res0, rej) => { let w, res = res0;
     try { w = new Worker(new URL('nest/nestworker.js', location.href).href); } catch (e) { return rej(e); }
     const stop = () => { try { w.terminate(); } catch (e) { /* */ } };
     w.onmessage = e => { const m = e.data; if (m.type === 'progress') onProg?.(m); if (m.type === 'done') { stop(); res(m.groups); } };
     w.onerror = e => { stop(); rej(new Error(e.message || 'nest worker')); };
     tsRun.stop = () => { stop(); rej(new Error('stopped')); };
+    const hard = setTimeout(() => { stop(); rej(new Error('timeout')); }, ((opt.time_s || 45) + 40) * 1000); const r0 = res; res = v => { clearTimeout(hard); r0(v); };
     w.postMessage({ cmd: 'run', groups, ...opt }); });
 }
 // parts of the rectangle result → worker input (one entry per piece, outline in the part's own frame)
@@ -59,3 +62,9 @@ function tsOutput(out, byUid, gap, margin) {
     R.insertAdjacentHTML('afterbegin', `<div class="msg ${t.used ? 'in' : ''}">🧩 ${L('بالشكل الحقيقي', 'True shape')}: <b class="num">${fmt(t.shape / 1000, 2)} t</b> — ${L('بالمستطيلات', 'as rectangles')}: <b class="num">${fmt(t.rect / 1000, 2)} t</b>
       ${t.used ? `— ${L('اتاخد الشكل الحقيقي، وفّر', 'true shape used, saved')} <b class="num">${fmt((t.rect - t.shape) / 1000, 2)} t</b> (${fmt((t.rect - t.shape) / t.rect * 100, 1)}%)` : `— ${L('المستطيلات طلعت أحسن أو زي بعض، فاتسابت', 'rectangles were as good or better — kept')}`}</div>`); }; }
 { const st = document.createElement('style'); st.textContent = `.ts-prog{position:fixed;bottom:18px;inset-inline-start:18px;z-index:9999;background:#fff;border:1px solid #c9ced6;border-radius:10px;padding:10px 14px;box-shadow:0 6px 20px rgba(0,0,0,.15)}`; document.head.appendChild(st); }
+
+{ const base = nestZipUI; nestZipUI = async function (el) { await base(el);
+    const u = $('#nz-use', el); if (!u || $('#nz-ts', el)) return;
+    u.insertAdjacentHTML('beforeend', `<div style="margin-top:6px"><label class="chk"><input type="checkbox" id="nz-ts" ${NZ_TS.on ? 'checked' : ''}> 🧩 ${L('جرّب الشكل الحقيقي للقطع', 'Try true-shape nesting')}</label>
+      <span class="muted">${L('للقطع المعقدة بس (جاسيت، فتحات، مقوّس) — بياخد لحد دقيقة زيادة، وبياخد الأوفر من الطريقتين', 'complex parts only (gussets, holes, curves) — up to a minute more; the cheaper result is kept')}</span></div>`);
+    $('#nz-ts', el).onchange = e => { NZ_TS.on = e.target.checked; }; }; }

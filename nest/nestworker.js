@@ -6,7 +6,7 @@
           gap, margin, rotations, time_s }
    out: progress {type:'progress', p, use} … then {type:'done', groups:[{ t, sheets:[{ w, l, rem, parts:[{uid, x, y, r}] }], bad:[uid] }]} */
 importScripts('clipper.js', 'matrix.js', 'geometryutil.js', 'placementworker.js');
-var global = { env: {} };
+var global = { env: {} }; var DEADLINE = 0, START = 0, TOTAL = 1;
 const P = a => a.map(([x, y]) => ({ x, y }));
 function offset(poly, d) {   // grow (d>0) or shrink (d<0) a polygon, mm
   const sc = 1000, c = poly.map(p => ({ X: Math.round(p.x * sc), Y: Math.round(p.y * sc) })), co = new ClipperLib.ClipperOffset(2, 0.25 * sc), out = new ClipperLib.Paths();
@@ -38,10 +38,9 @@ function nfpPair(A, B, inside) {   // A, B already rotated
 function layout(bin, parts, order, rots, cache) {
   const key = (a, b, inside, ra, rb) => JSON.stringify({ A: a, B: b, inside, Arotation: ra, Brotation: rb });
   const list = order.map((i, k) => { const p = parts[i]; const q = p.shape.slice(0); q.children = p.shape.children; q.childNodes = p.shape.children; q.id = p.src; q.uid = p.uid; q.source = p.src; q.rotation = rots[k]; return q; });
-  for (let i = 0; i < list.length; i++) { const B = list[i], kb = key(-1, B.id, true, 0, B.rotation);
-    if (!(kb in cache)) cache[kb] = nfpPair(bin, rot(B, B.rotation), true);
-    for (let j = 0; j < i; j++) { const A = list[j], k2 = key(A.id, B.id, false, A.rotation, B.rotation); if (!(k2 in cache)) cache[k2] = nfpPair(rot(A, A.rotation), rot(B, B.rotation), false); } }
+  // NFPs are made on demand inside the placement (only parts that meet on the same sheet), with a hard time limit
   const w = new PlacementWorker(bin, list, list.map(x => x.id), rots, { clipperScale: 10000000 }, cache); global.env.self = w;
+  w.getNfp = (A, B, inside) => { try { return nfpPair(A, B, inside); } catch (e) { return null; } }; w.deadline = DEADLINE;
   return w.placePaths(list.slice(0));
 }
 function rectBin(w, l, gap, margin) { const W = w - 2 * margin + gap, L = l - 2 * margin + gap; const b = [{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: L }, { x: 0, y: L }]; b.id = -1; return b; }
@@ -55,9 +54,9 @@ function search(bin, parts, ms, rotations, onBest) {
   const mate = (m, f) => { const cut = Math.round(Math.min(Math.max(Math.random(), 0.1), 0.9) * (n - 1)), a = { o: m.o.slice(0, cut), r: m.r.slice(0, cut) };
     f.o.forEach((x, i) => { if (!a.o.includes(x)) { a.o.push(x); a.r.push(f.r[i]); } }); return a; };
   let pop = [adam]; while (pop.length < 10) pop.push(mutate(adam));
-  const t0 = Date.now(); let best = null, evals = 0;
-  const evalG = g => { if (g.f != null) return; const r = layout(bin, parts, g.o, g.r, cache); g.f = r ? r.fitness : 1e9; g.res = r; evals++; if (r && (!best || r.fitness < best.fitness)) { best = r; onBest?.(r); } };
-  evalG(pop[0]);
+  const t0 = Date.now(); let best = null, evals = 0; DEADLINE = t0 + ms;
+  const evalG = g => { if (g.f != null) return; const r = layout(bin, parts, g.o, g.r, cache); g.f = r ? r.fitness : 1e9; g.res = r; evals++; postMessage({ type: 'progress', p: Math.min(0.99, (Date.now() - START) / TOTAL) }); if (r && (!best || r.fitness < best.fitness)) { best = r; onBest?.(r); } };
+  DEADLINE = t0 + Math.max(ms, 20000); evalG(pop[0]); DEADLINE = t0 + ms;
   while (Date.now() - t0 < ms && n > 1) {
     for (const g of pop) { evalG(g); if (Date.now() - t0 >= ms) break; }
     pop.sort((a, b) => (a.f ?? 1e9) - (b.f ?? 1e9));
@@ -68,7 +67,7 @@ function search(bin, parts, ms, rotations, onBest) {
 }
 onmessage = e => {
   const M = e.data; if (M.cmd !== 'run') return;
-  const gap = +M.gap || 0, margin = +M.margin || 0, rotations = M.rotations || 4, out = [];
+  const gap = +M.gap || 0, margin = +M.margin || 0, rotations = M.rotations || 4, out = []; START = Date.now(); TOTAL = (M.time_s || 60) * 1000;
   const total = M.groups.reduce((a, g) => a + g.parts.length, 0) || 1; let doneN = 0;
   for (const G of M.groups) {
     // parts grown by half the gap; holes shrunk by half the gap
@@ -77,8 +76,9 @@ onmessage = e => {
       o.children = holes; return { uid: p.uid, src: p.src, shape: o }; });
     const res = { t: G.t, sheets: [], bad: [] }, share = (M.time_s || 60) * 1000 * (G.parts.length / total);
     // 1) remnants first, biggest first, one sheet each
-    for (const R of (G.rems || []).slice().sort((a, b) => b.w * b.l - a.w * a.l)) { if (!parts.length) break;
-      const r = search(rectBin(R.w, R.l, gap, margin), parts, Math.min(4000, share / 4), rotations); const pl = r?.placements?.[0]; if (!pl || !pl.length) continue;
+    const remEnd = Date.now() + share / 3;
+    for (const R of (G.rems || []).slice().sort((a, b) => b.w * b.l - a.w * a.l)) { if (!parts.length || Date.now() > remEnd) break;
+      const r = search(rectBin(R.w, R.l, gap, margin), parts, Math.max(300, Math.min(4000, remEnd - Date.now())), rotations); const pl = r?.placements?.[0]; if (!pl || !pl.length) continue;
       const used = new Set(pl.map(x => x.uid)); res.sheets.push({ w: R.w, l: R.l, rem: R.code, parts: pl.map(x => ({ uid: x.uid, x: x.x, y: x.y, r: x.rotation })) }); parts = parts.filter(p => !used.has(p.uid)); }
     // 2) every stock size, the least bought area wins; the last sheet tries a smaller size
     if (parts.length) { let best = null; const sizes = G.stock.length ? G.stock : [{ w: 1500, l: 6000 }];

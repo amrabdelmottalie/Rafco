@@ -92,9 +92,11 @@ function PlacementWorker(binPolygon, paths, ids, rotations, config, nfpCache){
 
 			for(i=0; i<paths.length; i++){
 				path = paths[i];
+				if(self.deadline && Date.now() > self.deadline){ return null; }   // RAFCO: time limit inside one layout
 				
-				// inner NFP
+				// inner NFP (RAFCO: computed on demand, only for what is really needed)
 				key = JSON.stringify({A:-1,B:path.id,inside:true,Arotation:0,Brotation:path.rotation});
+				if(!(key in self.nfpCache) && self.getNfp){ self.nfpCache[key] = self.getNfp(self.binPolygon, path, true); }
 				var binNfp = self.nfpCache[key];
 				
 				// part unplaceable, skip
@@ -106,6 +108,7 @@ function PlacementWorker(binPolygon, paths, ids, rotations, config, nfpCache){
 				var error = false;
 				for(j=0; j<placed.length; j++){			
 					key = JSON.stringify({A:placed[j].id,B:path.id,inside:false,Arotation:placed[j].rotation,Brotation:path.rotation});
+					if(!(key in self.nfpCache) && self.getNfp){ self.nfpCache[key] = self.getNfp(placed[j], path, false); }
 					nfp = self.nfpCache[key];
 										
 					if(!nfp){
