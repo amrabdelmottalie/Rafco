@@ -121,18 +121,26 @@ async function nestAfterSave(pno, kind, run, res) {
 
 // ---------- N28 B/C: returns through the store (nesting remnants + leftovers) ----------
 async function nestRemReturn(pno) {
-  const rs = await fetchAll(() => S.sb.from('remnants').select('*').eq('source_project', pno).eq('status', 'pending_return')).catch(() => []);
-  if (!rs.length) return toast(L('مفيش بواقي نستنج مستنية رجوع للمشروع ده', 'No nesting remnants waiting to be returned'), true);
-  const m = modal({ wide: true, title: `♻ ${L('مرتجع بواقي النستنج', 'Return the nesting remnants')} — ${pno}`, body: `<p class="muted">${L('أكد المقاس الفعلي لكل باقي، أو علّمه سكراب. المخزن بيستلمها ويوقّع، وبعدها تدخل الستوك بمقاساتها.', 'Confirm the real size of each remnant, or mark it scrap. The store receives and signs, then they enter the stock with their sizes.')}</p>
-    <table class="grid"><thead><tr><th>${L('النوع', 'Kind')}</th><th>${L('العرض mm', 'Width mm')}</th><th>${L('الطول mm', 'Length mm')}</th><th>${L('سكراب', 'Scrap')}</th></tr></thead><tbody>
-    ${rs.map((r, i) => `<tr><td class="ltr">${r.kind === 'plate' ? 't' + r.thk + ' ' + (r.grade || '') : esc(r.profile_key || '')}</td><td>${r.kind === 'plate' ? `<input type="number" data-w="${i}" value="${r.width_mm}" style="width:90px">` : '—'}</td><td><input type="number" data-l="${i}" value="${r.length_mm}" style="width:90px"></td><td><input type="checkbox" data-x="${i}"></td></tr>`).join('')}</tbody></table>`,
-    foot: `<button class="btn green" id="rr-ok">↩ ${L('ابعت للمخزن', 'Send to the store')}</button>` });
-  $('#rr-ok', m.el).onclick = async () => { const sign = await mySign(); if (!sign) return;
-    const lines = rs.map((r, i) => ({ rem_id: r.id, kind: r.kind, code: r.code, txt: r.kind === 'plate' ? `Plate t${r.thk} ${r.grade || ''}` : r.profile_key, w: r.kind === 'plate' ? nz($(`[data-w="${i}"]`, m.el).value) : null, l: nz($(`[data-l="${i}"]`, m.el).value), scrap: $(`[data-x="${i}"]`, m.el).checked }))
-      .map(x => ({ ...x, size: x.scrap ? 'SCRAP' : (x.w ? `${x.w}×${x.l}` : `L${x.l}`), qty: 1, unit: 'PC' }));
+  // 2.27: option 1 = the remnants exactly as the nesting left them (one click); option 2 = edit the sizes / scrap (more was wasted)
+  const m = modal({ wide: true, title: `♻ ${L('مرتجع بواقي النستنج', 'Return the nesting remnants')}`, body: `<div class="form-grid"><div class="field span2"><label>${L('المشروع', 'Project')}</label>${projSel('rr-p')}</div></div><div id="rr-b"></div>`,
+    foot: `<button class="btn green" id="rr-ok" disabled>✔ ${L('رجّعهم بمقاسات النستنج', 'Return them as the nesting sized them')}</button><button class="btn ghost" id="rr-ed" disabled>✏ ${L('هدرنا أكتر — عدّل المقاسات', 'More was wasted — edit the sizes')}</button>` });
+  let rs = [], edit = false;
+  const draw = async () => { const p = $('#rr-p', m.el).value; rs = p ? await fetchAll(() => S.sb.from('remnants').select('*').eq('source_project', p).eq('status', 'pending_return')).catch(() => []) : [];
+    $('#rr-ok', m.el).disabled = $('#rr-ed', m.el).disabled = !rs.length;
+    $('#rr-b', m.el).innerHTML = !p ? '' : !rs.length ? `<div class="empty">${L('مفيش بواقي نستنج مستنية رجوع للمشروع ده', 'No nesting remnants waiting for this project')}</div>` : `<p class="muted">${edit ? L('عدّل المقاس الفعلي، أو علّم سكراب. المخزن بيستلم ويوقّع.', 'Edit the real size or mark scrap. The store receives and signs.') : L('دي البواقي اللي النستنج طلّعها بمقاساتها. لو اتقطعت زي النستنج اضغط "رجّعهم بمقاسات النستنج".', 'These are the remnants the nesting left, with their sizes. If the cutting matched the nesting, press the first button.')}</p>
+      <table class="grid"><thead><tr><th>${L('النوع', 'Kind')}</th><th>${L('العرض mm', 'Width mm')}</th><th>${L('الطول mm', 'Length mm')}</th>${edit ? `<th>${L('سكراب', 'Scrap')}</th>` : ''}</tr></thead><tbody>
+      ${rs.map((r, i) => `<tr><td class="ltr">${r.kind === 'plate' ? 't' + r.thk + ' ' + esc(r.grade || '') : esc(r.profile_key || '')}</td>
+        <td>${r.kind === 'plate' ? (edit ? `<input type="number" data-w="${i}" value="${r.width_mm}" style="width:90px">` : `<span class="num">${fmt(r.width_mm)}</span>`) : '—'}</td>
+        <td>${edit ? `<input type="number" data-l="${i}" value="${r.length_mm}" style="width:90px">` : `<span class="num">${fmt(r.length_mm)}</span>`}</td>${edit ? `<td><input type="checkbox" data-x="${i}"></td>` : ''}</tr>`).join('')}</tbody></table>`;
+    if (edit) { $('#rr-ok', m.el).textContent = '↩ ' + L('ابعت للمخزن بالمقاسات دي', 'Send to the store with these sizes'); $('#rr-ed', m.el).style.display = 'none'; } };
+  const sel = $('#rr-p', m.el); if (pno || S._curProj) sel.value = pno || S._curProj; sel.onchange = draw; draw();
+  $('#rr-ed', m.el).onclick = () => { edit = true; draw(); };
+  $('#rr-ok', m.el).onclick = async () => { if (!rs.length) return; const p = sel.value, sign = await mySign(); if (!sign) return;
+    const lines = rs.map((r, i) => { const w = r.kind === 'plate' ? (edit ? nz($(`[data-w="${i}"]`, m.el).value) : nz(r.width_mm)) : null, l = edit ? nz($(`[data-l="${i}"]`, m.el).value) : nz(r.length_mm), scrap = edit && $(`[data-x="${i}"]`, m.el).checked;
+      return { rem_id: r.id, kind: r.kind, code: r.code, txt: r.kind === 'plate' ? `Plate t${r.thk} ${r.grade || ''}` : r.profile_key, w, l, scrap, size: scrap ? 'SCRAP' : (w ? `${w}×${l}` : `L${l}`), qty: 1, unit: 'PC', note: edit && (w !== nz(r.width_mm) || l !== nz(r.length_mm)) ? L('اتعدل عن النستنج', 'changed from the nesting') + ` (${r.kind === 'plate' ? fmt(r.width_mm) + '×' : 'L'}${fmt(r.length_mm)})` : '' }; });
     try { const doc_no = await sdNo('ret');
-      await S.sb.from('store_docs').insert({ doc_no, kind: 'ret', project_no: pno, status: 'wait_store', created_by_name: myName(), s1_by: S.user.id, s1_name: myName(), s1_at: new Date().toISOString(), s1_role: 'prod', data: { sub: 'nest_rem', lines } });
-      await notify(['storekeeper'], `♻ ${doc_no} — ${pno}: ${L('بواقي نستنج راجعة من الإنتاج — استلمها ووقّع', 'nesting remnants back from production — receive and sign')} (${lines.length})`, { project_no: pno, kind: 'sdoc' });
+      await S.sb.from('store_docs').insert({ doc_no, kind: 'ret', project_no: p, status: 'wait_store', created_by_name: myName(), s1_by: S.user.id, s1_name: myName(), s1_at: new Date().toISOString(), s1_role: 'prod', data: { sub: 'nest_rem', edited: edit, lines } });
+      await notify(['storekeeper'], `♻ ${doc_no} — ${p}: ${L('بواقي نستنج راجعة من الإنتاج — استلمها ووقّع', 'nesting remnants back from production — receive and sign')} (${lines.length})${edit ? ' — ' + L('المقاسات اتعدلت', 'sizes edited') : ''}`, { project_no: p, kind: 'sdoc' });
       m.close(); toast(L('اتبعت للمخزن ✔', 'Sent to the store ✔')); refreshInbox(); } catch (e) { fail(e); } };
 }
 // leftovers: the old direct return becomes a return note the store receives
@@ -166,7 +174,7 @@ if (typeof NOTICE_GO !== 'undefined') NOTICE_GO.sdoc = 'store_docs'; if (typeof 
 // the production button for the nesting remnants (fabrication material requests page)
 { const base = pageMatReqs; pageMatReqs = async function (side) { await base(side); const h = $('#page .page-head');
     if (side === 'fab' && isFab() && h && !$('#nrr-btn')) { h.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="nrr-btn">♻ ${L('مرتجع بواقي النستنج', 'Return nesting remnants')}</button>`);
-      $('#nrr-btn').onclick = async () => { const p = await prompt2(L('رقم المشروع', 'Project no.'), S._curProj || ''); if (p) nestRemReturn(p.trim()); }; } }; }
+      $('#nrr-btn').onclick = () => nestRemReturn(); } }; }
 
 // ---------- N28 D: no issue above the plan without approval ----------
 { const base = newMatReq; newMatReq = async function () { await base(); const md = $$('.modal-bg').pop(); const ok = md && $('#nq-ok', md); if (!ok) return;
