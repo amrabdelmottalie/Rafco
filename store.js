@@ -211,24 +211,25 @@ async function pageStock() {
     { key: 'unit_wt', label: 'وزن القطعة kg', num: true }, { key: 'balance_wt', label: 'وزن الرصيد kg', num: true, sum: true },
     { key: 'price', label: 'السعر', num: true }, { key: 'rafco_value', label: 'قيمة رصيد رافكو', num: true, sum: true }
   ];
-  const g = grid($('#s-grid'), { cols, rows: [], onRow: r => showItem(r.code), sortKey: 'code' });
-  let cur = [];
+  // 2.30 (N53): a filter under every column header (text, or numbers: > < = and a range a..b); the cards and the Excel follow it
+  let cur = [], shown = [];
+  const kpis = rs => { shown = rs; const sum = k => rs.reduce((a, r) => a + nz(r[k]), 0); const el = $('#s-kpi'); if (!el) return;
+    el.innerHTML = `<div class="kpi"><div class="v">${rs.length}</div><div class="l">عدد الأصناف</div></div>
+      <div class="kpi"><div class="v">${fmt(sum('balance'))}</div><div class="l">إجمالي الرصيد (قطعة)</div></div>
+      <div class="kpi"><div class="v">${fmt(sum('balance_wt') / 1000, 2)} t</div><div class="l">وزن الرصيد</div></div>
+      <div class="kpi"><div class="v">${fmt(sum('rafco_value'), 0)}</div><div class="l">قيمة رصيد رافكو SAR</div></div>
+      <div class="kpi"><div class="v neg">${rs.filter(r => nz(r.balance) < 0).length}</div><div class="l">أصناف رصيدها سالب</div></div>`; };
+  const g = grid($('#s-grid'), { cols, rows: [], onRow: r => showItem(r.code), sortKey: 'code', filters: true, onView: kpis });
   function filter() {
     const t = $('#s-type').value, gr = $('#s-grade').value.trim().toLowerCase(), q = $('#s-q').value.trim().toLowerCase();
     cur = all.filter(r => (!t || r.type === t) && (!gr || String(r.grade || '').toLowerCase() === gr) &&
       (!q || String(r.code).toLowerCase().includes(q) || String(r.descr || '').toLowerCase().includes(q)) &&
       (!$('#s-nz').checked || nz(r.balance) !== 0) && (!$('#s-neg').checked || nz(r.balance) < 0));
     g.set(cur);
-    const sum = k => cur.reduce((a, r) => a + nz(r[k]), 0);
-    $('#s-kpi').innerHTML = `<div class="kpi"><div class="v">${cur.length}</div><div class="l">عدد الأصناف</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('balance'))}</div><div class="l">إجمالي الرصيد (قطعة)</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('balance_wt') / 1000, 2)} t</div><div class="l">وزن الرصيد</div></div>
-      <div class="kpi"><div class="v">${fmt(sum('rafco_value'), 0)}</div><div class="l">قيمة رصيد رافكو SAR</div></div>
-      <div class="kpi"><div class="v neg">${cur.filter(r => nz(r.balance) < 0).length}</div><div class="l">أصناف رصيدها سالب</div></div>`;
   }
   ['s-type', 's-nz', 's-neg'].forEach(id => $('#' + id).onchange = filter);
   $('#s-q').oninput = filter; $('#s-grade').oninput = filter;
-  $('#s-xl').onclick = () => exportXlsx(cur, cols, 'Stock');
+  $('#s-xl').onclick = () => exportXlsx(shown, cols, 'Stock');
   filter();
 }
 async function pageReports() {

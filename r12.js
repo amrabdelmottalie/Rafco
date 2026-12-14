@@ -303,7 +303,7 @@ const folderInput = (attrs = '') => `<input type="file" webkitdirectory director
       // submit: hours automatic (no typing), weight check first
       const sb = $('#oj-sub', foot); if (sb) { const nb = sb.cloneNode(true); sb.replaceWith(nb);
         nb.onclick = async () => {
-          if (stage === 'detailing') { const fs = await jobFiles(j.id); if (!fs.some(f => f.kind === 'bolt_list') && !$('[data-up="bolt_list"]', bg)?.files.length) return toast(L('لازم ترفع البولت ليست (Bolt List) قبل ما تسلّم', 'Upload the Bolt List before submitting'), true);
+          if (stage === 'detailing' && j.part !== 'erec') { const fs = await jobFiles(j.id); if (!fs.some(f => f.kind === 'bolt_list') && !$('[data-up="bolt_list"]', bg)?.files.length) return toast(L('لازم ترفع البولت ليست (Bolt List) قبل ما تسلّم', 'Upload the Bolt List before submitting'), true);
             if (!(await weightCheck(j, bg))) return; }
           nb.disabled = true;
           try { const ups = $$('[data-up]', bg).filter(i => i.files.length);

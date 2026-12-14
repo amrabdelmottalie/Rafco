@@ -421,16 +421,21 @@ async function qt3dInject(z, D) {
   // empty page), each picture starts its own page, and it is never taller than the text area of the page.
   let at = loc ? blocks.indexOf(loc) : -1; while (at > 0 && blocks[at - 1].t === 'p' && /^\s*(To|Attn)\s*:/i.test(txt(blocks[at - 1]))) at--;
   const toBk = at >= 0 ? blocks[at] : null;
-  if (p3s.length && toBk) { let html = '';
+  // 2.30 (N41): the picture sits under the "Project: … OF …" title on the To / Attn / Project Location page and fills
+  // the rest of that page; "Section 1. Material specifications" starts on the next page. More buildings: one page each.
+  const sec1 = blocks.find(k => /Section\s*1\s*\./.test(txt(k)) && (!toBk || k.s > toBk.s));
+  if (p3s.length && toBk) { let html = '', first = true;
     for (const b of p3s) { n++; const rid = 'rIdRF3D' + n, file = `media/rf3d_${n}.jpeg`, raw = atob(b.page3.split(',')[1]), u8 = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
       z.file('word/' + file, u8); rels = rels.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${file}"/></Relationships>`);
       const im = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = b.page3; }); const ar = im ? im.naturalHeight / im.naturalWidth : 2339 / 1654;
-      const maxH = Math.round(bodyPt * 12700); let cx = cw + 12700 * 4, cy = Math.round(cx * ar); if (cy > maxH) { cy = maxH; cx = Math.round(cy / ar); }
-      html += `<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9100 + n}" name="Page 3 ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9100 + n}" name="p3_${n}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`; }
+      const room = sec1 && first ? bodyPt - 175 : bodyPt;   // ≈ the To / Attn / Location / Project title lines above it
+      const maxH = Math.round(room * 12700); let cx = cw + 12700 * 4, cy = Math.round(cx * ar); if (cy > maxH) { cy = maxH; cx = Math.round(cy / ar); }
+      html += `<w:p><w:pPr>${sec1 && first ? '' : '<w:pageBreakBefore/>'}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9100 + n}" name="Page 3 ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9100 + n}" name="p3_${n}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>${sec1 ? '<w:r><w:br w:type="page"/></w:r>' : ''}</w:p>`; first = false; }
     // the "To:" line (and the Project Location page after it) starts a new page after the last picture
     let tp = x.slice(toBk.s, toBk.e); if (!/<w:pageBreakBefore\/>/.test(tp)) tp = /<w:pPr>/.test(tp) ? tp.replace(/<w:pPr>(<w:pStyle [^>]*\/>)?/, (m, st) => `<w:pPr>${st || ''}<w:pageBreakBefore/>`) : tp.replace(/^(<w:p\b[^>]*>)/, '$1<w:pPr><w:pageBreakBefore/></w:pPr>');
-    edits.push([toBk.s, toBk.e, html + tp]); }
+    if (sec1) { edits.push([toBk.s, toBk.e, tp]); edits.push([sec1.s, sec1.s, html]); } else edits.push([toBk.s, toBk.e, html + tp]); }
   edits.sort((a, b) => b[0] - a[0]).forEach(([s, e, r]) => { x = x.slice(0, s) + r + x.slice(e); });
+  x = qtGlueSection11(x);
   z.file('word/document.xml', x); z.file('word/_rels/document.xml.rels', rels);
   const ct = z.file('[Content_Types].xml').asText(); if (!/Extension="png"/i.test(ct)) z.file('[Content_Types].xml', ct.replace('<Types ', '<Types ').replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>'));
   { const c2 = z.file('[Content_Types].xml').asText(); if (!/Extension="jpe?g"/i.test(c2)) z.file('[Content_Types].xml', c2.replace(/(<Types[^>]*>)/, '$1<Default Extension="jpeg" ContentType="image/jpeg"/>')); }
@@ -438,3 +443,22 @@ async function qt3dInject(z, D) {
 
 // who may unlock an approved estimation: the CEO and the estimation / engineering heads
 function canUnapprove() { return isCEO() || isHead('estimation') || isHead('engineering'); }
+
+// 2.30 (N42): "Section 11. … Prices" starts a page with the price table right under it — the empty paragraphs before
+// the heading are dropped, the heading gets "page break before" + "keep with next", and so does the empty line under it.
+function qtGlueSection11(x) {
+  const i = x.search(/Section\s*11\s*\./); if (i < 0) return x;
+  const ps = x.lastIndexOf('<w:p>', i), ps2 = x.lastIndexOf('<w:p ', i), hs = Math.max(ps, ps2); if (hs < 0) return x;
+  const he = x.indexOf('</w:p>', i) + 6;
+  let head = x.slice(hs, he);
+  const addP = (p, tag) => p.includes(tag) ? p : /<w:pPr>/.test(p) ? p.replace(/<w:pPr>(<w:pStyle [^>]*\/>)?/, (m, st) => `<w:pPr>${st || ''}${tag}`) : p.replace(/^(<w:p\b[^>]*>)/, `$1<w:pPr>${tag}</w:pPr>`);
+  head = head.replace(/<w:keepNext\/>|<w:pageBreakBefore\/>/g, '');
+  head = /<w:pPr>/.test(head) ? head.replace(/<w:pPr>(<w:pStyle [^>]*\/>)?/, (m, st) => `<w:pPr>${st || ''}<w:keepNext/><w:pageBreakBefore/>`) : head.replace(/^(<w:p\b[^>]*>)/, '$1<w:pPr><w:keepNext/><w:pageBreakBefore/></w:pPr>');
+  // the empty paragraph(s) between the heading and the table keep with the table too
+  let rest = x.slice(he); const tb = rest.indexOf('<w:tbl>');
+  if (tb > 0) { let mid = rest.slice(0, tb); mid = mid.replace(/<w:p\b[^>]*>(?:(?!<\/w:p>).)*?<\/w:p>/gs, p => /<w:t[ >]/.test(p) ? p : addP(p, '<w:keepNext/>')); rest = mid + rest.slice(tb); }
+  // drop the empty paragraphs right before the heading (they pushed it down to the bottom of the previous page)
+  let before = x.slice(0, hs);
+  for (;;) { const m = before.match(/<w:p\b[^>]*>(?:(?!<w:p[ >])(?!<\/w:p>).)*<\/w:p>$/s); if (!m) break; const p = m[0]; if (/<w:t[ >]|<w:drawing|<mc:AlternateContent|<w:br |<w:sectPr|<w:tbl/.test(p)) break; before = before.slice(0, before.length - p.length); }
+  return before + head + rest;
+}

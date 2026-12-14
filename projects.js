@@ -203,11 +203,13 @@ async function decideContract(r) {
   $('#dc-ok', m.el).onclick = () => go2(true); $('#dc-no', m.el).onclick = () => go2(false);
 }
 const ORDER_TITLES = { design: 'Design & approval drawings', detailing: 'Shop / workshop drawings (Tekla)', procurement: 'Raw materials purchasing', fabrication: 'Fabrication', installation: 'Erection at site' };
-function issueOrder(p, stage) {
+function issueOrder(p, stage, opt = {}) {
   const blds = (p.charter?.buildings || []).map(b => b.name);
   const m = modal({ title: `${L('أمر', 'Order')} ${L(STAGES[stage].ar, STAGES[stage].en)} — ${p.project_no}`, body: `<div class="form-grid">
       <div class="field span2"><label>${L('الأمر *', 'Order *')}</label><input id="io-t" class="ltr" value="${esc(ORDER_TITLES[stage] + (blds.length ? ' — ' + blds.join(', ') : ''))}"></div>
       ${['design', 'detailing', 'fabrication'].includes(stage) ? `<div class="field"><label>${L('الفيز (Phase)', 'Phase')}</label><input type="number" min="1" id="io-ph" value="1"><div class="muted" id="io-rv" style="font-size:12px"></div></div>` : ''}
+      ${stage === 'detailing' ? `<div class="field span2"><label>${L('الأجزاء', 'Parts')} *</label><label class="chk"><input type="checkbox" id="io-pf" ${opt.part === 'erec' ? '' : 'checked'}> 🏭 ${L('ديتيلنج تصنيع', 'Fabrication detailing')}</label> <label class="chk"><input type="checkbox" id="io-pe" ${opt.part === 'fab' ? '' : 'checked'}> 🏗 ${L('ديتيلنج تركيب', 'Erection detailing')}</label>
+        <div class="muted" style="font-size:12px">${L('كل جزء شغلانة لوحده: حالته وساعاته وملفاته ومراجعته، وتقدر تعمله هولد لوحده. التركيب بيترفع فولدر واحد (PDF + أوتوكاد).', 'Each part is its own task: status, hours, files and review, held separately. Erection uploads one folder (PDF + AutoCAD).')}</div></div>` : ''}
       <div class="field"><label>${L('مطلوب في', 'Due date')}</label><input type="date" id="io-d"></div>
       <div class="field span2"><label>${L('تعليمات', 'Instructions')}</label><textarea id="io-n" rows="3"></textarea></div></div>
       `,
@@ -219,19 +221,24 @@ function issueOrder(p, stage) {
     $('#io-ph', m.el).oninput = hint; setTimeout(hint, 300); }
   $('#io-ok', m.el).onclick = async () => {
     const t = $('#io-t', m.el).value.trim(); if (!t) return toast(L('اكتب الأمر', 'Write the order'), true);
+    const parts = stage === 'detailing' ? [$('#io-pf', m.el)?.checked && 'fab', $('#io-pe', m.el)?.checked && 'erec'].filter(Boolean) : [null];   // 2.30 (N46)
+    if (!parts.length) return toast(L('اختار جزء واحد على الأقل (تصنيع / تركيب)', 'Pick at least one part (fabrication / erection)'), true);
     const phase = $('#io-ph', m.el) ? Math.max(1, Math.round(nz($('#io-ph', m.el).value) || 1)) : null;
     const { data: od, error } = await S.sb.from('project_orders').insert({ project_no: p.project_no, stage, title: t, assignee: null, due_date: $('#io-d', m.el).value || null,
       notes: $('#io-n', m.el).value.trim() || null, issued_name: S.profile.full_name, phase }).select().single();
     if (error) return fail(error);
     if (['design', 'detailing'].includes(stage)) {   // a new order on a phase that already has work = the next revision of that phase (round 3, note 3)
-      const prev = await fetchAll(() => S.sb.from('eng_jobs').select('rev').eq('project_no', p.project_no).eq('stage', stage).eq('phase', phase || 1)).catch(() => []);
-      const rev = prev.length ? Math.max(...prev.map(x => nz(x.rev))) + 1 : 0;
-      const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: od.id, project_no: p.project_no, stage, rev, phase: phase || 1, status: 'unassigned', notes: $('#io-n', m.el).value.trim() || null }); if (e2) return fail(e2);
-      if (rev) await logEvent({ pcode: p.project_no }, 'note', `${L(STAGES[stage].ar, STAGES[stage].en)} P${phase || 1} → Rev${revS(rev)}`); } m.close(); toast(L('تم إصدار الأمر', 'Order issued')); refreshInbox(); openProject(p.project_no);
+      const prev0 = await fetchAll(() => S.sb.from('eng_jobs').select('rev,part').eq('project_no', p.project_no).eq('stage', stage).eq('phase', phase || 1)).catch(() => []);
+      for (const part of parts) { const prev = part ? prev0.filter(x => (x.part || 'fab') === part) : prev0;
+        const rev = prev.length ? Math.max(...prev.map(x => nz(x.rev))) + 1 : 0;
+        const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: od.id, project_no: p.project_no, stage, rev, phase: phase || 1, status: 'unassigned', notes: $('#io-n', m.el).value.trim() || null, ...(part ? { part } : {}) }); if (e2) return fail(e2);
+        if (rev) await logEvent({ pcode: p.project_no }, 'note', `${L(STAGES[stage].ar, STAGES[stage].en)}${part ? ' ' + jobPartTxt(part) : ''} P${phase || 1} → Rev${revS(rev)}`); } } m.close(); toast(L('تم إصدار الأمر', 'Order issued')); refreshInbox(); openProject(p.project_no);
   };
 }
 
 // ── from ops.js ──
+// 2.30 (N46): a detailing order is split in two tasks — fabrication (lists, model, drawings) and erection (one folder)
+const jobPartTxt = p => p === 'erec' ? '🏗 ' + L('تركيب', 'Erection') : '🏭 ' + L('تصنيع', 'Fabrication');
 const jobFiles = id => fetchAll(() => S.sb.from('project_files').select('*').eq('job_id', id).order('id'));
 const JOB_PCT = { unassigned: 5, assigned: 10, in_progress: 40, returned: 45, review: 70, released: 80, sent: 85, code_c: 50, cancelled: 0 };
 const jobPct = j => !j ? 0 : j.status === 'approved' ? (j.client_code === 'A' ? 100 : 95) : (JOB_PCT[j.status] ?? 0);
@@ -243,7 +250,7 @@ async function stageProgress(pno) {
   const last = st => jobs.filter(j => j.stage === st && j.status !== 'cancelled').sort((a, b) => b.id - a.id)[0];
   const ord = pos.filter(p => p.status !== 'cancelled'), oq = ord.reduce((a, p) => a + nz(p.ordered_qty), 0), rq = ord.reduce((a, p) => a + Math.min(nz(p.received_qty), nz(p.ordered_qty)), 0);
   const fab = fabProgress(items), inst = instProgress(items);
-  const phasePct = st => { const ph = {}; jobs.filter(j => j.stage === st && j.status !== 'cancelled').forEach(j => { const k = j.phase || 1; if (!ph[k] || j.id > ph[k].id) ph[k] = j; });
+  const phasePct = st => { const ph = {}; jobs.filter(j => j.stage === st && j.status !== 'cancelled').forEach(j => { const k = (j.phase || 1) + '|' + (j.part || 'fab'); if (!ph[k] || j.id > ph[k].id) ph[k] = j; });
     const v = Object.values(ph); return v.length ? v.reduce((a, j) => a + jobPct(j), 0) / v.length : 0; };
   return { design: phasePct('design'), detailing: phasePct('detailing'), procurement: oq ? rq / oq * 100 : 0, fabrication: fab.total, installation: inst.total,
     jobs, items, fab, inst, lastJob: last };
@@ -275,16 +282,16 @@ async function stageTab(B, p, stage, o, prog, after) {
 }
 function pmJobs(el, p, stage, jobs, after) {
   const pm = can.pm();
-  jobs = jobs.slice().sort((a, b) => (a.phase || 1) - (b.phase || 1) || b.id - a.id);
-  el.innerHTML = jobs.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>Phase</th><th>Rev</th><th>${L('الحالة', 'Status')}</th><th>${L('المهندس', 'Engineer')}</th><th>${L('الساعات المتوقعة / الفعلية', 'Est. / actual hours')}</th>
-    <th>${L('أُصدر', 'Released')}</th><th>${L('اتبعت للعميل', 'Sent')}</th><th></th></tr></thead><tbody>${jobs.map((j, i) => `<tr><td class="ltr"><b>P${j.phase || 1}</b></td><td class="ltr"><b>Rev${revS(j.rev)}</b></td><td>${jobPill(j)}</td><td>${esc(j.assignee_name || '—')}</td>
+  jobs = jobs.slice().sort((a, b) => (a.phase || 1) - (b.phase || 1) || String(a.part || 'fab').localeCompare(String(b.part || 'fab')) || b.id - a.id);
+  el.innerHTML = jobs.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>Phase</th>${stage === 'detailing' ? `<th>${L('الجزء', 'Part')}</th>` : ''}<th>Rev</th><th>${L('الحالة', 'Status')}</th><th>${L('المهندس', 'Engineer')}</th><th>${L('الساعات المتوقعة / الفعلية', 'Est. / actual hours')}</th>
+    <th>${L('أُصدر', 'Released')}</th><th>${L('اتبعت للعميل', 'Sent')}</th><th></th></tr></thead><tbody>${jobs.map((j, i) => `<tr><td class="ltr"><b>P${j.phase || 1}</b></td>${stage === 'detailing' ? `<td>${jobPartTxt(j.part)}</td>` : ''}<td class="ltr"><b>Rev${revS(j.rev)}</b></td><td>${jobPill(j)}</td><td>${esc(j.assignee_name || '—')}</td>
     <td class="num">${fmt(j.est_hours || 0)} / ${fmt(j.actual_hours || 0)}</td><td class="num">${esc(String(j.released_at || '').slice(0, 10))}</td><td class="num">${esc(String(j.sent_at || '').slice(0, 10))}</td>
     <td style="white-space:nowrap"><button class="btn ghost sm" data-jf="${i}">${L('الملفات', 'Files')}</button>
       ${pm && JOB_LIVE.includes(j.status) ? (j.pm_hold ? `<button class="btn green sm" data-jh="${i}">▶ ${L('فك الهولد', 'Unhold')}</button>` : `<button class="btn ghost sm" data-jh="${i}">⏸ ${L('هولد', 'Hold')}</button>`) : ''}
       ${pm && j.status === 'released' ? `<button class="btn green sm" data-js="${i}">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>` : ''}
       ${pm && j.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'} sm" data-jc="${i}:${c}">Code ${c}</button>`).join(' ') : ''}
       ${pm && j.status === 'approved' && j.client_code === 'B' ? `<button class="btn green sm" data-jc="${i}:A">${L('وصل Code A', 'Code A received')}</button>` : ''}</td></tr>
-    ${j.client_comments || j.review_comments ? `<tr><td></td><td></td><td colspan="6" class="muted" style="font-size:12px">${j.client_comments ? '💬 ' + L('العميل', 'Client') + ': ' + esc(j.client_comments) : ''} ${j.review_comments ? ' — ' + L('المراجعة', 'Review') + ': ' + esc(j.review_comments) : ''}</td></tr>` : ''}`).join('')}</tbody></table></div>`
+    ${j.client_comments || j.review_comments ? `<tr><td></td><td></td>${stage === 'detailing' ? '<td></td>' : ''}<td colspan="6" class="muted" style="font-size:12px">${j.client_comments ? '💬 ' + L('العميل', 'Client') + ': ' + esc(j.client_comments) : ''} ${j.review_comments ? ' — ' + L('المراجعة', 'Review') + ': ' + esc(j.review_comments) : ''}</td></tr>` : ''}`).join('')}</tbody></table></div>`
     : `<div class="empty">${L('لسه مفيش شغل — ابدأ المرحلة عشان توصل لرئيس القسم', 'Nothing yet — start the stage so it reaches the department head')}</div>`;
   $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = await jobFiles(j.id);
     const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: filesHtml(fs) }); wireFiles(m.el, fs); });
@@ -327,7 +334,7 @@ function clientCode(p, stage, j, code, after) {
       if (fs.length) await attachFiles(p.project_no, stage, fs, { job_id: j.id, kind: code === 'C' ? 'client_comments' : 'approval' });
       const { error } = await S.sb.from('eng_jobs').update({ client_code: code, coded_at: new Date().toISOString(), status: code === 'C' ? 'code_c' : 'approved', client_comments: note || j.client_comments || null }).eq('id', j.id);
       if (error) throw error;
-      if (code === 'C') { const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: j.order_id, project_no: p.project_no, stage, rev: j.rev + 1, phase: j.phase || 1, status: 'unassigned', client_comments: note || L('راجع ملفات ملاحظات العميل', 'see client comment files'),
+      if (code === 'C') { const { error: e2 } = await S.sb.from('eng_jobs').insert({ order_id: j.order_id, project_no: p.project_no, stage, rev: j.rev + 1, phase: j.phase || 1, ...(j.part ? { part: j.part } : {}), status: 'unassigned', client_comments: note || L('راجع ملفات ملاحظات العميل', 'see client comment files'),
           notes: 'Code C on Rev' + revS(j.rev), assignee: j.assignee, assignee_name: j.assignee_name }); if (e2) throw e2;
         if (fs.length) { const nj = (await S.sb.from('eng_jobs').select('id').eq('project_no', p.project_no).eq('stage', stage).order('id', { ascending: false }).limit(1).single()).data;
           if (nj) await S.sb.from('project_files').update({ job_id: nj.id }).eq('job_id', j.id).eq('kind', 'client_comments'); } }

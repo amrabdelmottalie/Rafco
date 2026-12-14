@@ -59,7 +59,11 @@ async function callSave(r, quiet) {
 // ======================================================================
 //  2. internal calls (voice / video / screen) over the internet — WebRTC, signalling on the realtime channel "call-<user id>"
 // ======================================================================
-const CALL = { ch: null, peers: {}, pc: null, local: null, screen: null, peer: null, peerName: '', id: null, video: false, state: 'idle', polite: false, making: false, ignore: false, t0: 0, ringT: null, tone: null, iceQ: [] };
+// 2.30 (N48 / N50): GROUP calls (mesh: every member connects to every other member, up to 6), "➕ add a person" during a call,
+// speaker / earpiece (audio output) switch where the device allows it, a ring-back tone for the caller and a loud ring
+// (+ vibration) for the callee — the sound is unlocked on the first touch / click, so browsers and phones do not mute it.
+const CALL = { ch: null, peers: {}, id: null, video: false, state: 'idle', t0: 0, ringT: null, tone: null, local: null, screen: null, from: null, fromName: '', invited: {}, sink: '' };
+const CALL_MAX = 6;
 const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
 async function callInit() {
   if (!S.user?.id || CALL.ch || ME().role === 'pending') return;
@@ -67,102 +71,184 @@ async function callInit() {
   CALL.ch = S.sb.channel('call-' + S.user.id, { config: { broadcast: { self: false } } }).on('broadcast', { event: 'sig' }, ({ payload }) => callSig(payload).catch(e => console.warn('call', e))).subscribe();
   const beat = () => S.sb.rpc('touch_seen').then(() => {}, () => {}); beat(); setInterval(beat, 60000);
 }
+const CALL_CH = {};
 async function peerCh(uid) {
-  if (CALL.peers[uid]) return CALL.peers[uid];
+  if (CALL_CH[uid]) return CALL_CH[uid];
   const ch = S.sb.channel('call-' + uid, { config: { broadcast: { self: false } } });
   await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(L('مش قادر أوصل للسيرفر', 'Cannot reach the server'))), 8000); ch.subscribe(st => { if (st === 'SUBSCRIBED') { clearTimeout(t); res(); } }); });
-  return (CALL.peers[uid] = ch);
+  return (CALL_CH[uid] = ch);
 }
 async function callSend(uid, msg) { const ch = await peerCh(uid); return ch.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: uid, from: S.user.id, fromName: myName(), callId: msg.callId || CALL.id } }); }
 
-function ringTone(on) {
-  if (!on) { if (CALL.tone) { clearInterval(CALL.tone.iv); try { CALL.tone.ctx.close(); } catch (e) { /* */ } CALL.tone = null; } return; }
-  if (CALL.tone) return; try { const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const beep = () => { [440, 480].forEach(f => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; g.gain.value = 0.08; o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 1.2); }); };
-    beep(); CALL.tone = { ctx, iv: setInterval(beep, 3000) }; } catch (e) { /* no audio */ }
+// ---------- sound: one AudioContext, unlocked by the first touch / click ----------
+let CALL_AC = null;
+const callAC = () => { try { if (!CALL_AC) CALL_AC = new (window.AudioContext || window.webkitAudioContext)(); if (CALL_AC.state === 'suspended') CALL_AC.resume().catch(() => {}); } catch (e) { CALL_AC = null; } return CALL_AC; };
+['pointerdown', 'keydown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => callAC(), { capture: true, passive: true }));
+// kind: 'ring' (incoming — loud, two tones, vibration) | 'back' (ring-back for the caller — soft 425 Hz)
+function ringTone(on, kind = 'ring') {
+  if (!on) { if (CALL.tone) { clearInterval(CALL.tone.iv); try { navigator.vibrate?.(0); } catch (e) { /* */ } CALL.tone = null; } return; }
+  if (CALL.tone) return; const ctx = callAC(); if (!ctx) return;
+  const beep = () => { try { ctx.resume?.(); const t0 = ctx.currentTime;
+      (kind === 'ring' ? [[440, 0], [480, 0], [440, .45], [480, .45]] : [[425, 0]]).forEach(([f, d]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f;
+        g.gain.setValueAtTime(kind === 'ring' ? 0.35 : 0.12, t0 + d); g.gain.setValueAtTime(0, t0 + d + (kind === 'ring' ? .4 : 1)); o.connect(g).connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + (kind === 'ring' ? .42 : 1.02)); });
+      if (kind === 'ring') try { navigator.vibrate?.([400, 200, 400]); } catch (e) { /* */ } } catch (e) { /* */ } };
+  beep(); CALL.tone = { iv: setInterval(beep, kind === 'ring' ? 2000 : 4000) };
 }
+
+// ---------- the call screen ----------
+const callIni = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('');
 function callUI(mode) {
   let ov = $('#call-ov'); if (!ov) { ov = document.createElement('div'); ov.id = 'call-ov'; document.body.appendChild(ov); }
-  const ini = (CALL.peerName || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('');
-  if (mode === 'incoming') ov.innerHTML = `<div class="co-card"><div class="co-av">${esc(ini)}</div><b>${esc(CALL.peerName)}</b><div class="muted">${CALL.video ? L('مكالمة فيديو', 'Video call') : L('مكالمة صوت', 'Voice call')} — ${L('بيتصل بيك', 'is calling you')}</div>
+  if (mode === 'incoming') { const others = Object.values(CALL.invited || {}).filter(n => n && n !== CALL.fromName);
+    ov.innerHTML = `<div class="co-card"><div class="co-av">${esc(callIni(CALL.fromName))}</div><b>${esc(CALL.fromName)}</b><div class="muted">${CALL.video ? L('مكالمة فيديو', 'Video call') : L('مكالمة صوت', 'Voice call')} — ${L('بيتصل بيك', 'is calling you')}${others.length ? ` <br>${L('مع', 'with')} ${esc(others.join('، '))}` : ''}</div>
       <div class="co-btns"><button class="btn green" id="co-acc">📞 ${L('رد', 'Answer')}</button>${CALL.video ? `<button class="btn ghost" id="co-acc-a">🎙 ${L('رد صوت بس', 'Voice only')}</button>` : ''}<button class="btn red" id="co-dec">✖ ${L('رفض', 'Decline')}</button></div></div>`;
-  else ov.innerHTML = `<div class="co-call"><video id="co-rv" autoplay playsinline></video><div class="co-av big" id="co-rav">${esc(ini)}</div><video id="co-lv" autoplay playsinline muted></video>
-      <div class="co-top"><b>${esc(CALL.peerName)}</b> <span id="co-st" class="muted">${mode === 'calling' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…')}</span> <span id="co-tm" class="num"></span></div>
+    $('#co-acc', ov).onclick = () => callAccept(CALL.video); if ($('#co-acc-a', ov)) $('#co-acc-a', ov).onclick = () => callAccept(false);
+    $('#co-dec', ov).onclick = () => { callSend(CALL.from, { t: 'decline' }).catch(() => {}); callEnd('declined', true); }; return; }
+  ov.innerHTML = `<div class="co-call"><div class="co-grid" id="co-g"></div><video id="co-lv" autoplay playsinline muted></video>
+      <div class="co-top"><b id="co-names"></b> <span id="co-st" class="muted">${mode === 'calling' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…')}</span> <span id="co-tm" class="num"></span></div>
       <div class="co-bar"><button class="btn ghost" id="co-mic" title="${L('الميكروفون', 'Microphone')}">🎙</button><button class="btn ghost" id="co-cam" title="${L('الكاميرا', 'Camera')}">📷</button>
-        <button class="btn ghost" id="co-scr" title="${L('مشاركة الشاشة', 'Share screen')}">🖥</button><button class="btn red" id="co-end">☎ ${L('إنهاء', 'End')}</button></div></div>`;
+        <button class="btn ghost" id="co-scr" title="${L('مشاركة الشاشة', 'Share screen')}">🖥</button><button class="btn ghost" id="co-spk" title="${L('السماعة', 'Speaker / earpiece')}">🔊</button>
+        <button class="btn ghost" id="co-add" title="${L('ضيف حد للمكالمة', 'Add a person')}">➕</button><button class="btn red" id="co-end">☎ ${L('إنهاء', 'End')}</button></div></div>`;
   const b = id => $('#' + id, ov);
-  if (mode === 'incoming') { b('co-acc').onclick = () => callAccept(CALL.video); if (b('co-acc-a')) b('co-acc-a').onclick = () => callAccept(false); b('co-dec').onclick = () => { callSend(CALL.peer, { t: 'decline' }); callEnd('declined', true); }; return; }
-  b('co-end').onclick = () => { callSend(CALL.peer, { t: CALL.state === 'calling' ? 'cancel' : 'end' }).catch(() => {}); callEnd(CALL.state === 'calling' ? 'cancelled' : 'answered', true); };
+  b('co-end').onclick = () => callHangup();
   b('co-mic').onclick = e => { const t = CALL.local?.getAudioTracks()[0]; if (!t) return; t.enabled = !t.enabled; e.currentTarget.classList.toggle('off', !t.enabled); };
   b('co-cam').onclick = async e => { const t = CALL.local?.getVideoTracks()[0];
     if (t) { t.enabled = !t.enabled; e.currentTarget.classList.toggle('off', !t.enabled); return; }
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); const vt = s.getVideoTracks()[0]; CALL.local.addTrack(vt); CALL.pc?.addTrack(vt, CALL.local); $('#co-lv').srcObject = CALL.local; } catch (x) { toast(L('مش قادر أفتح الكاميرا', 'Cannot open the camera'), true); } };
-  b('co-scr').onclick = async () => { if (!CALL.pc) return; if (CALL.screen) return scrStop();
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: true }); const vt = s.getVideoTracks()[0]; CALL.local.addTrack(vt); Object.values(CALL.peers).forEach(p => p.pc?.addTrack(vt, CALL.local)); $('#co-lv').srcObject = CALL.local; } catch (x) { toast(L('مش قادر أفتح الكاميرا', 'Cannot open the camera'), true); } };
+  b('co-scr').onclick = async () => { if (CALL.screen) return scrStop();
     try { CALL.screen = await navigator.mediaDevices.getDisplayMedia({ video: true }); } catch (x) { return toast(isDesktopApp() ? L('مشاركة الشاشة شغالة من نسخة المتصفح، مش من برنامج الكمبيوتر', 'Screen sharing works from the browser version, not the desktop app') : L('ما اتشاركتش الشاشة', 'Screen not shared'), true); }
-    const st = CALL.screen.getVideoTracks()[0], snd = CALL.pc.getSenders().find(s => s.track?.kind === 'video');
-    if (snd) await snd.replaceTrack(st); else CALL.pc.addTrack(st, CALL.screen); st.onended = scrStop; $('#co-scr').classList.add('on'); };
+    const st = CALL.screen.getVideoTracks()[0];
+    for (const p of Object.values(CALL.peers)) { if (!p.pc) continue; const snd = p.pc.getSenders().find(s => s.track?.kind === 'video'); if (snd) await snd.replaceTrack(st); else p.pc.addTrack(st, CALL.screen); }
+    st.onended = scrStop; $('#co-scr').classList.add('on'); };
+  b('co-spk').onclick = () => callSpeaker();
+  b('co-add').onclick = () => callAddPick();
   const lv = $('#co-lv', ov); if (CALL.local) lv.srcObject = CALL.local;
+  callDraw();
 }
-async function scrStop() { if (!CALL.screen) return; const cam = CALL.local?.getVideoTracks()[0], snd = CALL.pc?.getSenders().find(s => s.track?.kind === 'video');
-  CALL.screen.getTracks().forEach(t => t.stop()); CALL.screen = null; if (snd) await snd.replaceTrack(cam || null).catch(() => {}); $('#co-scr')?.classList.remove('on'); }
+// one tile per member (video, or the initials while there is no picture)
+function callDraw() {
+  const g = $('#co-g'); if (!g) return; const ps = Object.entries(CALL.peers);
+  g.className = 'co-grid n' + Math.max(1, ps.length);
+  ps.forEach(([uid, p]) => { let t = g.querySelector(`[data-u="${uid}"]`);
+    if (!t) { g.insertAdjacentHTML('beforeend', `<div class="co-tile" data-u="${uid}"><video autoplay playsinline></video><div class="co-av big">${esc(callIni(p.name))}</div><span class="co-nm">${esc(p.name || '')}</span><span class="co-ps muted"></span></div>`); t = g.querySelector(`[data-u="${uid}"]`);
+      if (CALL.sink) { const v = $('video', t); v.setSinkId?.(CALL.sink).catch(() => {}); } }
+    const v = $('video', t); if (p.stream && v.srcObject !== p.stream) v.srcObject = p.stream;
+    const hasV = !!p.stream?.getVideoTracks().some(x => x.readyState === 'live' && !x.muted); $('.co-av', t).classList.toggle('hide', hasV);
+    $('.co-ps', t).textContent = p.state === 'connected' ? '' : p.state === 'ringing' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…'); });
+  [...g.children].forEach(t => { if (!CALL.peers[t.dataset.u]) t.remove(); });
+  const nm = $('#co-names'); if (nm) nm.textContent = ps.map(([, p]) => p.name).filter(Boolean).join('، ');
+}
+async function scrStop() { if (!CALL.screen) return; const cam = CALL.local?.getVideoTracks()[0];
+  CALL.screen.getTracks().forEach(t => t.stop()); CALL.screen = null;
+  for (const p of Object.values(CALL.peers)) { const snd = p.pc?.getSenders().find(s => s.track?.kind === 'video'); if (snd) await snd.replaceTrack(cam || null).catch(() => {}); }
+  $('#co-scr')?.classList.remove('on'); }
+// speaker / earpiece: the audio outputs the device gives to the browser (Chrome on PC and most Android phones; iPhone web does not allow it)
+async function callSpeaker() {
+  const vids = $$('#co-g video'); if (!vids.length) return;
+  if (!('setSinkId' in HTMLMediaElement.prototype)) return toast(L('الجهاز ده مش بيسمح للبرنامج يغيّر السماعة — غيّرها من زرار الصوت في الموبايل أو من إعدادات الصوت', 'This device does not let the program switch the speaker — use the phone\'s own audio button or sound settings'), true);
+  let outs = []; try { outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput'); } catch (e) { /* */ }
+  if (outs.length < 2) return toast(L('مفيش غير سماعة واحدة متاحة للبرنامج على الجهاز ده', 'Only one audio output is available to the program on this device'), true);
+  const m = modal({ title: `🔊 ${L('الصوت يطلع من', 'Play the sound on')}`, body: outs.map((d, i) => `<div><label class="chk"><input type="radio" name="spk" value="${i}" ${d.deviceId === CALL.sink || (!CALL.sink && d.deviceId === 'default') ? 'checked' : ''}> ${esc(d.label || (L('سماعة', 'Output') + ' ' + (i + 1)))}</label></div>`).join(''),
+    foot: `<button class="btn green" id="spk-ok">✔</button>` });
+  $('#spk-ok', m.el).onclick = async () => { const d = outs[Number($('[name="spk"]:checked', m.el)?.value)]; if (!d) return m.close(); CALL.sink = d.deviceId;
+    for (const v of $$('#co-g video')) await v.setSinkId(d.deviceId).catch(() => {}); m.close(); };
+}
 async function getMedia(video) {
   try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
   catch (e) { if (video) { toast(L('الكاميرا مش متاحة — هتكمل صوت بس', 'No camera — continuing with voice only'), true); return getMedia(false); }
     throw new Error(L('محتاج تسمح للبرنامج يستخدم الميكروفون', 'Allow the program to use the microphone')); }
 }
-function makePC() {
-  const pc = new RTCPeerConnection(ICE); CALL.pc = pc; CALL.iceQ = [];
-  pc.onicecandidate = e => { if (e.candidate) callSend(CALL.peer, { t: 'ice', c: e.candidate.toJSON() }).catch(() => {}); };
-  pc.ontrack = e => { const rv = $('#co-rv'); if (!rv) return; rv.srcObject = e.streams[0] || new MediaStream([e.track]); const hasV = () => rv.srcObject.getVideoTracks().some(t => t.readyState === 'live');
-    $('#co-rav')?.classList.toggle('hide', hasV()); e.track.onunmute = () => $('#co-rav')?.classList.toggle('hide', hasV()); };
-  pc.onnegotiationneeded = async () => { try { CALL.making = true; await pc.setLocalDescription(); await callSend(CALL.peer, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { CALL.making = false; } };
+// ---------- one peer connection per member (perfect negotiation; the smaller user id is the "polite" side) ----------
+function peerAdd(uid, name, state = 'connecting') { if (!CALL.peers[uid]) CALL.peers[uid] = { name, state, pc: null, iceQ: [], making: false, ignore: false, polite: String(S.user.id) < String(uid), stream: null }; else if (name) CALL.peers[uid].name = name; return CALL.peers[uid]; }
+function peerPC(uid) {
+  const P = CALL.peers[uid]; if (!P) return null; if (P.pc) return P.pc;
+  const pc = new RTCPeerConnection(ICE); P.pc = pc;
+  pc.onicecandidate = e => { if (e.candidate) callSend(uid, { t: 'ice', c: e.candidate.toJSON() }).catch(() => {}); };
+  pc.ontrack = e => { P.stream = e.streams[0] || new MediaStream([e.track]); e.track.onunmute = () => callDraw(); e.track.onended = () => callDraw(); callDraw(); };
+  pc.onnegotiationneeded = async () => { try { P.making = true; await pc.setLocalDescription(); await callSend(uid, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { P.making = false; } };
   pc.onconnectionstatechange = () => { const s = pc.connectionState;
-    if (s === 'connected' && !CALL.t0) { CALL.t0 = Date.now(); const st = $('#co-st'); if (st) st.textContent = ''; CALL.tick = setInterval(() => { const x = Math.floor((Date.now() - CALL.t0) / 1000), el = $('#co-tm'); if (el) el.textContent = `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; }, 1000); }
-    if (s === 'failed') { toast(L('الاتصال ما نجحش — غالباً شبكة أحد الطرفين بتمنع المكالمات المباشرة', 'The call could not connect — one of the networks blocks direct calls'), true); callSend(CALL.peer, { t: 'end' }).catch(() => {}); callEnd('failed', true); } };
-  CALL.local.getTracks().forEach(t => pc.addTrack(t, CALL.local));
+    if (s === 'connected') { P.state = 'connected'; ringTone(false); if (CALL.state !== 'in') CALL.state = 'in';
+      if (!CALL.t0) { CALL.t0 = Date.now(); const st = $('#co-st'); if (st) st.textContent = ''; CALL.tick = setInterval(() => { const x = Math.floor((Date.now() - CALL.t0) / 1000), el = $('#co-tm'); if (el) el.textContent = `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; }, 1000); } }
+    if (s === 'failed') { toast(`${P.name || ''}: ${L('الاتصال ما نجحش — غالباً الشبكة بتمنع المكالمات المباشرة', 'could not connect — the network blocks direct calls')}`, true); peerDrop(uid); }
+    callDraw(); };
+  CALL.local?.getTracks().forEach(t => pc.addTrack(t, CALL.local));
   return pc;
 }
+function peerDrop(uid) { const P = CALL.peers[uid]; if (!P) return; try { P.pc?.close(); } catch (e) { /* */ } delete CALL.peers[uid]; callDraw();
+  if (!Object.keys(CALL.peers).length && CALL.state !== 'idle') { toast(L('المكالمة خلصت', 'Call ended')); callEnd('answered', true); } }
+const callMembers = () => [{ id: S.user.id, name: myName() }, ...Object.entries(CALL.peers).filter(([, p]) => p.state === 'connected' || p.state === 'connecting').map(([id, p]) => ({ id, name: p.name }))];
+
+// ---------- start / ring / add / accept ----------
 async function callStart(uid, name, video) {
   if (CALL.state !== 'idle') return toast(L('انت في مكالمة دلوقتي', 'You are already in a call'), true);
   if (!window.RTCPeerConnection || !navigator.mediaDevices) return toast(L('الجهاز ده ما بيدعمش المكالمات', 'This device does not support calls'), true);
-  Object.assign(CALL, { peer: uid, peerName: name, video, id: 'c' + Date.now() + Math.random().toString(36).slice(2, 7), state: 'calling', polite: false, t0: 0 });
+  callAC();
+  Object.assign(CALL, { id: 'c' + Date.now() + Math.random().toString(36).slice(2, 7), video, state: 'calling', t0: 0, peers: {}, invited: {} });
   try { CALL.local = await getMedia(video); } catch (e) { CALL.state = 'idle'; return toast(e.message, true); }
-  callUI('calling');
-  try { await callSend(uid, { t: 'ring', video }); } catch (e) { toast(e.message, true); return callEnd('failed', false); }
-  CALL.ringT = setTimeout(() => { if (CALL.state !== 'calling') return; callSend(uid, { t: 'cancel' }).catch(() => {});
-    notify('user:' + uid, `📞 ${L('مكالمة فايتة من', 'Missed call from')} ${myName()}`, { kind: 'call_missed', ref: S.user.id }); toast(L('مردّش', 'No answer'), true); callEnd('no_answer', true); }, 40000);
+  callUI('calling'); await callInvite(uid, name);
+}
+async function callInvite(uid, name) {
+  if (Object.keys(CALL.peers).length >= CALL_MAX - 1) return toast(L('أقصى عدد في المكالمة', 'Maximum members') + ' ' + CALL_MAX, true);
+  if (CALL.peers[uid]) return toast(L('موجود في المكالمة بالفعل', 'Already in the call'), true);
+  peerAdd(uid, name, 'ringing'); CALL.invited[uid] = name; callDraw(); if (CALL.state === 'calling') ringTone(true, 'back');
+  try { await callSend(uid, { t: 'ring', video: CALL.video, members: callMembers() }); } catch (e) { toast(e.message, true); peerDrop(uid); return; }
+  setTimeout(() => { const P = CALL.peers[uid]; if (!P || P.state !== 'ringing') return; callSend(uid, { t: 'cancel' }).catch(() => {});
+    notify('user:' + uid, `📞 ${L('مكالمة فايتة من', 'Missed call from')} ${myName()}`, { kind: 'call_missed', ref: S.user.id }); toast(`${name || ''}: ${L('مردّش', 'No answer')}`, true); peerDrop(uid); }, 40000);
+}
+async function callAddPick() {
+  const ppl = (await fetchAll(() => S.sb.from('profiles').select('id,full_name,email,role,last_seen').neq('role', 'pending').order('full_name')).catch(() => [])).filter(p => p.id !== S.user.id && !CALL.peers[p.id]);
+  const on = p => p.last_seen && Date.now() - new Date(p.last_seen).getTime() < 3 * 60e3;
+  const m = modal({ title: `➕ ${L('ضيف حد للمكالمة', 'Add a person to the call')}`, body: `<input id="ca-q" placeholder="${L('بحث بالاسم', 'Search by name')}" style="width:100%;margin-bottom:6px"><div id="ca-l" style="max-height:50vh;overflow:auto"></div>` });
+  const draw = () => { const q = $('#ca-q', m.el).value.trim().toLowerCase();
+    $('#ca-l', m.el).innerHTML = ppl.filter(p => !q || String(p.full_name || p.email).toLowerCase().includes(q)).sort((a, b) => on(b) - on(a)).map(p => `<div class="ca-r" data-ca="${p.id}" style="padding:6px;border-bottom:1px solid #eee;cursor:pointer">${on(p) ? '🟢' : '⚪'} ${esc(p.full_name || p.email)}</div>`).join('') || `<div class="muted">${L('مفيش حد', 'Nobody')}</div>`;
+    $$('[data-ca]', m.el).forEach(r => r.onclick = () => { const p = ppl.find(x => x.id === r.dataset.ca); m.close(); callInvite(p.id, p.full_name || p.email); }); };
+  $('#ca-q', m.el).oninput = draw; draw();
 }
 async function callAccept(video) {
   ringTone(false); clearTimeout(CALL.ringT);
-  try { CALL.local = await getMedia(video); } catch (e) { toast(e.message, true); callSend(CALL.peer, { t: 'decline' }).catch(() => {}); return callEnd('declined', false); }
-  CALL.state = 'connecting'; CALL.polite = true; callUI('connected'); makePC(); await callSend(CALL.peer, { t: 'accept' });
+  try { CALL.local = await getMedia(video); } catch (e) { toast(e.message, true); callSend(CALL.from, { t: 'decline' }).catch(() => {}); return callEnd('declined', false); }
+  CALL.state = 'in'; CALL.video = video; callUI('connected');
+  // connect to everyone already in the call (the inviter included); each side starts its own connection
+  for (const mb of CALL.members || []) { if (mb.id === S.user.id) continue; peerAdd(mb.id, mb.name, 'connecting'); peerPC(mb.id); await callSend(mb.id, { t: 'join' }).catch(() => {}); }
+  callDraw();
 }
+function callHangup() { Object.keys(CALL.peers).forEach(uid => callSend(uid, { t: CALL.peers[uid].state === 'ringing' ? 'cancel' : 'leave' }).catch(() => {})); callEnd(CALL.t0 ? 'answered' : 'cancelled', true); }
+
+// ---------- signals ----------
 async function callSig(m) {
   if (!m || m.to !== S.user?.id) return;
-  if (m.t === 'ring') { if (CALL.state !== 'idle') return callSend(m.from, { t: 'busy', callId: m.callId });
-    Object.assign(CALL, { peer: m.from, peerName: m.fromName || '', video: !!m.video, id: m.callId, state: 'ringing', t0: 0 }); callUI('incoming'); ringTone(true);
-    try { if (document.hidden && window.Notification && Notification.permission === 'granted') new Notification('📞 ' + (m.fromName || ''), { body: L('بيتصل بيك على RAFCO', 'is calling you on RAFCO') }); } catch (e) { /* */ }
+  if (m.t === 'ring') {
+    if (CALL.state !== 'idle') { if (m.callId !== CALL.id) callSend(m.from, { t: 'busy', callId: m.callId }).catch(() => {}); return; }
+    Object.assign(CALL, { id: m.callId, from: m.from, fromName: m.fromName || '', video: !!m.video, state: 'ringing', t0: 0, peers: {}, members: m.members || [{ id: m.from, name: m.fromName }], invited: Object.fromEntries((m.members || []).map(x => [x.id, x.name])) });
+    callUI('incoming'); ringTone(true, 'ring');
+    try { if (window.Notification && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) new Notification('📞 ' + (m.fromName || ''), { body: L('بيتصل بيك على RAFCO', 'is calling you on RAFCO'), requireInteraction: true }); } catch (e) { /* */ }
     CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 45000); return; }
-  if (m.callId !== CALL.id || m.from !== CALL.peer) return;
-  if (m.t === 'cancel') { if (CALL.state === 'ringing') { toast(`📞 ${L('مكالمة فايتة من', 'Missed call from')} ${m.fromName || ''}`, true); callEnd('missed', false); } return; }
-  if (m.t === 'busy') { toast(L('مشغول في مكالمة تانية', 'Busy on another call'), true); return callEnd('busy', true); }
-  if (m.t === 'decline') { toast(L('رفض المكالمة', 'Declined the call'), true); return callEnd('declined', true); }
-  if (m.t === 'end') { toast(L('المكالمة خلصت', 'Call ended')); return callEnd('answered', CALL.polite === false); }
-  if (m.t === 'accept' && CALL.state === 'calling') { clearTimeout(CALL.ringT); CALL.state = 'connecting'; const st = $('#co-st'); if (st) st.textContent = L('بيوصل…', 'Connecting…'); makePC(); return; }
-  const pc = CALL.pc; if (!pc) return;
-  if (m.t === 'sdp') { const d = m.d, collision = d.type === 'offer' && (CALL.making || pc.signalingState !== 'stable'); CALL.ignore = !CALL.polite && collision; if (CALL.ignore) return;
-    await pc.setRemoteDescription(d); for (const c of CALL.iceQ.splice(0)) await pc.addIceCandidate(c).catch(() => {});
-    if (d.type === 'offer') { await pc.setLocalDescription(); await callSend(CALL.peer, { t: 'sdp', d: pc.localDescription.toJSON() }); } return; }
-  if (m.t === 'ice') { if (!pc.remoteDescription) { CALL.iceQ.push(m.c); return; } try { await pc.addIceCandidate(m.c); } catch (e) { if (!CALL.ignore) console.warn(e); } }
+  if (m.callId !== CALL.id) return;
+  if (m.t === 'cancel') { if (CALL.state === 'ringing' && m.from === CALL.from) { toast(`📞 ${L('مكالمة فايتة من', 'Missed call from')} ${m.fromName || ''}`, true); callEnd('missed', false); } return; }
+  if (m.t === 'busy') { toast(`${m.fromName || ''}: ${L('مشغول في مكالمة تانية', 'busy on another call')}`, true); return peerDrop(m.from); }
+  if (m.t === 'decline') { toast(`${m.fromName || ''}: ${L('رفض المكالمة', 'declined the call')}`, true); return peerDrop(m.from); }
+  if (m.t === 'leave' || m.t === 'end') { if (CALL.peers[m.from]) { toast(`${m.fromName || ''} ${L('خرج من المكالمة', 'left the call')}`); peerDrop(m.from); } return; }
+  if (m.t === 'join') {   // someone answered (my invitation or another member's) — connect to him
+    if (CALL.state === 'idle' || CALL.state === 'ringing') return;
+    const P = peerAdd(m.from, m.fromName, 'connecting'); if (P.state === 'ringing') P.state = 'connecting';
+    if (CALL.state === 'calling') CALL.state = 'in'; ringTone(false); const st = $('#co-st'); if (st && !CALL.t0) st.textContent = L('بيوصل…', 'Connecting…'); peerPC(m.from); callDraw(); return; }
+  const P = CALL.peers[m.from]; const pc = P && peerPC(m.from); if (!pc) return;
+  if (m.t === 'sdp') { const d = m.d, collision = d.type === 'offer' && (P.making || pc.signalingState !== 'stable'); P.ignore = !P.polite && collision; if (P.ignore) return;
+    await pc.setRemoteDescription(d); for (const c of P.iceQ.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+    if (d.type === 'offer') { await pc.setLocalDescription(); await callSend(m.from, { t: 'sdp', d: pc.localDescription.toJSON() }); } return; }
+  if (m.t === 'ice') { if (!pc.remoteDescription) { P.iceQ.push(m.c); return; } try { await pc.addIceCandidate(m.c); } catch (e) { if (!P.ignore) console.warn(e); } }
 }
 function callEnd(result, iLog) {
-  const dur = CALL.t0 ? Math.round((Date.now() - CALL.t0) / 1000) : 0, peer = CALL.peerName;
+  const dur = CALL.t0 ? Math.round((Date.now() - CALL.t0) / 1000) : 0, names = Object.values(CALL.peers).map(p => p.name).concat(CALL.state === 'ringing' ? [CALL.fromName] : []).filter(Boolean).join('، ');
   ringTone(false); clearTimeout(CALL.ringT); clearInterval(CALL.tick);
-  try { CALL.pc?.close(); } catch (e) { /* */ } [CALL.local, CALL.screen].forEach(s => s?.getTracks().forEach(t => t.stop()));
-  Object.assign(CALL, { pc: null, local: null, screen: null, state: 'idle', t0: 0, iceQ: [], making: false, ignore: false });
+  Object.values(CALL.peers).forEach(p => { try { p.pc?.close(); } catch (e) { /* */ } }); [CALL.local, CALL.screen].forEach(s => s?.getTracks().forEach(t => t.stop()));
+  Object.assign(CALL, { peers: {}, local: null, screen: null, state: 'idle', t0: 0, id: null, from: null, members: [], invited: {} });
   $('#call-ov')?.remove();
-  if (iLog) S.sb.from('call_logs').insert({ source: 'internal', direction: 'internal', by_user: S.user?.id, by_name: myName(), contact_name: peer, duration_s: dur || null, result }).then(() => {}, () => {});
+  if (iLog) S.sb.from('call_logs').insert({ source: 'internal', direction: 'internal', by_user: S.user?.id, by_name: myName(), contact_name: names, duration_s: dur || null, result }).then(() => {}, () => {});
 }
+{ const st = document.createElement('style'); st.textContent = `#call-ov .co-grid{position:absolute;inset:0 0 64px 0;display:grid;gap:6px;padding:6px;grid-template-columns:1fr}#call-ov .co-grid.n2{grid-template-columns:1fr 1fr}#call-ov .co-grid.n3,#call-ov .co-grid.n4{grid-template-columns:1fr 1fr}#call-ov .co-grid.n5,#call-ov .co-grid.n6{grid-template-columns:1fr 1fr 1fr}
+#call-ov .co-tile{position:relative;background:#0b1220;border-radius:10px;overflow:hidden;min-height:120px}#call-ov .co-tile video{width:100%;height:100%;object-fit:contain}#call-ov .co-nm{position:absolute;bottom:6px;inset-inline-start:8px;color:#fff;font-weight:600;text-shadow:0 1px 2px #000}#call-ov .co-ps{position:absolute;top:6px;inset-inline-start:8px;color:#cbd5e1}
+#call-ov .co-tile .co-av.big{width:90px;height:90px;font-size:32px}`; document.head.appendChild(st); }
 
 // ======================================================================
 //  3. Company directory — everyone, online status, call / video / chat / phone / WhatsApp

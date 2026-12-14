@@ -151,12 +151,12 @@ async function openJob(j, stage) {
   const canWork = mine && ['in_progress', 'returned'].includes(j.status);
   const items = stage === 'detailing' ? await fetchAll(() => S.sb.from('fab_items').select('kind,weight_kg,qty').eq('job_id', j.id)).catch(() => []) : [];
   const sum = k => items.filter(i => i.kind === k);
-  const m = modal({ wide: true, title: `${j.project_no} — ${pname(j.project_no)} — ${L(STAGES[stage].ar, STAGES[stage].en)} Phase ${j.phase || 1} Rev${revS(j.rev)}`, body: `
+  const m = modal({ wide: true, title: `${j.project_no} — ${pname(j.project_no)} — ${L(STAGES[stage].ar, STAGES[stage].en)}${stage === 'detailing' ? ' ' + jobPartTxt(j.part) : ''} Phase ${j.phase || 1} Rev${revS(j.rev)}`, body: `
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${jobPill(j)} <span>${L('المهندس', 'Engineer')}: <b>${esc(j.assignee_name || '—')}</b></span>
       <span>${L('الوقت المتوقع', 'Estimated')}: <b class="num">${fmt(j.est_hours || 0)} h</b></span>${j.actual_hours ? `<span>${L('الفعلي', 'Actual')}: <b class="num">${fmt(j.actual_hours)} h</b></span>` : ''}</div>
     ${j.notes ? `<p class="muted">${esc(j.notes)}</p>` : ''}${j.client_comments ? `<div class="msg err">💬 ${L('ملاحظات العميل', 'Client comments')}: ${esc(j.client_comments)}</div>` : ''}
     ${j.review_comments ? `<div class="msg wait">🔍 ${L('ملاحظات المراجعة', 'Review comments')}: ${esc(j.review_comments)}</div>` : ''}
-    ${canWork ? (stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><div class="up-row"><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} ${['assembly_list', 'part_list', 'bolt_list'].includes(k) ? '' : 'multiple'}><span class="up-x" data-x="${k}" title="${L('شيل الملف', 'Remove the file')}">✕</span></div></div>`).join('')}</div>
+    ${canWork ? (stage === 'detailing' && j.part === 'erec' ? `<div class="field"><label>🏗 ${L('فولدر رسومات التركيب (PDF + أوتوكاد)', 'Erection drawings folder (PDF + AutoCAD)')}</label>${folderInput('data-up="erection"')}</div>` : stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><div class="up-row"><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} ${['assembly_list', 'part_list', 'bolt_list'].includes(k) ? '' : 'multiple'}><span class="up-x" data-x="${k}" title="${L('شيل الملف', 'Remove the file')}">✕</span></div></div>`).join('')}</div>
         <div id="oj-parse" class="muted"></div>` : `<div class="field"><label>${L('ملفات التصميم (رسومات، Calc note…)', 'Design files (drawings, calc note…)')}</label><input type="file" data-up="submission" multiple></div>`)
       + `<button class="btn ghost" id="oj-up">⬆ ${L('رفع الملفات', 'Upload files')}</button>` : ''}
     ${items.length ? `<p>📦 ${L('أيتمز من الأسمبلي ليست', 'Assembly items')}: <b>${sum('assembly').length}</b> (${fmt(sum('assembly').reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t) — ${L('بارت', 'Parts')}: <b>${sum('part').length}</b> — ${L('مسامير وإكسسوارات', 'Bolts & accessories')}: <b>${sum('bolt').length}</b></p>` : ''}
@@ -171,7 +171,7 @@ async function openJob(j, stage) {
     $('.f-x', li).onclick = async () => { if (!(await confirmBox(`${L('مسح الملف', 'Delete the file')} ${f.name}?`))) return;
       const { error } = await S.sb.from('project_files').delete().eq('id', f.id); if (error) return fail(error);
       const kk = { assembly_list: ['assembly'], part_list: ['part'], bolt_list: ['bolt'] }[f.kind];
-      if (kk && !fs.some(o => o.id !== f.id && o.kind === f.kind)) await S.sb.from('fab_items').delete().eq('job_id', j.id).in('kind', kk).eq('approved', false);
+      if (kk) await jobListReimport(j, f.kind, fs.filter(o => o.id !== f.id));
       toast(L('اتمسح ✔', 'Deleted ✔')); reopen(); }; });
   const reopen = async () => { const { data } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).single(); m.close(); openJob(data, stage); };
   const parsed = {};
@@ -201,7 +201,7 @@ async function openJob(j, stage) {
   if ($('#oj-acc', m.el)) $('#oj-acc', m.el).onclick = async () => { const { error } = await S.sb.from('eng_jobs').update({ status: 'in_progress', accepted_at: new Date().toISOString() }).eq('id', j.id); if (error) return fail(error);
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':accepted', ME().full_name); refreshInbox(); reopen(); };
   if ($('#oj-sub', m.el)) $('#oj-sub', m.el).onclick = async () => {
-    if (stage === 'detailing' && !fs.some(f => f.kind === 'bolt_list') && !$('[data-up="bolt_list"]', m.el)?.files.length) return toast(L('لازم ترفع البولت ليست (Bolt List) قبل ما تسلّم', 'Upload the Bolt List before submitting'), true);
+    if (stage === 'detailing' && j.part !== 'erec' && !fs.some(f => f.kind === 'bolt_list') && !$('[data-up="bolt_list"]', m.el)?.files.length) return toast(L('لازم ترفع البولت ليست (Bolt List) قبل ما تسلّم', 'Upload the Bolt List before submitting'), true);
     try { await doUpload(); } catch (e) { return fail(e); }
     const fs2 = await jobFiles(j.id); if (!fs2.length) return toast(L('لازم ترفع ملفات الشغل الأول', 'Upload the work files first'), true);
     const h = await prompt2(L('عدد الساعات الفعلية اللي اشتغلتها على المشروع ده', 'Actual hours you worked on this'), String(j.actual_hours || j.est_hours || '')); if (h === null) return;

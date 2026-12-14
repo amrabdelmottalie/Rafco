@@ -131,7 +131,7 @@ function confirmBox(text) {
 
 // ---------- generic sortable / paged table ----------
 // cols: [{key,label,f:(row)=>html, num:bool, sum:bool, x:(row)=>exportValue}]
-function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc = false, footer = true, filters }) {
+function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc = false, footer = true, filters, onView }) {
   let sk = sortKey, sd = sortDesc, page = 0;
   const val = (r, c) => (c.v ? c.v(r) : r[c.key]);
   // per-column filter row (on by default in the accounting screens): text = contains, numbers accept > < = and a range a..b
@@ -145,6 +145,7 @@ function grid(container, { cols, rows, onRow, pageSize = 300, sortKey, sortDesc 
   function draw() {
     let rs = fOn ? rows.filter(pass) : rows.slice();
     if (typeof container._ext === 'function') rs = rs.filter(container._ext);   // 2.24: a KPI card above the table can filter it
+    if (onView) try { onView(rs); } catch (e) { console.warn(e); }   // 2.30: the page follows the column filters (KPI cards, Excel export)
     if (sk) {
       const c = cols.find(c => c.key === sk);
       rs.sort((a, b) => {
