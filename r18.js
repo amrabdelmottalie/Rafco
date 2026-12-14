@@ -398,6 +398,8 @@ async function qt3dInject(z, D) {
   const txt = bk => x.slice(bk.s, bk.e).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
   const sect = x.slice(x.lastIndexOf('<w:sectPr')), pw = +(sect.match(/<w:pgSz w:w="(\d+)"/) || [0, 11906])[1], ml = +(sect.match(/w:left="(\d+)"/) || [0, 1000])[1], mr = +(sect.match(/w:right="(\d+)"/) || [0, 1000])[1];
   const cw = Math.round((pw - ml - mr) / 20 * 12700) - 12700 * 4;
+  const pgH = +(sect.match(/<w:pgSz[^>]*w:h="(\d+)"/) || [0, 16838])[1], mt = +(sect.match(/<w:pgMar[^>]*w:top="(\d+)"/) || [0, 1440])[1], mb = +(sect.match(/<w:pgMar[^>]*w:bottom="(\d+)"/) || [0, 1440])[1];
+  const bodyPt = Math.max(300, (pgH - mt - mb) / 20 - 24);   // a little room for the paragraph's own line
   let rels = z.file('word/_rels/document.xml.rels').asText(); const edits = []; let n = 0;
   for (const b of want) {
     const bk = blocks.find(k => k.t === 'tbl' && /Building Parameters/.test(txt(k)) && txt(k).includes(String(b.name || ''))); if (!bk) continue;
@@ -408,19 +410,26 @@ async function qt3dInject(z, D) {
 
     n++; const rid = 'rIdRF3D' + n, file = `media/rf3d_${n}.png`; z.file('word/' + file, card.bytes);
     rels = rels.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${file}"/></Relationships>`);
-    const maxH = 660 * 12700; let cx = cw, cy = Math.round(cw * card.h / card.w); if (cy > maxH) { cx = Math.round(maxH * card.w / card.h); cy = maxH; } const id = 9100 + n;
+    const maxH = Math.round(bodyPt * 12700); let cx = cw, cy = Math.round(cw * card.h / card.w); if (cy > maxH) { cx = Math.round(maxH * card.w / card.h); cy = maxH; } const id = 9100 + n;
     pic += `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Building ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="rf3d_${n}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
     }
     edits.push([bk.s, bk.e, pic]); }
   // 2.26 (engine 0.9.6): page 3 = the engine's A4 picture (one page per building that has it), before "Project Location"
   const p3s = (D.buildings || []).filter(b => b.page3), loc = blocks.find(k => k.t === 'p' && /Project Location/.test(txt(k)));
-  if (p3s.length && loc) { let html = '';
+  // 2.29 (N40): no blank pages — the picture goes BEFORE the "To: / Attn:" lines that open the template's page 3
+  // (they used to stay alone on one page, the picture went to the next, and the extra page-break paragraph made one more
+  // empty page), each picture starts its own page, and it is never taller than the text area of the page.
+  let at = loc ? blocks.indexOf(loc) : -1; while (at > 0 && blocks[at - 1].t === 'p' && /^\s*(To|Attn)\s*:/i.test(txt(blocks[at - 1]))) at--;
+  const toBk = at >= 0 ? blocks[at] : null;
+  if (p3s.length && toBk) { let html = '';
     for (const b of p3s) { n++; const rid = 'rIdRF3D' + n, file = `media/rf3d_${n}.jpeg`, raw = atob(b.page3.split(',')[1]), u8 = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u8[i] = raw.charCodeAt(i);
       z.file('word/' + file, u8); rels = rels.replace('</Relationships>', `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${file}"/></Relationships>`);
       const im = await new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = b.page3; }); const ar = im ? im.naturalHeight / im.naturalWidth : 2339 / 1654;
-      const maxH = 668 * 12700; let cx = cw + 12700 * 4, cy = Math.round(cx * ar); if (cy > maxH) { cy = maxH; cx = Math.round(cy / ar); }
-      html += `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9100 + n}" name="Page 3 ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9100 + n}" name="p3_${n}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p>`; }
-    edits.push([loc.s, loc.s, html]); }
+      const maxH = Math.round(bodyPt * 12700); let cx = cw + 12700 * 4, cy = Math.round(cx * ar); if (cy > maxH) { cy = maxH; cx = Math.round(cy / ar); }
+      html += `<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${9100 + n}" name="Page 3 ${esc(b.name || '')}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${9100 + n}" name="p3_${n}.jpeg"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`; }
+    // the "To:" line (and the Project Location page after it) starts a new page after the last picture
+    let tp = x.slice(toBk.s, toBk.e); if (!/<w:pageBreakBefore\/>/.test(tp)) tp = /<w:pPr>/.test(tp) ? tp.replace(/<w:pPr>(<w:pStyle [^>]*\/>)?/, (m, st) => `<w:pPr>${st || ''}<w:pageBreakBefore/>`) : tp.replace(/^(<w:p\b[^>]*>)/, '$1<w:pPr><w:pageBreakBefore/></w:pPr>');
+    edits.push([toBk.s, toBk.e, html + tp]); }
   edits.sort((a, b) => b[0] - a[0]).forEach(([s, e, r]) => { x = x.slice(0, s) + r + x.slice(e); });
   z.file('word/document.xml', x); z.file('word/_rels/document.xml.rels', rels);
   const ct = z.file('[Content_Types].xml').asText(); if (!/Extension="png"/i.test(ct)) z.file('[Content_Types].xml', ct.replace('<Types ', '<Types ').replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>'));

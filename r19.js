@@ -114,12 +114,26 @@ const ctHtml = t => CT_BADGE[t] ? `<span class="ct-badge" style="background:${CT
 //  from the RAFCO-Frame design inputs saved on the estimation
 // ----------------------------------------------------------------------
 { const base = buildQuoteDraft; buildQuoteDraft = function (r, client, blds, ests, prev, rev) { const D = base(r, client, blds, ests, prev, rev); if (prev) return D;
-    try { for (const b of D.buildings || []) { const e = (ests || []).find(x => x.building === b.name && x.inputs?._rframe?.fields) || (ests || []).find(x => x.inputs?._rframe?.fields); const F = e?.inputs?._rframe?.fields; if (!F) continue;
-        const v = k => String(F[k] ?? '').trim(), ral = v('skin_colour').replace(/^RAL\s*/i, '');
-        if (v('panel_core')) { b.roof_ins = b.wall_ins = v('panel_core'); }
-        if (v('skin_out')) { b.roof_thk = b.wall_thk = v('skin_out'); }
+    // 2.29 (N39): ONE source — the cladding choice used for the price (e.g. "sandwich panel 50 PIR - 0.5 mm") gives
+    // type, core, panel and skin thickness; colour / coat / inner skin / density / accessories come from the cladding
+    // specification of the "المبنى" tab (older estimates: from the RAFCO-Frame design inputs).
+    try { for (const b of D.buildings || []) {
+        const e = (ests || []).find(x => x.building === b.name) || (ests || [])[0]; if (!e) continue;
+        const I = e.inputs || {}, F = I._rframe?.fields || {}, C = I._cspec || {}, cell = a => I['SUMMARY!' + a];
+        const v = k => String(C[k] ?? F[k] ?? '').trim(), ral = v('skin_colour').replace(/^RAL\s*/i, '');
+        const roof = cladParse(cell('B16') ?? e.results?.roof_type), wall = cladParse(cell('B17') ?? e.results?.wall_type) || cladParse(cell('B74'));
+        const put = (w, c) => { b[w + '_panel'] = c.panel; if (c.skin) b[w + '_thk'] = c.skin; b[w + '_ins'] = c.core || '--'; b[w + '_ins_thk'] = c.ins_thk || '--'; };
+        if (roof) put('roof', roof); else { if (v('panel_core')) b.roof_ins = v('panel_core'); if (v('skin_out')) b.roof_thk = v('skin_out'); }
+        if (wall) put('wall', wall); else { if (v('panel_core')) b.wall_ins = v('panel_core'); if (v('skin_out')) b.wall_thk = v('skin_out'); }
         if (ral) { b.roof_ral = b.wall_ral = ral; }
         const rm = [v('skin_in') && `Inner skin ${v('skin_in')} mm`, v('panel_density') && `insulation density ${v('panel_density')} kg/m3`, v('skin_coat'), v('cladding_acc') && `accessories: ${v('cladding_acc')}`].filter(Boolean).join(', ');
         if (rm) b.panel_remarks = rm;
-        if (/^open/i.test(v('enclosure'))) { b.few_desc = b.bew_desc = b.rsw_desc = b.lsw_desc = 'Open (no walls)'; for (const k of ['wall_panel', 'wall_thk', 'wall_ral', 'wall_ins', 'wall_ins_thk']) b[k] = '--'; } } } catch (x) { console.warn(x); }
+        if (/^open/i.test(String(F.enclosure ?? ''))) { b.few_desc = b.bew_desc = b.rsw_desc = b.lsw_desc = 'Open (no walls)'; for (const k of ['wall_panel', 'wall_thk', 'wall_ral', 'wall_ins', 'wall_ins_thk']) b[k] = '--'; } }
+      // the roof / wall price lines say the same specification as the description tables
+      const b0 = (D.buildings || [])[0] || {}, sp = (p, t, i, it) => [p || 'Sandwich panel', t && t !== '--' ? t + ' mm skin' : '', i && i !== '--' ? (it && it !== '--' ? it + ' mm ' : '') + i + (/insulation/i.test(i) ? '' : ' insulation') : ''].filter(Boolean).join(', ');
+      const kind = p => /corrug/i.test(p || '') ? 'Corrugated sheet' : 'Sandwich Panel';
+      for (const it of D.items || []) {
+        if (it._k === 'roof') it.desc = `Roof to be covered with ${kind(b0.roof_panel)} (${sp(b0.roof_panel, b0.roof_thk, b0.roof_ins, b0.roof_ins_thk)}) with accessories, gutter, and downspouts for all Buildings.`;
+        if (it._k === 'wall') it.desc = `Walls to be covered with ${kind(b0.wall_panel)} (${sp(b0.wall_panel, b0.wall_thk, b0.wall_ins, b0.wall_ins_thk)}) with accessories.`; }
+    } catch (x) { console.warn(x); }
     return D; }; }

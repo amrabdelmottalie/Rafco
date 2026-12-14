@@ -813,7 +813,7 @@ async function projMoney(el, pno) {
         setSt('new', 'ceo:back', n, () => notify(['engineering', ...rfqOwner(r)], `↩ ${r.pcode}: المدير رجّع الأوردر للتسعير — ${n}`, { project_no: r.pcode, kind: 'rfq_e', ref: r.id })); },
       c_agree: async () => { const n = await prompt2(L('ملاحظة للسيلز (اختياري)', 'Note to Sales (optional)')); if (n === null) return;
         setSt('est_rejected', 'ceo:agree', n || L('المدير موافق على الرفض', 'The CEO agrees with the rejection'), () => notify(rfqOwner(r), `✖ ${r.pcode}: المدير موافق على رفض الاستيميشن${n ? ' — ' + n : ''} — عدّل الأوردر أو الغيه`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id })); },
-      q_view: async () => { const d = await latestDoc(); if (!d?.pdf_path && !d?.docx_path) return toast(L('مفيش ملف', 'No file'), true); downloadPath(d.pdf_path || d.docx_path); },
+      q_view: async () => { const d = await latestDoc(); if (!d?.pdf_path && !d?.docx_path) return toast(L('مفيش ملف', 'No file'), true); downloadPath(d.docx_path || d.pdf_path); },   // 2.29 (N40): Word first (to edit), PDF if there is no Word
       q_ok: async () => { const d = await latestDoc(); if (!d) return toast(L('مفيش عرض', 'No quotation'), true);
         const n = await prompt2(L('ملاحظة للسيلز (اختياري)', 'Note to Sales (optional)')); if (n === null) return;
         const { error } = await S.sb.from('quote_docs').update({ approved_at: new Date().toISOString(), approved_by_name: myName(), ceo_note: n || null }).eq('id', d.id); if (error) return fail(error);

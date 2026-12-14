@@ -136,6 +136,26 @@ PAGES.estim = { t: 'الاستيميشن والكوتيشن', ico: '∑', r: () 
 
 // ---------------- the estimate as panels (same cells & formulas as the Excel sheet) ----------------
 // field: [cell, Arabic label, English label (also what RAFCO AI reads), kind] — kind: n number, t text, s select (sheet list), o output
+// 2.29 (N39): cladding specification typed ONCE (estimation "المبنى" tab). The pricing choice
+// (e.g. "sandwich panel 50 PIR - 0.5 mm") gives type, core, panel thickness and outer skin; the rest is in inputs._cspec.
+let RF_CSPEC = null;   // set by the open estimation: () => the RAFCO-Frame cladding fields
+const CSPEC_F = [['skin_colour', 'لون الصاج', 'Sheet colour', 'RAL 9002'], ['skin_coat', 'دهان الصاج', 'Sheet coating', 'Pre-painted (PE)'], ['skin_in', 'تخانة الصاج الداخلي mm', 'Inner skin mm', '0.4'],
+  ['panel_density', 'كثافة العزل kg/m³', 'Insulation density kg/m³', '40'], ['cladding_acc', 'الملحقات', 'Accessories', 'ridge cap, trims, flashings, fasteners']];
+function cladParse(v) {
+  const s = String(v ?? '').trim(); if (!s || /^none$/i.test(s) || /^0$/.test(s)) return null;
+  const m = s.match(/^(.*?)\s*-\s*([\d.]+)\s*mm$/i), name = (m ? m[1] : s).trim(), skin = m ? m[2] : '';
+  if (/sandwich/i.test(name)) { const t = name.match(/(\d+)\s*(PIR|PU|EPS|ROCK\w*)?/i) || [];
+    return { panel: 'Sandwich panel', ins_thk: t[1] || '', core: /rock/i.test(t[2] || '') ? 'Rockwool' : (t[2] || '').toUpperCase(), skin }; }
+  if (/corrug/i.test(name)) return { panel: 'Corrugated sheet', core: /insul/i.test(name) ? 'Insulation' : '', ins_thk: '', skin };
+  return { panel: name, core: '', ins_thk: '', skin };
+}
+function cladText(c) { return [c.panel, c.ins_thk && c.ins_thk + ' mm', c.core, c.skin && c.skin + ' mm ' + 'skin'].filter(Boolean).join(' — '); }
+function cspecRF(get, C) {   // → RAFCO-Frame fields (engine 0.9.6 names)
+  const r = cladParse(get('B16')) || cladParse(get('B17')) || cladParse(get('B74')), out = {};
+  if (r) { if (r.core && r.core !== 'Insulation') out.panel_core = r.core; if (r.skin) out.skin_out = r.skin; }
+  for (const [k] of CSPEC_F) if (String((C || {})[k] ?? '').trim()) out[k] = String(C[k]).trim();
+  return out;
+}
 const EST_PANELS = [
   { t: 'بيانات المشروع', ico: '🗂', f: [['C6', 'اسم المشروع', 'Project name', 't'], ['C5', 'العميل', 'To (client)', 't'], ['C4', 'الموقع', 'Location', 's'], ['C2', 'رقم المشروع', 'Project number', 't'], ['C3', 'Rev', 'Rev', 'n'], ['C1', 'التاريخ', 'Date', 't']] },
   { t: 'أبعاد المبنى', ico: '📐', f: [['B7', 'نوع المشروع', 'Project type', 's'], ['B18', 'نوع الخامة', 'Material type', 's'], ['B8', 'العرض m', 'Width (m)', 'n'], ['B9', 'الطول m', 'Length (m)', 'n'], ['B10', 'الارتفاع m', 'Eave height (m)', 'n'],
@@ -174,7 +194,7 @@ async function renderEstimation(B, r, blds) {
   const ed = ['engineering', 'admin'].includes(S.profile.role) || (S.profile.role === 'sales' && ['new', 'estimating'].includes(r.status));
   let ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building').order('id'));
   const defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
-  let cur = null, eng = null, dirty = false, view = 'panels';
+  let cur = null, eng = null, dirty = false, view = 'bld';   // 2.29: one tab "المبنى" (data + RAFCO-Frame design)
   const client = (S.clients || []).find(c => c.id === r.client_id) || {};
   const chB = (r.charter?.buildings || []);
   function seed(bname) {
@@ -260,14 +280,62 @@ async function renderEstimation(B, r, blds) {
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     if ($('#ew-unl', B)) $('#ew-unl', B).onclick = unapprove;
     // round 10: tabs at the bottom — SUMMARY / PRICING / BOQ (no side box)
-    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['panels', L('📋 البيانات والكميات', '📋 Data & quantities')], ...(typeof rfTab === 'function' ? [['design', L('🏗 تصميم RAFCO-Frame', '🏗 RAFCO-Frame design')]] : []), ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
+    $('.est-wrap', B).insertAdjacentHTML('afterend', `<div class="est-tabs">${[['bld', L('🏗 المبنى', '🏗 Building')], ['pricing', L('💰 التسعير', '💰 Pricing')], ['boq', 'BOQ' + ((r.boq?.items || []).length ? ` (${r.boq.items.length})` : '')]].map(([k, t]) => `<a data-ev="${k}" class="${view === k ? 'active' : ''}">${t}</a>`).join('')}</div>`);
     $$('[data-ev]', B).forEach(a => a.onclick = () => { view = a.dataset.ev; draw(); });
-    if (view === 'panels') drawPanels(prop); else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); }
-    else if (view === 'design') rfTab($('#ew-body', B), { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty,
-      setCell: (a1, v) => { eng.set('SUMMARY', a1, v); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + a1]: v }; if (CLAD_DEP.includes(a1)) cladApply(); } });   // 2.22.0: rframe.js (2.23.2: dimensions → cladding areas)
+    if (view === 'bld' || view === 'panels' || view === 'design') { view = 'bld'; drawBuilding(prop); } else if (view === 'boq') { if (typeof boqTab === 'function') boqTab($('#ew-body', B), r, ed); } else if (view === 'inst') { if (typeof instPlanTab === 'function') instPlanTab($('#ew-body', B), cur, ed, eng); }
     else drawPricing();
     $('#ew-res', B).remove(); $('.est-main', B).style.flex = '1';
-    if (view !== 'boq' && view !== 'inst' && view !== 'design') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
+    if (view !== 'boq' && view !== 'inst') $('#ew-body', B).insertAdjacentHTML('afterbegin', `<div class="est-sum">${resultsHtml()}</div>`);
+  }
+  // 2.29 (N39): ONE tab "المبنى" — the data & quantities panels and the RAFCO-Frame design together, with ONE copy of
+  // the shared values: the dimensions are kept the same both ways, and the cladding specification is typed once here
+  // (type / core / panel and skin thickness from the pricing choice, colour / coat / inner skin / density / accessories
+  // in the cladding panel). The design, the prices and the quotation all read it from here.
+  function setC(a1, v) { eng.set('SUMMARY', a1, v); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + a1]: v }; if (CLAD_DEP.includes(a1)) cladApply();
+    const i = $(`[data-a="${a1}"]`, B); if (i && document.activeElement !== i) i.value = v ?? ''; }
+  function drawBuilding(prop) {
+    drawPanels(prop); cspecUI();
+    if (typeof rfTab !== 'function') return;
+    $('#ew-body', B).insertAdjacentHTML('beforeend', `<div class="bld-rf"><h3 class="bld-h">📐 ${L('التصميم بـ RAFCO-Frame', 'Design with RAFCO-Frame')}</h3>
+      <div class="muted">${L('الأبعاد ومواصفة التغطية مكتوبة مرة واحدة بس فوق، والتصميم بياخدها منها. لو غيّرت بُعد هنا بيتغير فوق كمان.', 'Dimensions and the cladding specification are typed once above and the design takes them from there. A dimension changed here changes above too.')}</div><div id="bld-rf"></div></div>`);
+    RF_CSPEC = () => cspecRF(k => eng.get('SUMMARY', k), (cur.inputs || {})._cspec);
+    const el = $('#bld-rf', B);
+    rfTab(el, { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty, setCell: setC }).then(() => bldSync(el)).catch(e => console.warn(e));
+  }
+  const BLD_GEO = ['span', 'length', 'eave', 'bays', 'slope'], BLD_CELL = ['B8', 'B9', 'B10', 'B12', 'F68', 'H68'];
+  function bldSync(el) {
+    const form = $('#rf-form', el); if (!form || !$('[data-rf]', form)) return;
+    // the cladding specification lives in the cladding panel → hide its copy in the design form
+    $$('[data-rf]', form).forEach(i => { if (RF_CLAD.includes(i.dataset.rf)) { const d = i.closest('.ef'); if (d) { d.classList.add('cs-hide'); d.dataset.cspec = '1'; } } });
+    $$('.panel', form).forEach(p => { const efs = $$('.ef', p); if (efs.length && efs.every(d => d.dataset.cspec)) p.classList.add('cs-hide'); });
+    const rfIn = k => $(`[data-rf="${k}"]`, form);
+    const toRF = () => { const g = a => { const v = Number(eng.get('SUMMARY', a)); return isFinite(v) && v > 0 ? v : null; };
+      const set = (k, v) => { const i = rfIn(k); if (i && v != null && String(i.value).trim() !== String(v)) { i.value = String(v); i.dispatchEvent(new Event('change')); } };
+      set('span', g('B8')); set('length', g('B9')); set('eave', g('B10'));
+      const nb = g('B12'), bi = rfIn('bays'); if (bi && nb) { const cur0 = rfGeoCells({ bays: bi.value, length: rfIn('length')?.value }).find(x => x[0] === 'B12'); if (!cur0 || cur0[1] !== nb) set('bays', nb); }
+      const si = rfIn('slope'), r1 = g('F68'), r2 = g('H68'); if (si && r1 && r2) { const now = rfGeoCells({ slope: si.value }); const same = now.length && now[0][1] === r1 && now[1][1] === r2;
+        if (!same) set('slope', /:/.test(si.value) || !si.value.trim() ? `${r1}:${r2}` : Math.round(r1 / r2 * 10000) / 10000); } };
+    toRF();
+    const fromRF = () => { const f = {}; BLD_GEO.forEach(k => { const i = rfIn(k); if (i) f[k] = i.value.trim(); });
+      let n = 0; for (const [a, v] of rfGeoCells(f)) if (String(eng.get('SUMMARY', a) ?? '') !== String(v)) { setC(a, v); n++; }
+      if (n) { refreshVals(); markDirty(); } };
+    BLD_GEO.forEach(k => rfIn(k)?.addEventListener('change', fromRF));
+    if (!['B8', 'B9', 'B10'].every(a => Number(eng.get('SUMMARY', a)) > 0)) fromRF();   // an older estimate: the dimensions were only in the design
+    $$('[data-a]', $('.panels', B)).forEach(i => { if (BLD_CELL.includes(i.dataset.a)) i.addEventListener('change', () => setTimeout(toRF, 0)); });
+  }
+  // the extra cladding specification (quotation + design), stored with the estimate in inputs._cspec
+  function cspecUI() {
+    const anchor = $('[data-a="B17"]', B)?.closest('.panel'); if (!anchor) return;
+    const C = (cur.inputs || {})._cspec || {}, dis = ed ? '' : 'disabled';
+    const roof = cladParse(eng.get('SUMMARY', 'B16')), wall = cladParse(eng.get('SUMMARY', 'B17')) || cladParse(eng.get('SUMMARY', 'B74'));
+    const line = (t, c) => c ? `${t}: <b class="ltr">${esc(cladText(c))}</b>` : '';
+    anchor.insertAdjacentHTML('beforeend', `<div class="cspec"><h5>🎨 ${L('مواصفة التغطية — للتصميم والكوتيشن', 'Cladding specification — for the design and the quotation')}</h5>
+      <div class="muted" id="cs-from">${[line(L('السقف', 'Roof'), roof), line(L('الحوائط', 'Walls'), wall)].filter(Boolean).join(' · ') || L('اختار نوع تغطية السقف والحوائط فوق (النوع والعزل وتخانة الصاج)', 'Choose the roof and wall cladding types above (type, core and skin thickness)')}</div>
+      <div class="efs">${CSPEC_F.map(([k, ar, en, d]) => `<div class="ef"><label>${L(ar, en)}</label><input data-cs="${k}" class="ltr" value="${esc(C[k] ?? '')}" placeholder="${esc(d)}" ${dis}></div>`).join('')}</div></div>`);
+    $$('[data-cs]', anchor).forEach(i => i.addEventListener('change', () => { const c = { ...((cur.inputs || {})._cspec || {}) }; const v = i.value.trim(); if (v) c[i.dataset.cs] = v; else delete c[i.dataset.cs];
+      cur.inputs = { ...(cur.inputs || {}), _cspec: c }; markDirty(); }));
+    ['B16', 'B17', 'B74'].forEach(a => $(`[data-a="${a}"]`, B)?.addEventListener('change', () => { const r0 = cladParse(eng.get('SUMMARY', 'B16')), w0 = cladParse(eng.get('SUMMARY', 'B17')) || cladParse(eng.get('SUMMARY', 'B74'));
+      const e = $('#cs-from', B); if (e) e.innerHTML = [line(L('السقف', 'Roof'), r0), line(L('الحوائط', 'Walls'), w0)].filter(Boolean).join(' · ') || ''; }));
   }
   function drawPanels(prop) {
     const marked = new Set(Object.keys(prop?.inputs || {}).map(k => k.split('!')[1]));
@@ -356,7 +424,7 @@ async function renderEstimation(B, r, blds) {
       if (any) html += `<tr><th>${r0 + 1}</th>${cells.join('')}</tr>`;
     }
     $('#ew-body', B).innerHTML = html + '</tbody></table></div>';
-    if ($('#ew-pan', B)) $('#ew-pan', B).onclick = () => { view = 'panels'; draw(); };
+    if ($('#ew-pan', B)) $('#ew-pan', B).onclick = () => { view = 'bld'; draw(); };
     wireInputs(sh);
   }
   // round 12: native pricing screens (no Excel grid) — the same PRICING cells, shown as cards with icons
@@ -382,7 +450,7 @@ async function renderEstimation(B, r, blds) {
         <th>${L('توريد + تصنيع', 'Supply + fab.')}</th><th>${L('التركيب', 'Erection')}</th></tr></thead><tbody>
       ${rows.map(([r, ar, en]) => `<tr><td style="min-width:130px"><b>${nm(r, ar, en)}</b></td><td class="num">${cell('C' + r)}</td><td>${cell('B' + r)}</td><td>${IN.has('F' + r) ? cell('F' + r) : ''}</td><td>${IN.has('I' + r) ? cell('I' + r) : ''}</td>
         <td>${IN.has('K' + r) ? cell('K' + r) : ''}</td><td>${cell('T' + r)}</td><td class="num">${cell('E' + r)}</td><td class="num">${cell('J' + r)}</td><td class="num">${cell('S' + r)}</td><td class="num">${cell('Y' + r)}</td><td class="num">${cell('Z' + r)}</td></tr>`).join('')
-        || `<tr><td colspan="12" class="muted">${L('مفيش كميات لسه — املا البيانات والكميات الأول', 'No quantities yet — fill Data & quantities first')}</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="12" class="muted">${L('مفيش كميات لسه — املا تاب المبنى الأول', 'No quantities yet — fill the Building tab first')}</td></tr>`}</tbody></table></div>
       <label class="chk" style="margin-top:6px"><input type="checkbox" id="pr-all" ${showAll ? 'checked' : ''}> ${L('اظهر كل البنود (حتى اللي كميتها صفر)', 'Show all items (incl. zero quantity)')}</label>`;
     const fire = `<table class="erows mini"><thead><tr><th></th><th>1 hr</th><th>1.5 hr</th><th>2 hr</th></tr></thead><tbody>${[[15, 'تقيل', 'Heavy'], [16, 'متوسط', 'Medium'], [17, 'خفيف', 'Light']].map(([r, ar, en]) =>
       `<tr><td>${L(ar, en)}</td><td>${cell('P' + r)}</td><td>${cell('Q' + r)}</td><td>${cell('R' + r)}</td></tr>`).join('')}</tbody></table>`;

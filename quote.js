@@ -310,7 +310,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
       if (typeof notify === 'function') { if (ceo) await notify(r.created_by ? ['user:' + r.created_by] : ['sales'], `📄 ${r.pcode}: عرض السعر Rev${D.rev} جاهز — ابعته للعميل`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id });
         else await notify('ceo', `📄 ${r.pcode}: عرض سعر Rev${D.rev} صدر من الاستيميشن — مستني اعتمادك`, { project_no: r.pcode, kind: 'rfq_c', ref: r.id }); }
       refreshInbox(); toast((ceo ? 'تم إصدار العرض واعتماده واتبعت للسيلز ✔' : 'تم إصدار العرض ✔ — اتبعت للمدير للاعتماد قبل السيلز') + (pdfPath ? '' : ' — الـ PDF هيتعمل أوتوماتيك أول ما البرنامج يتفتح على الكمبيوتر')); openRfq(r.id, 'quotes');
-      if (!pdfPath) setTimeout(() => download(blob, base + '.docx'), 600);
+      setTimeout(() => download(blob, base + '.docx'), 600);   // 2.29 (N40): the Word opens first, to edit; the PDF is kept for sending
     } catch (e) { fail(e); }
   }
   async function issue() {
