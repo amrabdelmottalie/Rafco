@@ -260,10 +260,10 @@ const IR_ST = { requested: [L('عند الحسابات', 'With accounts'), 'ret'
 async function pageInvReqs() {
   const reqs = await fetchAll(() => S.sb.from('invoice_requests').select('*').order('id', { ascending: false }));
   $('#page').innerHTML = `<div class="page-head"><h1>🧾 ${L('طلبات الفواتير من مديري المشاريع', 'Invoice requests from project managers')}</h1></div><div id="iq-g"></div>`;
-  grid($('#iq-g'), { rows: reqs, footer: true, onRow: r => r.status === 'requested' && openInvReq(r), cols: [{ key: 'created_at', label: L('التاريخ', 'Date'), f: r => `<span class="num">${esc(String(r.created_at).slice(0, 10))}</span>` },
+  grid($('#iq-g'), { rows: reqs, footer: true, onRow: r => irOpen(r), cols: [{ key: 'created_at', label: L('التاريخ', 'Date'), f: r => `<span class="num">${esc(String(r.created_at).slice(0, 10))}</span>` },
     { key: 'project_no', label: L('المشروع', 'Project'), f: r => `<b class="ltr">${esc(r.project_no)}</b> ${esc(pname(r.project_no))}` }, { key: 'milestone', label: L('المرحلة', 'Milestone'), f: r => esc(MILESTONES[r.milestone] || r.milestone) },
     { key: 'pct', label: '%', num: true }, { key: 'amount', label: L('القيمة قبل الضريبة', 'Amount before VAT'), num: true, sum: true }, { key: 'requested_by_name', label: L('طلبه', 'By') },
-    { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${IR_ST[r.status][1]}">${esc(IR_ST[r.status][0])}</span>` }, { key: 'x', label: '', f: r => r.status === 'requested' ? `<span class="link">${L('إصدار ›', 'Issue ›')}</span>` : '' }] });
+    { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${IR_ST[r.status][1]}">${esc(IR_ST[r.status][0])}</span>` }, { key: 'x', label: '', f: r => r.status === 'requested' ? `<span class="link">${L('إصدار ›', 'Issue ›')}</span>` : r.status === 'issued' ? `<span class="link">🧾 ${L('الفاتورة', 'Invoice')}</span>` : r.status === 'proforma' ? `<span class="link">📄 PI</span>` : '' }] });
 }
 async function collectPayment(c, amount, date, method) {
   await accLoad();
