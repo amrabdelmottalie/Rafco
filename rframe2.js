@@ -40,6 +40,7 @@ function rfVis(scope, get) {   // show only what applies
     if (RF_SEIS.includes(k)) show = yes('seismic');
     if (k === 'low_side') show = /mono/i.test(on('roof_type'));
     if (k === 'block_h') show = yes('block');
+    if (k === 'col_strut_levels' || k === 'strut_lines') show = Number(on('col_struts') || 0) > 0;   // engine 0.9.11
     if (k === 'floor_DL' || k === 'floor_LL') show = d.closest('.rf')?.dataset.mode === 'free';
     if (RF_WALL_ONLY.has(k) && /^open/i.test(on('enclosure'))) show = false;
     if (d.closest('.rf')?.dataset.mode === 'free' && !d.closest('.rf-bld') && ((RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k))) show = false;
@@ -104,8 +105,8 @@ function rfVis(scope, get) {   // show only what applies
       if (mode === 'free') { Object.keys(fields).forEach(k => { if ((RF_GEO.has(k) && !RF_META.has(k)) || rfIsCrane(k)) delete fields[k]; }); if (!R.free?.mems?.length) return toast(L('ارفع الموديل الأول (DXF)', 'Upload the model first (DXF)'), true); }
       if (mode !== 'free') { const pv = await rfPostRaw('/preview', { fields }).catch(e => ({ ok: false, j: { error: e.message } }));
         if (!pv.ok) { msg.innerHTML = `<div class="ai-box neg">⚠ ${esc(pv.j.error || L('القيم فيها مشكلة', 'The values have a problem'))}</div>`; return; } }
-      const opt = mode === 'free' ? { free: { nodes: R.free.nodes, mems: R.free.mems, ...(R.free.supports ? { supports: R.free.supports } : {}), ...(R.free.auto_connect ? { auto_connect: true } : {}) }, calcnote: $('#rf-cn', box).checked, analysis: true }
-        : { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked, ...(blds.length ? { buildings: blds.map(rfClean), shared_columns: $('#rf-shc', box)?.checked !== false } : {}) };
+      const opt = mode === 'free' ? { free: { nodes: R.free.nodes, mems: R.free.mems, ...(R.free.supports ? { supports: R.free.supports } : {}), ...(R.free.auto_connect ? { auto_connect: true } : {}) }, calcnote: $('#rf-cn', box).checked, analysis: true, ...(typeof rfExtraOpt === 'function' ? rfExtraOpt(box) : {}) }
+        : { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked, ...(typeof rfExtraOpt === 'function' ? rfExtraOpt(box) : {}), ...(blds.length ? { buildings: blds.map(rfClean), shared_columns: $('#rf-shc', box)?.checked !== false } : {}) };
       const body = { fields, options: opt };
       if (JSON.stringify(body).length > 3e6) return toast(L('الطلب أكبر من 3 ميجا', 'The request is over 3 MB'), true);
       go2.disabled = true; const res = await rfPostRaw('/jobs', body).catch(e => ({ ok: false, j: { error: e.message } })); go2.disabled = false;
@@ -178,9 +179,9 @@ function rfFixWire(root, ctx, box, R, j, rerun) {
   }; }
 
 // ---------- 3D preview served by the engine ----------
-function rfPreviewOpen(buildings, openings, on) {
+function rfPreviewOpen(buildings, openings, on, raw) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
-  const msg = { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
+  const msg = raw || { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
   const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write; fullscreen"></iframe>
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');

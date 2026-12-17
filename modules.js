@@ -82,7 +82,7 @@ async function pageHome() {
     if (modVisible('sales')) { const r = await fetchAll(() => S.sb.from('rfqs').select('status')); set('sales', `${r.filter(x => ['new', 'estimating', 'quoted', 'revised', 'hold'].includes(x.status)).length} ${L('طلب تسعير مفتوح', 'open RFQs')}`); }
     if (modVisible('store')) { const r = await fetchAll(() => S.sb.from('v_stock').select('balance')); set('store', `${r.filter(x => nz(x.balance) > 0).length} ${L('صنف له رصيد', 'items in stock')}`); }
     if (modVisible('proc')) { const r = await fetchAll(() => S.sb.from('v_pos').select('status,delivery_status')); set('proc', `${r.filter(x => x.status === 'draft').length} ${L('أمر شراء للاعتماد', 'POs to approve')} — ${r.filter(x => ['approved', 'sent', 'partial'].includes(x.delivery_status)).length} ${L('في انتظار التوريد', 'awaiting delivery')}`); }
-    if (modVisible('pm')) set('pm', `${S.projects.length} ${L('مشروع', 'projects')} — <span class="pill gray">${L('باقي الموديول قريباً', 'more coming soon')}</span>`);
+    if (modVisible('pm')) set('pm', `${S.projects.length} ${L('مشروع', 'projects')}`);
   } catch (e) { /* numbers are optional */ }
 }
 

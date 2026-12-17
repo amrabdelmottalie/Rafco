@@ -591,6 +591,7 @@ async function renderEstimation(B, r, blds) {
       const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
       if (!ok.length) return;
       await aiApplyJobs(ok, mode);
+      if (typeof rfAiAfter === 'function') rfAiAfter(r);   // 2.32: rafco ai also turns the client files into a RAFCO-Frame model
       if (m && document.body.contains(m.el)) m.close();
     };
     setTimeout(tick, 4000);

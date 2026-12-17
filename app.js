@@ -64,6 +64,7 @@ function toast(msg, err = false) {
 }
 // 2.16: clear error messages instead of raw technical text
 function errText(e) {
+  if (typeof Event !== 'undefined' && e instanceof Event) e = { message: (e.type === 'error' && e.target && /^(IMG|SCRIPT|LINK|VIDEO|AUDIO)$/.test(e.target.tagName || '')) ? ((typeof LANG !== 'undefined' && LANG === 'en') ? 'The file could not be opened' : 'الملف ما اتفتحش — جرّب ملف تاني') : (e.type || 'error') };
   const m = String(e?.message || e?.error_description || e?.error || e || ''), en = typeof LANG !== 'undefined' && LANG === 'en', T = (a, b) => en ? b : a;
   if (/Failed to fetch|NetworkError|network request failed|Load failed|ERR_INTERNET|ERR_NETWORK|timeout|timed out/i.test(m)) return T('النت فاصل أو بطيء — اتأكد من الاتصال وجرّب تاني', 'No or slow internet — check the connection and try again');
   if (/non-2xx|Edge Function/i.test(m)) return T('السيرفر ما ردّش صح — جرّب تاني بعد شوية', 'The server did not answer properly — try again shortly');

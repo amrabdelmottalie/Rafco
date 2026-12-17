@@ -74,7 +74,9 @@ async function cardOf(uid) { if (!uid) return null; if (uid in CARD_CACHE) retur
   const { data } = await S.sb.from('user_signs').select('card').eq('user_id', uid).maybeSingle(); return (CARD_CACHE[uid] = data?.card || null); }
 async function cardPick() {
   const f = await new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => res(i.files[0] || null); i.click(); }); if (!f) return null;
-  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
+  if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) throw new Error(L('الكارت لازم يبقى صورة (JPG أو PNG) — مش PDF', 'The card must be an image (JPG or PNG), not a PDF'));
+  const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error(L('مقدرتش أقرا الملف', 'Could not read the file'))); r.readAsDataURL(f); });
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(/heic|heif/i.test(f.type + f.name) ? L('صور الآيفون HEIC مش مدعومة — صدّرها JPG وارفعها', 'iPhone HEIC photos are not supported — export it as JPG') : L('الملف ده مش صورة البرنامج يقدر يفتحها — جرّب JPG أو PNG', 'This file is not an image the program can open — try JPG or PNG'))); i.src = src; });
   const w = Math.min(1600, im.naturalWidth), h = Math.round(im.naturalHeight * w / im.naturalWidth), c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0, w, h); return c.toDataURL('image/jpeg', 0.9);
 }

@@ -72,7 +72,7 @@ function rfForm(box, ctx, R, ro) {
   if (ro) return;
   $('#rf-go', box).onclick = async () => {
     const fields = {}; $$('[data-rf]', box).forEach(i => { const v = i.value.trim(); if (v !== '') fields[i.dataset.rf] = v; });
-    let job; try { job = await rfPost('/jobs', { fields, options: { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked } }); } catch (e) { return toast(e.message, true); }
+    let job; try { job = await rfPost('/jobs', { fields, options: { drawings: $('#rf-dw', box).checked, calcnote: $('#rf-cn', box).checked, ...(typeof rfExtraOpt === 'function' ? rfExtraOpt(box) : {}) } }); } catch (e) { return toast(e.message, true); }
     const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields, job: job.id, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
     rfPoll(box.closest('.rf'), ctx, job.id);
   };
@@ -152,7 +152,7 @@ function rfResult(root, ctx, j) {
       ${ro || locked ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
     <div class="panel wide"><h4>📄 ${L('رسومات البروبوزال والكالكوليشن نوت', 'Proposal drawings and calculation note')}</h4>
       <table class="erows"><thead><tr>${ro ? '' : '<th></th>'}<th>${L('الملف', 'File')}</th><th>${L('النوع', 'Kind')}</th><th></th></tr></thead><tbody>
-      ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
+      ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(typeof rfKindLabel === 'function' ? rfKindLabel(f) : RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
       <div class="muted" style="margin-top:4px">${L('نسخة العميل من غير سيكشنز ولا تفاصيل وصلات — دي اللي تتبعت مع الكوتيشن. النسخة الكاملة داخلية.', 'The client copy has no sections or connection details — that one goes with the quotation. The full set is internal.')}</div>
       ${ro ? '' : `<button class="btn ghost" id="rf-save" style="margin-top:6px">📁 ${L('احفظ المختار في فولدر المشروع', 'Save selected to the project folder')}</button>`}</div>
     ${rfSavedFiles(R)}`;
