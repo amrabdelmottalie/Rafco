@@ -273,7 +273,18 @@ async function ifcView(row, ctx = {}) {
       $('.vw-pin', V.card)?.addEventListener('change', async e => { const id = Number(e.target.value); if (!id) return;
         const { error } = await S.sb.from('ifc_pins').upsert({ project_no: pno, job_id: job.id, ifc_guid: el.guid, item_id: id, by_name: myName() }, { onConflict: 'job_id,ifc_guid' }); if (error) return fail(error);
         const old = pins.findIndex(p => p.ifc_guid === el.guid); if (old >= 0) pins.splice(old, 1); pins.push({ ifc_guid: el.guid, item_id: id }); color($('.vw-col', V.tools).checked); showCard(el); toast('📌 ✔'); }); };
-    viewer.onPick(el => { viewer.select(el ? el.id : null); showCard(el); });
+    const partCard = pr => { const e = pr.entry, xs = byMark[String(e.mark || '').toUpperCase()] || [], it = xs[0], dn = it?.dn_id ? dnOf(it.dn_id) : null;
+      const pl = items.filter(i => i.kind === 'part' && String(i.mark || '').toUpperCase() === String(pr.mark || '').toUpperCase());
+      V.card.innerHTML = `<div class="vw-ch"><b class="ltr">${esc(pr.mark || pr.name || pr.type)}</b> <span class="pill gray">${L('بروفايل', 'Profile')}</span><span class="grow"></span><span class="vw-cx">✕</span></div>
+        <table class="vw-tb">${row2('Part mark', pr.mark) + row2(L('البروفايل', 'Profile'), pl[0]?.profile || pr.profile) + row2(L('المادة', 'Material'), pl[0]?.grade || pr.material) + row2(L('الطول mm', 'Length mm'), pl[0]?.length_mm ?? (pr.length ? '≈ ' + fmt(pr.length) : ''))
+          + row2(L('الوزن kg', 'Weight kg'), pl[0]?.weight_kg != null ? fmt(pl[0].weight_kg, 1) : '') + row2(L('العدد في البارت ليست', 'Qty in the part list'), pl.length ? fmt(pl.reduce((a, x) => a + nz(x.qty || 1), 0)) : '')
+          + row2(L('جزء من الأسمبلي', 'Belongs to assembly'), e.mark) + row2(L('دليفري نوت الأسمبلي', 'Assembly DN'), dn ? `${dn.dn_no} — ${dn.dn_date || ''}` : (it ? L('لسه ما اتشحنتش', 'not shipped yet') : ''))}</table>`;
+      V.card.classList.remove('hidden'); $('.vw-cx', V.card).onclick = () => { V.card.classList.add('hidden'); viewer.selectPart(null); }; };
+    let mode = 'assembly';
+    V.tools.insertAdjacentHTML('afterbegin', `<span class="chips vw-mode">${[['assembly', L('أسمبلي', 'Assembly')], ['part', L('بروفايل', 'Profile')], ['bolt', L('مسمار', 'Bolt')]].map(([k, t]) => `<span class="chip ${k === mode ? 'on' : ''}" data-m="${k}">${t}</span>`).join('')}</span>`);
+    $$('.vw-mode .chip', V.tools).forEach(c => c.onclick = () => { mode = c.dataset.m; $$('.vw-mode .chip', V.tools).forEach(x => x.classList.toggle('on', x === c)); viewer.setMode(mode); V.card.classList.add('hidden'); });
+    viewer.onPick(r => { if (!r) { viewer.select(null); V.card.classList.add('hidden'); return; }
+      if (r.kind === 'part') { viewer.selectPart(r.part.id); partCard(r.part); } else { viewer.select(r.entry.id); showCard(r.entry); } });
   } catch (e) { V.msg('⚠ ' + (e.message || e)); console.error(e); }
 }
 async function cadView(row, ctx = {}) {
