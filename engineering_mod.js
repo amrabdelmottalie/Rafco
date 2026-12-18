@@ -665,7 +665,7 @@ const WSTATE = { running: ['in', '⏱ ' + L('شغال', 'Running')], paused: ['o
 async function myRunningJob(uid, except) { const { data } = await S.sb.from('eng_jobs').select('id,project_no,stage').eq('assignee', uid).eq('work_state', 'running').neq('id', except || 0).limit(1); return data?.[0] || null; }
 const DET_FOLDER = ['model', 'drawings', 'reports'];
 async function jobReview(el, j, fs) {
-  const grp = { model: 'Tekla Model', drawings: 'Drawings', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', reports: 'Other Files', erection: L('رسومات التركيب', 'Erection drawings'), submission: L('ملفات التسليم', 'Submission') };
+  const grp = { model: 'Tekla Model', drawings: 'Drawings', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', reports: 'Other Files', erection: L('رسومات التركيب', 'Erection drawings'), ifc: '🧊 IFC', submission: L('ملفات التسليم', 'Submission') };
   const kinds = Object.keys(grp).filter(k => fs.some(f => f.kind === k)).concat([...new Set(fs.map(f => f.kind))].filter(k => !grp[k]));
   el.innerHTML = `<div class="tabs jr-tabs">${kinds.map((k, i) => `<a data-jr="${k}" class="${i ? '' : 'active'}">${esc(grp[k] || KIND_AR[k] || k || L('ملفات', 'Files'))} <span class="muted">${fs.filter(f => f.kind === k).length}</span></a>`).join('')}
     <a data-jr="__all">⬇ ${L('الفولدر كله', 'Whole folder')}</a></div><div id="jr-b"></div>`;

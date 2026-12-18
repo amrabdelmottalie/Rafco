@@ -80,8 +80,8 @@ function editSupplier(s, after) {
 }
 
 // ── from purch.js ──
-const PR_ST = { draft: L('مسودة', 'Draft'), submitted: L('عند المشتريات', 'At procurement'), po: L('اتعمل أمر شراء', 'PO issued'), partial: L('أمر شراء جزئي', 'Partly ordered'), cancelled: L('ملغي', 'Cancelled') };
-const PR_CLS = { draft: 'gray', submitted: 'ret', po: 'in', partial: 'ret', cancelled: 'out' };
+const PR_ST = { draft: L('مسودة', 'Draft'), submitted: L('عند المشتريات', 'At procurement'), po: L('اتعمل أمر شراء', 'PO issued'), partial: L('أمر شراء جزئي', 'Partly ordered'), cancelled: L('ملغي', 'Cancelled'), stock: L('من ستوك رافكو — عند أمين المخزن', 'From RAFCO stock — at the storekeeper'), stock_done: L('اتحوّل من ستوك رافكو', 'Transferred from RAFCO stock') };
+const PR_CLS = { draft: 'gray', submitted: 'ret', po: 'in', partial: 'ret', cancelled: 'out', stock: 'ret', stock_done: 'in' };
 async function pagePRs2() {
   const [prs, lines] = await Promise.all([fetchAll(() => S.sb.from('purchase_requests').select('*').order('id', { ascending: false })),
     fetchAll(() => S.sb.from('pr_lines').select('pr_id,ordered,unit_wt').not('pr_id', 'is', null))]);

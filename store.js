@@ -470,6 +470,8 @@ async function pageStoreIncoming() {
       const { error } = await S.sb.from('movements').insert([{ ...base, voucher: 'صرف', project_no: '1001', qty_in: 0, qty_out: r.qty, note: L('تحويل لمشروع', 'Transfer to project') + ' ' + r.project_no },
         { ...base, voucher: 'اضافه', project_no: r.project_no, qty_in: r.qty, qty_out: 0, note: L('تحويل من ستوك رافكو', 'Transfer from RAFCO stock') }]); if (error) return fail(error);
       await S.sb.from('stock_reservations').update({ status: 'done', done_by_name: ME().full_name || null, done_at: new Date().toISOString() }).eq('id', r.id);
+      try { if (typeof boltKey === 'function' && boltKey(`${r.descr || ''} ${r.code || ''}`)) await notify(['fabrication', 'dept:fabrication', 'pm'], `🔩 ${r.project_no}: ${L('بولتس المشروع اتحولت من ستوك رافكو — اطلب شحنها', 'the project bolts were transferred from RAFCO stock — request their shipping')} (${r.descr || r.code} × ${fmt(r.qty)})`, { project_no: r.project_no, kind: 'fab' });
+        if (r.pr_id) { const { data: left } = await S.sb.from('stock_reservations').select('id').eq('pr_id', r.pr_id).eq('status', 'pending'); if (!(left || []).length) await S.sb.from('purchase_requests').update({ status: 'stock_done' }).eq('id', r.pr_id).eq('status', 'stock'); } } catch (e) { console.warn(e); }
       toast(L('اتحول ✔', 'Transferred ✔')); refreshInbox(); pageStoreIncoming(); }); }
 }
 const CUS_CAT = { tool: L('عِدد وأدوات', 'Tools'), equipment: L('معدات', 'Equipment'), device: L('أجهزة', 'Devices'), vehicle: L('عربيات', 'Vehicles'), other: L('أخرى', 'Other') };

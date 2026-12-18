@@ -855,3 +855,40 @@ tr.att-abs td{opacity:.6}
 .perm-m tr.perm-g td{background:#f1f5f9}.perm-m tr.perm-g select{margin:0 8px}
 .perm-as{position:sticky;top:0;z-index:999;background:#7c3aed;color:#fff;padding:6px 12px;text-align:center}
 @media (max-width:800px){.perm-wrap{grid-template-columns:1fr}}
+
+/* 2.33 — viewers, erection tab, upload queue, help-us-improve */
+.ml-pj{background:#e8eefc;color:#1f3a8a;font-size:11px;padding:1px 6px}
+.vw-bg{position:fixed;inset:0;z-index:3000;background:rgba(10,16,30,.55);display:flex}
+.vw{position:relative;flex:1;margin:12px;background:#fff;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.vw-top{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#14213d;color:#fff}
+.vw-x{cursor:pointer;font-size:20px;padding:0 6px}
+.vw-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid #e5e7eb}
+.vw-tools .vw-q{min-width:200px;flex:1;max-width:360px}
+.vw-stage{position:relative;flex:1;min-height:0;background:#f3f4f6}
+.vw-stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.vw-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:16px;color:#374151;pointer-events:none;text-align:center;padding:20px}
+.vw-card{position:absolute;bottom:12px;inset-inline-end:12px;width:360px;max-width:calc(100% - 24px);max-height:60%;overflow:auto;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:10px 12px;font-size:14px}
+.vw-ch{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}.vw-cx{cursor:pointer;padding:0 4px}
+.vw-tb{width:100%;border-collapse:collapse}.vw-tb td{padding:3px 4px;border-bottom:1px solid #f0f0f0;vertical-align:top}
+.vw-cb{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.vw-ls{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.vw-legend{position:absolute;top:96px;inset-inline-start:22px;background:rgba(255,255,255,.95);border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;gap:3px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.15)}
+.vw-legend i{display:inline-block;width:14px;height:10px;border-radius:3px;margin-inline-end:6px;vertical-align:middle}
+.vw-legend .vw-part{background:repeating-linear-gradient(45deg,#F2C94C 0 3px,#9AA3AF 3px 6px)}
+@media (max-width:700px){.vw{margin:0;border-radius:0}.vw-card{inset-inline:8px;bottom:8px;width:auto;font-size:15px}.vw-tools{padding:6px}.vw-tools .vw-q{min-width:0;flex-basis:100%;max-width:none}.vw-legend{top:auto;bottom:8px;inset-inline-start:8px}}
+.erec-ph .erec-btns{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.erec-files{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin-top:6px}
+.erec-f{display:flex;gap:6px;align-items:center;padding:8px;border:1px solid #e5e7eb;border-radius:8px;cursor:pointer;font-size:13px;overflow:hidden}
+.erec-f:hover{background:#f5f7fb}.erec-f span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#upq{position:fixed;bottom:14px;inset-inline-start:14px;z-index:2500;width:320px;max-width:calc(100% - 28px);background:#fff;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:8px 10px;font-size:13px}
+#upq.min .upq-g{display:none}
+.upq-h{display:flex;align-items:center;font-weight:700;margin-bottom:4px}.upq-min{cursor:pointer;padding:0 6px}
+.upq-g{padding:6px 0;border-top:1px solid #f0f0f0}
+.upq-bar{height:6px;background:#eef0f4;border-radius:3px;overflow:hidden;margin:4px 0}.upq-bar i{display:block;height:100%;background:#C8102E}
+#fb-fab{position:fixed;bottom:16px;inset-inline-end:16px;z-index:2400;border:0;border-radius:28px;padding:10px 16px;background:#C8102E;color:#fff;font-size:14px;font-weight:700;box-shadow:0 8px 24px rgba(200,16,46,.35);cursor:pointer}
+#fb-fab:hover{filter:brightness(1.07)}
+@media (max-width:700px){#fb-fab span{display:none}#fb-fab{padding:12px 14px;bottom:72px}}
+.fb-shot{display:flex;gap:10px;align-items:flex-start;margin:8px 0}.fb-img{flex:1;max-height:260px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px}.fb-img img{width:100%;display:block}
+.fb-sa{display:flex;flex-direction:column;gap:6px;width:200px}
+.fb-row{padding:6px 0;border-bottom:1px solid #f0f0f0}
+.pd-virt details{margin:4px 0}.pd-virt summary{cursor:pointer;padding:4px 0}

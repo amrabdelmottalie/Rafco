@@ -54,7 +54,7 @@ function uploadFailedBox(pcode, folder, bad, extra = { kind: 'client' }) {
   const rt = $('#uf-retry', m.el); if (rt) rt.onclick = async () => { m.close(); const res = await attachFilesSafe(pcode, folder, bad.filter(b => b.file).map(b => b.file), extra); if (res.failed.length) uploadFailedBox(pcode, folder, res.failed, extra); else toast(L('تم رفع كل الملفات', 'All files uploaded')); };
 }
 const fileRef = row => String(row.drive_id).startsWith('sb:') ? row.drive_id.slice(3) : 'gdrive:' + row.drive_id;
-const KIND_AR = { model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', submission: L('ملفات التسليم', 'Submission'),
+const KIND_AR = { ifc: 'IFC Model', erection: L('رسومات التركيب', 'Erection drawings'), model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', submission: L('ملفات التسليم', 'Submission'),
   client_comments: L('ملاحظات العميل', 'Client comments'), approval: L('ملف الاعتماد', 'Approval'), invoice: L('فاتورة', 'Invoice'), dn: L('إشعار تسليم', 'Delivery note'), signed_dn: L('إشعار تسليم موقّع', 'Signed DN') };
 function filesHtml(rows, key = 'pf') {
   if (!rows.length) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
@@ -156,7 +156,7 @@ async function openJob(j, stage) {
       <span>${L('الوقت المتوقع', 'Estimated')}: <b class="num">${fmt(j.est_hours || 0)} h</b></span>${j.actual_hours ? `<span>${L('الفعلي', 'Actual')}: <b class="num">${fmt(j.actual_hours)} h</b></span>` : ''}</div>
     ${j.notes ? `<p class="muted">${esc(j.notes)}</p>` : ''}${j.client_comments ? `<div class="msg err">💬 ${L('ملاحظات العميل', 'Client comments')}: ${esc(j.client_comments)}</div>` : ''}
     ${j.review_comments ? `<div class="msg wait">🔍 ${L('ملاحظات المراجعة', 'Review comments')}: ${esc(j.review_comments)}</div>` : ''}
-    ${canWork ? (stage === 'detailing' && j.part === 'erec' ? `<div class="field"><label>🏗 ${L('فولدر رسومات التركيب (PDF + أوتوكاد)', 'Erection drawings folder (PDF + AutoCAD)')}</label>${folderInput('data-up="erection"')}</div>` : stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><div class="up-row"><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} ${['assembly_list', 'part_list', 'bolt_list'].includes(k) ? '' : 'multiple'}><span class="up-x" data-x="${k}" title="${L('شيل الملف', 'Remove the file')}">✕</span></div></div>`).join('')}</div>
+    ${canWork ? (stage === 'detailing' && j.part === 'erec' ? `<div class="field"><label>🏗 ${L('فولدر رسومات التركيب (PDF + أوتوكاد)', 'Erection drawings folder (PDF + AutoCAD)')}</label>${folderInput('data-up="erection"')}</div><div class="field"><label>🧊 ${L('موديل IFC (إجباري — من Tekla: Assemblies + Bolts + Property sets)', 'IFC model (required — Tekla: Assemblies + Bolts + Property sets)')}</label><input type="file" data-up="ifc" accept=".ifc,.ifczip"></div>` : stage === 'detailing' ? `<div class="det-up">${DET_TABS.map(([k, t, acc]) => `<div class="field"><label>${t}</label><div class="up-row"><input type="file" data-up="${k}" ${acc !== '*' ? `accept="${acc}"` : ''} ${['assembly_list', 'part_list', 'bolt_list'].includes(k) ? '' : 'multiple'}><span class="up-x" data-x="${k}" title="${L('شيل الملف', 'Remove the file')}">✕</span></div></div>`).join('')}</div>
         <div id="oj-parse" class="muted"></div>` : `<div class="field"><label>${L('ملفات التصميم (رسومات، Calc note…)', 'Design files (drawings, calc note…)')}</label><input type="file" data-up="submission" multiple></div>`)
       + `<button class="btn ghost" id="oj-up">⬆ ${L('رفع الملفات', 'Upload files')}</button>` : ''}
     ${items.length ? `<p>📦 ${L('أيتمز من الأسمبلي ليست', 'Assembly items')}: <b>${sum('assembly').length}</b> (${fmt(sum('assembly').reduce((a, i) => a + nz(i.weight_kg), 0) / 1000, 2)} t) — ${L('بارت', 'Parts')}: <b>${sum('part').length}</b> — ${L('مسامير وإكسسوارات', 'Bolts & accessories')}: <b>${sum('bolt').length}</b></p>` : ''}
@@ -210,7 +210,7 @@ async function openJob(j, stage) {
     await S.sb.from('work_hours').insert({ person_id: S.user.id, person_name: ME().full_name || ME().email, project_no: j.project_no, stage, job_id: j.id, hours, note: 'Rev' + revS(j.rev) });
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':review', hours + ' h'); m.close(); toast('Issued for Review ✔'); refreshInbox(); go(S.page);
   };
-  if ($('#oj-rel', m.el)) $('#oj-rel', m.el).onclick = async () => { if (!(await confirmBox(L('Release للملف ده؟ هيظهر لمدير المشروع يبعته للعميل', 'Release? The PM will send it to the client')))) return;
+  if ($('#oj-rel', m.el)) $('#oj-rel', m.el).onclick = async () => { if (!(await confirmBox(stage === 'detailing' && j.part === 'erec' ? L('Release لرسومات التركيب؟ هتروح لمدير المشروع يعتمدها للموقع', 'Release the erection package? The PM approves it for the site') : L('Release للملف ده؟ هيظهر لمدير المشروع يبعته للعميل', 'Release? The PM will send it to the client')))) return;
     const { error } = await S.sb.from('eng_jobs').update({ status: 'released', released_at: new Date().toISOString(), review_comments: null }).eq('id', j.id); if (error) return fail(error);
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':released', 'Rev' + revS(j.rev)); m.close(); toast('Released ✔'); refreshInbox(); go(S.page); };
   if ($('#oj-ret', m.el)) $('#oj-ret', m.el).onclick = async () => { const c = $('#oj-rc', m.el).value.trim(); if (!c) return toast(L('اكتب ملاحظات المراجعة', 'Write the review comments'), true);
@@ -386,13 +386,13 @@ PAGES.po_docs = { t: 'فواتير أوامر الشراء', ico: '🧾', r: () 
     const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } };
     // the generic "order issued" lines are replaced by the specific ones below for design / detailing / fabrication / installation
     out.items = out.items.filter(i => !(i[3] === 'order' && ['design', 'detailing', 'fabrication', 'installation'].includes(i[4])));
-    const jobs = await q(() => fetchAll(() => S.sb.from('eng_jobs').select('id,project_no,stage,status,assignee,rev,client_code,phase').in('status', ['unassigned', 'assigned', 'returned', 'review', 'released', 'sent'])));
+    const jobs = await q(() => fetchAll(() => S.sb.from('eng_jobs').select('id,project_no,stage,status,assignee,rev,client_code,phase,part').in('status', ['unassigned', 'assigned', 'returned', 'review', 'released', 'sent'])));
     for (const j of jobs) {
       const T = L(STAGES[j.stage].ar, STAGES[j.stage].en) + ' P' + (j.phase || 1) + ' Rev' + revS(j.rev);
       if (j.status === 'unassigned' && isHead(j.stage)) out.items.push(['eng', j.project_no, T + ' — ' + L('محتاج توزيع على مهندس', 'needs assigning'), 'job', j.stage]);
       if (j.status === 'review' && isHead(j.stage)) out.items.push(['eng', j.project_no, T + ' — Issued for Review', 'job', j.stage]);
       if (['assigned', 'returned'].includes(j.status) && j.assignee === S.user.id) out.items.push(['eng', j.project_no, T + ' — ' + (j.status === 'assigned' ? L('اتوزع عليك — استلمه', 'assigned to you — accept') : L('راجع لك بكومنتات', 'returned to you')), 'job', j.stage]);
-      if (['released'].includes(j.status) && can.pm()) out.items.push(['pm', j.project_no, T + ' — Released: ' + L('ابعته للعميل', 'send to the client'), 'project']);
+      if (['released'].includes(j.status) && can.pm()) out.items.push(['pm', j.project_no, T + ' — Released: ' + (j.stage === 'detailing' && j.part === 'erec' ? '📐 ' + L('رسومات التركيب — اعتمدها للموقع', 'erection package — approve it for the site') : L('ابعته للعميل', 'send to the client')), 'project']);
     }
     const os = await q(() => fetchAll(() => S.sb.from('project_orders').select('project_no,stage,status').eq('status', 'issued').in('stage', ['fabrication', 'installation'])));
     os.forEach(o => { if (isHead(o.stage) || ME().role === o.stage) out.items.push([o.stage === 'fabrication' ? 'fab' : 'inst', o.project_no, L('أمر ', 'Order: ') + L(STAGES[o.stage].ar, STAGES[o.stage].en), 'stage', o.stage]); });

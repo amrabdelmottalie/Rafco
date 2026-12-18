@@ -288,7 +288,8 @@ function pmJobs(el, p, stage, jobs, after) {
     <td class="num">${fmt(j.est_hours || 0)} / ${fmt(j.actual_hours || 0)}</td><td class="num">${esc(String(j.released_at || '').slice(0, 10))}</td><td class="num">${esc(String(j.sent_at || '').slice(0, 10))}</td>
     <td style="white-space:nowrap"><button class="btn ghost sm" data-jf="${i}">${L('الملفات', 'Files')}</button>
       ${pm && JOB_LIVE.includes(j.status) ? (j.pm_hold ? `<button class="btn green sm" data-jh="${i}">▶ ${L('فك الهولد', 'Unhold')}</button>` : `<button class="btn ghost sm" data-jh="${i}">⏸ ${L('هولد', 'Hold')}</button>`) : ''}
-      ${pm && j.status === 'released' ? `<button class="btn green sm" data-js="${i}">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>` : ''}
+      ${pm && j.status === 'released' ? (stage === 'detailing' && j.part === 'erec' ? `<button class="btn green sm" data-je="${i}">✔ ${L('اعتماد للتركيب', 'Approve for the site')}</button>` : `<button class="btn green sm" data-js="${i}">📤 ${L('اتبعت للعميل', 'Sent to client')}</button>`) : ''}
+      ${stage === 'detailing' && j.part === 'erec' && j.pm_ok_at ? `<span class="pill in">📐 ${L('اتصدر للموقع', 'Issued to site')}${j.site_notified_at ? '' : ' — ' + L('مستني أمر التركيب', 'waiting for the installation order')}</span>` : ''}
       ${pm && j.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'} sm" data-jc="${i}:${c}">Code ${c}</button>`).join(' ') : ''}
       ${pm && j.status === 'approved' && j.client_code === 'B' ? `<button class="btn green sm" data-jc="${i}:A">${L('وصل Code A', 'Code A received')}</button>` : ''}</td></tr>
     ${j.client_comments || j.review_comments ? `<tr><td></td><td></td>${stage === 'detailing' ? '<td></td>' : ''}<td colspan="6" class="muted" style="font-size:12px">${j.client_comments ? '💬 ' + L('العميل', 'Client') + ': ' + esc(j.client_comments) : ''} ${j.review_comments ? ' — ' + L('المراجعة', 'Review') + ': ' + esc(j.review_comments) : ''}</td></tr>` : ''}`).join('')}</tbody></table></div>`
@@ -296,6 +297,7 @@ function pmJobs(el, p, stage, jobs, after) {
   $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = await jobFiles(j.id);
     const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: filesHtml(fs) }); wireFiles(m.el, fs); });
   $$('[data-js]', el).forEach(b => b.onclick = () => pmSendPackage(p, stage, jobs[Number(b.dataset.js)], after));
+  $$('[data-je]', el).forEach(b => b.onclick = () => pmErecOk(p, jobs[Number(b.dataset.je)], after));
   $$('[data-jc]', el).forEach(b => b.onclick = () => { const [i, c] = b.dataset.jc.split(':'); clientCode(p, stage, jobs[Number(i)], c, after); });
   $$('[data-jh]', el).forEach(b => b.onclick = () => pmHoldJob(p, stage, jobs[Number(b.dataset.jh)], after));
 }
@@ -784,7 +786,7 @@ async function projMoney(el, pno) {
     return r; }; }
 
 // ── from r8.js ──
-{ const base = flowSteps; flowSteps = function (st) { return base({ est_rejected: 'new', complaint: 'new' }[st] || st); }; }
+{ const base = flowSteps; flowSteps = function (st) { return base({ est_rejected: 'new', complaint: 'new', est_reject_review: 'new' }[st] || st); }; }
 { const base = editCharter;
   editCharter = async function (r) {
     if (r && S.profile?.role === 'sales' && !['new', 'est_rejected'].includes(r.status))
@@ -797,6 +799,7 @@ async function projMoney(el, pno) {
     const b = [];
     if (r.status === 'new' && est && eng) b.push(['est_reject', L('✖ رفض الأوردر', '✖ Reject the order'), 'red']);
     if (r.status === 'est_rejected' && sales) { b.push(['s_revise', L('✎ تعديل وإعادة إرسال', '✎ Revise & resend'), 'green']); b.push(['s_complain', L('📣 شكوى للمدير', '📣 Complain to the CEO'), 'ghost']); b.push(['s_cancel', L('إلغاء الأوردر', 'Cancel the order'), 'red']); }
+    if (r.status === 'est_reject_review' && ceo) { b.push(['rr_ok', L('✔ أكد الرفض', '✔ Confirm the rejection'), 'red']); b.push(['rr_back', L('↩ رجّعه للتسعير', '↩ Back to pricing'), 'green']); }
     if (r.status === 'complaint' && ceo) { b.push(['c_back', L('↩ رجّعه للتسعير بملاحظتي', '↩ Back to pricing with my note'), 'green']); b.push(['c_agree', L('✔ موافق على الرفض', '✔ Agree with the rejection'), 'ghost']); }
     if (r.status === 'quote_review' && ceo) { b.push(['q_view', L('📄 شوف العرض', '📄 View the quotation'), 'ghost']); b.push(['q_ok', L('✔ اعتماد العرض', '✔ Approve'), 'green']);
       b.push(['q_back', L('↩ رجّعه بملاحظات', '↩ Return with notes'), 'ghost']); b.push(['q_edit', L('✎ تعديل العرض', '✎ Edit the quotation'), 'ghost']); }
@@ -811,7 +814,14 @@ async function projMoney(el, pno) {
     const latestDoc = async () => (await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }).limit(1).maybeSingle()).data;
     const act = {
       est_reject: async () => { const n = await ask(L('سبب رفض الأوردر (هيروح للسيلز)', 'Why is the order rejected? (goes to Sales)')); if (!n) return;
-        setSt('est_rejected', 'est:reject', n, () => notify(rfqOwner(r), `✖ ${r.pcode}: الاستيميشن رفض الأوردر — ${n}`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id })); },
+        // 2.33 (N64): the rejection goes to the CEO first; Sales sees nothing until he confirms (a CEO rejection is final at once)
+        if (isCEO()) return setSt('est_rejected', 'est:reject', n, () => notify(rfqOwner(r), `✖ ${r.pcode}: الأوردر اترفض — ${n}`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id }));
+        setSt('est_reject_review', 'est:reject', n, () => notify('ceo', `✖ ${r.pcode}: الاستيميشن عايز يرفض الأوردر — ${n} — أكد الرفض أو رجّعه للتسعير`, { project_no: r.pcode, kind: 'rfq_c', ref: r.id })); },
+      rr_ok: async () => { const n = await prompt2(L('ملاحظة للسيلز (اختياري)', 'Note to Sales (optional)')); if (n === null) return;
+        const e = (await S.sb.from('rfq_events').select('note').eq('rfq_id', r.id).eq('kind', 'est:reject').order('id', { ascending: false }).limit(1).maybeSingle().then(x => x, () => ({}))).data;
+        setSt('est_rejected', 'ceo:agree', n || L('المدير أكد الرفض', 'The CEO confirmed the rejection'), () => notify(rfqOwner(r), `✖ ${r.pcode}: الأوردر اترفض${e?.note ? ' — ' + e.note : ''}${n ? ' (ملاحظة المدير: ' + n + ')' : ''} — عدّل الأوردر أو الغيه`, { project_no: r.pcode, kind: 'rfq_s', ref: r.id })); },
+      rr_back: async () => { const n = await ask(L('ملاحظتك للاستيميشن', 'Your note to Estimation')); if (!n) return;
+        setSt('new', 'ceo:back', n, () => notify('engineering', `↩ ${r.pcode}: المدير رجّع الأوردر للتسعير بدل الرفض — ${n}`, { project_no: r.pcode, kind: 'rfq_e', ref: r.id })); },
       s_revise: () => editCharter(r),
       s_cancel: async () => { const n = await prompt2(L('سبب الإلغاء', 'Reason for cancelling')); if (n === null) return; setSt('cancelled', 'sales:cancel', n); },
       s_complain: async () => { const n = await ask(L('الشكوى للمدير — ليه شايف إن الأوردر يتسعّر؟', 'Your complaint to the CEO — why should it be priced?')); if (!n) return;

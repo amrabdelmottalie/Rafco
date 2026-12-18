@@ -251,7 +251,11 @@ async function savePR(hd0, rows) {
   await S.sb.from('stock_reservations').delete().eq('pr_id', pr.id).eq('status', 'pending');
   if (status === 'submitted') { const rs = rows.filter(({ l }) => nz(l.store_qty) > 0 && l._stk).map(({ l }) => ({ pr_id: pr.id, project_no: hd.project_no, code: l._stk.code, descr: l._stk.descr, type: l._stk.type, grade: l._stk.grade,
       thk: l._stk.thk, size: l._stk.size, length: l._stk.length, unit_wt: l._stk.unit_wt, qty: Math.min(nz(l.store_qty), nz(l.qty)), status: 'pending', created_by_name: ME().full_name || null }));
-    if (rs.length) await S.sb.from('stock_reservations').insert(rs); }
+    if (rs.length) await S.sb.from('stock_reservations').insert(rs);
+    // 2.33 (N67): everything comes from RAFCO stock → it does not go to procurement, only to the storekeeper to confirm the transfer
+    if (rows.length && rows.every(({ l }) => nz(l.qty) > 0 && nz(l.store_qty) >= nz(l.qty) - 1e-9 && l._stk)) {
+      await S.sb.from('purchase_requests').update({ status: 'stock' }).eq('id', pr.id); pr.status = 'stock';
+      await notify('storekeeper', `🏬 ${pr.pr_no} ${hd.project_no}: ${L('الطلب كله من ستوك رافكو — أكد التحويل للمشروع', 'the whole request comes from RAFCO stock — confirm the transfer to the project')}`, { project_no: hd.project_no, kind: 'store' }); } }
   await logEvent({ pcode: hd.project_no }, 'note', `${no} — ${prCatName(hd.category, hd.sub)} → ${status === 'draft' ? L('مسودة', 'draft') : L('المشتريات', 'procurement')}`);
   return pr;
 }

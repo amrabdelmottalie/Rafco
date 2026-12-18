@@ -8,9 +8,9 @@
 'use strict';
 
 // ---------------- stages ----------------
-Object.assign(RFQ_CLS, { quote_review: 'ret', est_rejected: 'out', complaint: 'ret' });
+Object.assign(RFQ_CLS, { quote_review: 'ret', est_rejected: 'out', complaint: 'ret', est_reject_review: 'ret' });
 Object.assign(EN, { 'العرض عند المدير للاعتماد': 'Quotation with the CEO for approval', 'الاستيميشن رفض الأوردر': 'Rejected by Estimation', 'شكوى عند المدير': 'Complaint with the CEO' });
-['quote_review', 'est_rejected', 'complaint'].forEach(s => { if (!OPEN_ST.includes(s)) OPEN_ST.push(s); });
+['quote_review', 'est_rejected', 'complaint', 'est_reject_review'].forEach(s => { if (!OPEN_ST.includes(s)) OPEN_ST.push(s); });
 if (!FLOW_STEPS.some(x => x[0] === 'quote_review')) FLOW_STEPS.splice(2, 0, ['quote_review', 'اعتماد المدير']);
 
 // ---------------- 2. the sales person comes from HR ----------------
