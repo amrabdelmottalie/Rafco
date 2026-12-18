@@ -892,3 +892,19 @@ tr.att-abs td{opacity:.6}
 .fb-sa{display:flex;flex-direction:column;gap:6px;width:200px}
 .fb-row{padding:6px 0;border-bottom:1px solid #f0f0f0}
 .pd-virt details{margin:4px 0}.pd-virt summary{cursor:pointer;padding:4px 0}
+/* 2.34 — RAFCO-Frame engine 1.0 (N75) */
+.rf75-row{margin-top:2px;font-size:12px}
+.rf75-card h4 .muted{font-weight:400;font-size:12px}
+.rf75-warn{margin:6px 0 0;padding-inline-start:18px;color:#c2410c}
+.rf75-tiles{display:flex;gap:8px;flex-wrap:wrap}
+.rf75-tile{border:1px solid #d0d5dd;border-radius:8px;padding:8px 10px;min-width:180px;font-size:13px}
+.rf75-tile.on{border-color:#16a34a;background:#f0fdf4}
+.rf75-qs{display:flex;gap:16px;flex-wrap:wrap;margin:6px 0}
+.rf75-cur td{background:#fef2f2}
+.rf75-best td{background:#f0fdf4}
+.rf75-bars{display:grid;gap:4px;margin:6px 0 8px}
+.rf75-bar{display:grid;grid-template-columns:minmax(120px,220px) 1fr 110px;align-items:center;gap:8px;font-size:12px}
+.rf75-bar i{display:block;height:12px;border-radius:4px;background:#94a3b8}
+.rf75-bar.cur i{background:#dc2626}.rf75-bar.best i{background:#16a34a}
+.rf75-head{display:flex;gap:8px;align-items:center;margin:6px 0}
+.rf75-rates .ef input.ed{background:#fff7ed}
