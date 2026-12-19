@@ -37,7 +37,7 @@ async function supplierDues() {
   const pos = (await q(() => fetchAll(() => S.sb.from('purchase_orders').select('id,po_no,supplier_id,project_no,status,pay_terms,payment_terms,po_date,appr_at,appr1_at,received_at,category')))).filter(p => !['draft', 'cancelled'].includes(p.status));
   if (!pos.length) return [];
   const [vp, invs, recs, lines, sups] = await Promise.all([q(() => fetchAll(() => S.sb.from('v_pos').select('id,total,supplier_name'))), q(() => fetchAll(() => S.sb.from('po_invoices').select('po_id,term_idx,inv_date,status,move_id,amount'))),
-    q(() => fetchAll(() => S.sb.from('po_receipts').select('po_id,rcv_date,created_at'))), q(() => fetchAll(() => S.sb.from('payment_sheet_lines').select('po_id,bill_id,amount,approved_amount,decision,paid_move_id,term_idx,sheet_id'))),
+    q(() => fetchAll(() => S.sb.from('po_receipts').select('po_id,rcv_date,created_at'))), q(() => fetchAll(() => S.sb.from('payment_sheet_lines').select('po_id,bill_id,supplier_id,amount,approved_amount,decision,paid_move_id,term_idx,sheet_id'))),
     q(() => fetchAll(() => S.sb.from('suppliers').select('id,name')))]);
   const out = [];
   for (const p of pos) {
@@ -60,7 +60,14 @@ async function supplierDues() {
       out.push({ po: p, total, supplier: v.supplier_name || sups.find(s => s.id === p.supplier_id)?.name || '', supplier_id: p.supplier_id, idx: i, term: t, on: o, amount: amt, left, inSheet: q1 > 0.5, due, days: due ? dayDiff(due) : null });
     });
   }
-  return out.sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1);
+  out.sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1);
+  // 2.34.2 (N99): payments to a supplier with no PO / invoice picked (on account) — paid → reduce his oldest dues first; queued in a sheet → mark them "in sheet"
+  const free = (fn) => { const m = {}; lines.filter(l => !l.po_id && !l.bill_id && l.supplier_id && fn(l)).forEach(l => { m[l.supplier_id] = (m[l.supplier_id] || 0) + nz(l.approved_amount ?? l.amount); }); return m; };
+  const fp = free(l => l.paid_move_id), fq = free(l => !l.paid_move_id && l.decision !== 'rejected');
+  for (const d of out) { const sid = d.supplier_id; if (!sid) continue;
+    if (fp[sid] > 0) { const x = Math.min(fp[sid], d.left); fp[sid] -= x; d.left = Math.round((d.left - x) * 100) / 100; if (x > 0) d.onAcc = (d.onAcc || 0) + x; }
+    if (d.left > 0.5 && fq[sid] > 0) { const x = Math.min(fq[sid], d.left); fq[sid] -= x; if (x > 0.5) d.inSheet = true; } }
+  return out.filter(d => d.left > 0.5);
 }
 function supAlertTxt(a) {
   const d = a.needed_by ? dayDiff(a.needed_by) : null; const when = d == null ? '' : d < 0 ? L('متأخر', 'overdue') : d === 0 ? L('النهارده', 'today') : d === 1 ? L('بكرة', 'tomorrow') : d === 2 ? L('بعد بكرة', 'after tomorrow') : a.needed_by;
@@ -325,10 +332,23 @@ async function composeToClient({ pno, dept, subject, html, files = [], fileChoic
     const ppl = [...new Map([...pickNow().to, ...pickNow().cc, ...all.map(c => c.email)].filter(Boolean).map(a => [a, all.find(c => c.email === a)])).entries()];
     box.innerHTML = `<div class="rp-box"><div><b>1. ${L('هترد على مين؟', 'Reply to whom?')}</b><div class="rp-ppl">${ppl.map(([a, c], i) => `<label class="chk"><input type="radio" name="rp-p" value="${esc(a)}" ${i ? '' : 'checked'}> <b>${esc(c?.name || a)}</b> <span class="ltr muted">${esc(a)}</span></label>`).join('')
         || `<div class="muted">${L('مفيش جهات اتصال — اكتب الإيميل', 'No contacts — type the address')}</div>`}<input id="rp-a" class="ltr" placeholder="${L('أو اكتب إيميل تاني…', 'or type another address…')}" style="margin-top:4px"></div></div>
-      <div><b>2. ${L('على أنهي إيميل؟', 'On which e-mail?')}</b><div id="rp-l"></div></div></div>`;
+      <div><b>2. ${L('على أنهي إيميل؟', 'On which e-mail?')}</b><input id="rp-q" type="search" placeholder="🔎 ${L('دوّر بالموضوع / الاسم / الإيميل / التاريخ / رقم الجوب — Enter يدوّر في الميل كله', 'Search subject / name / address / date / job no — Enter searches the whole mailbox')}" style="margin:4px 0;width:100%"><div id="rp-l"></div></div></div>`;
     const list = async a => { const l = $('#rp-l', m.el); l.innerHTML = '<div class="loading">…</div>'; th = await mailsOf(a);
       l.innerHTML = th.length ? th.map((x, i) => `<label class="chk rp-m"><input type="radio" name="ct-t" value="${i}" ${i ? '' : 'checked'}> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span></label>`).join('')
         : `<div class="msg wait">${L('مفيش إيميلات مع الشخص ده — اختار شخص تاني، أو اختار "إيميل جديد"', 'No e-mails with this person — pick someone else, or choose "New e-mail"')}</div>`; };
+    // 2.35 (N81): search the list as you type; Enter (or nothing found) also searches the whole mailbox
+    const rpQ = $('#rp-q', m.el); let rpT = null;
+    const rpFilter = () => { const q = rpQ.value.trim().toLowerCase(); let n = 0; $$('.rp-m', m.el).forEach(lb => { const ok = !q || lb.textContent.toLowerCase().includes(q); lb.style.display = ok ? '' : 'none'; if (ok) n++; }); return n; };
+    const rpWide = async () => { const q = rpQ.value.trim(); if (q.length < 3) return; const l = $('#rp-l', m.el); const cols = 'folder,uid,subject,date,from_name,from_addr,to_list';
+      const { data } = await S.sb.from('mail_msgs').select(cols).eq('user_id', S.user.id).or(`subject.ilike.%${q.replace(/[%,()]/g, ' ')}%,from_addr.ilike.%${q.replace(/[%,()]/g, ' ')}%,from_name.ilike.%${q.replace(/[%,()]/g, ' ')}%`).order('date', { ascending: false }).limit(30);
+      let more = (data || []).map(x => ({ folder: x.folder, uid: x.uid, subject: x.subject, date: x.date, from: [{ name: x.from_name, address: x.from_addr }], to: x.to_list || [] }));
+      if (!more.length) { try { more = (await mailCall('search', { q })).items || []; } catch (e) { /* */ } }
+      const have = new Set(th.map(x => x.folder + ':' + x.uid)); more = more.filter(x => !have.has(x.folder + ':' + x.uid)); if (!more.length) { if (!rpFilter()) toast(L('مفيش إيميلات بالكلام ده', 'No e-mails match'), true); return; }
+      const start = th.length; th = th.concat(more);
+      l.insertAdjacentHTML('beforeend', more.map((x, k) => `<label class="chk rp-m"><input type="radio" name="ct-t" value="${start + k}"> <b>${esc(x.subject || '(no subject)')}</b> <span class="muted">${esc(dtShort(x.date))} — ${esc(x.folder === 'INBOX' ? who(x.from) : 'To: ' + who(x.to))}</span> <span class="pill gray">🔎</span></label>`).join(''));
+      rpFilter(); };
+    rpQ.oninput = () => { clearTimeout(rpT); const n = rpFilter(); if (!n) rpT = setTimeout(rpWide, 600); };
+    rpQ.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); rpWide(); } };
     $$('[name="rp-p"]', m.el).forEach(x => x.onchange = () => list(x.value));
     $('#rp-a', m.el).onchange = e => { const v = e.target.value.trim(); if (v) { $$('[name="rp-p"]', m.el).forEach(x => { x.checked = false; }); list(v); } };
     if (ppl.length) list(ppl[0][0]); else $('#rp-l', m.el).innerHTML = ''; };

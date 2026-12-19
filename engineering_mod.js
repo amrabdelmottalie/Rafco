@@ -398,14 +398,14 @@ async function nestFromFiles(pno, archive, plFile) {
     if (pl) {
       let shape = null; if (d) { try { const loops = dxfParse(new TextDecoder().decode(d.bytes)); if (loops.length) shape = shapeFromLoops(loops); } catch (e) {} }
       if (!shape) { if (!nz(p.length_mm)) { noShape.push(p.mark); continue; } shape = { w: pl.w, h: nz(p.length_mm), area: pl.w * nz(p.length_mm), loops: null }; if (d) noShape.push(p.mark); }
-      for (let k = 0; k < qty; k++) plates.push({ id: id++, mark: p.mark, t: pl.t, w: shape.w, h: shape.h, area: shape.area, loops: shape.loops });
+      const gr = typeof gradeNorm === 'function' ? gradeNorm(p.material) : ''; for (let k = 0; k < qty; k++) plates.push({ id: id++, mark: p.mark, t: pl.t, g: gr, w: shape.w, h: shape.h, area: shape.area, loops: shape.loops });
       continue;
     }
     const pr = profParse(p.profile);
     if (pr) { let len = nz(p.length_mm);
       if (!len && d) { try { const sh = shapeFromLoops(dxfParse(new TextDecoder().decode(d.bytes))); len = Math.max(sh.w, sh.h); } catch (e) {} }
       if (!len) { other.push(p.mark + ' ' + (p.profile || '')); continue; }
-      const g = bars[pr.key] = bars[pr.key] || { ...pr, pcs: [] }; for (let k = 0; k < qty; k++) g.pcs.push({ mark: p.mark, len }); continue; }
+      const gr = typeof gradeNorm === 'function' ? gradeNorm(p.material) : '', bk = pr.key + (gr ? ` [${gr}]` : ''); const g = bars[bk] = bars[bk] || { ...pr, grade: gr, pcs: [] }; for (let k = 0; k < qty; k++) g.pcs.push({ mark: p.mark, len }); continue; }
     other.push(p.mark + ' ' + (p.profile || ''));
   }
   // DXF files that are not in the part list: plates with the thickness in the name (…PL10… / …T10…), one piece each
@@ -418,7 +418,7 @@ async function nestFromFiles(pno, archive, plFile) {
   const stock = NZ.plates.stock.map(s => ({ t: s.t === '' ? null : Number(s.t), w: Number(s.w), l: Number(s.l) })).filter(s => s.w > 0 && s.l > 0).map(s => s.w > s.l ? { ...s, w: s.l, l: s.w } : s);
   const pres = plates.length ? nestPlates(plates, stock, NZ.plates.gap, NZ.plates.margin) : [];
   const stocks = NZ.bars.stocks.split(/[,\s،]+/).map(Number).filter(n => n > 0);
-  const bres = Object.keys(bars).sort().map(k => { const g = bars[k], r = nestBars(g.pcs, stocks, { key: k, kerf: NZ.bars.kerf, splice: NZ.bars.splice, spliceType: NZ.bars.spliceType, minSeg: NZ.bars.minSeg, depth: g.depth });
+  const bres = Object.keys(bars).sort().map(k => { const g = bars[k], r = nestBars(g.pcs, stocks, { key: g.key, kerf: NZ.bars.kerf, splice: NZ.bars.splice, spliceType: NZ.bars.spliceType, minSeg: NZ.bars.minSeg, depth: g.depth });
     const cnt = {}; r.bars.forEach(b => { cnt[b.stock] = (cnt[b.stock] || 0) + 1; });
     const usedL = r.bars.reduce((a, b) => a + b.cuts.reduce((x, c) => x + c.len, 0), 0), stockL = r.bars.reduce((a, b) => a + b.stock, 0);
     return { k, g, ...r, cnt, use: stockL ? usedL / stockL : 0, kg: stockL / 1000 * g.kgm }; });
@@ -438,11 +438,11 @@ function nestZipShow(pno, R, res) {
   if (res.pres.length) { showPlateRes(pno, P, res.pres, NZ.plates);
     $('#nr-pr', P).onclick = async () => { try { const sum = plateSummary(res.pres), tot = sum.reduce((a, r) => a + r.kg, 0);
         const { data: run, error } = await S.sb.from('nest_runs').insert({ project_no: pno, kind: 'plates', settings: { ...NZ.plates, src: res.src }, result: { summary: sum }, total_weight: tot, created_by_name: ME().full_name }).select().single(); if (error) throw error;
-        await nestDraftPR(pno, 'plates', run, sum.map(r => ({ type: 'Plate / Sheet', grade: NZ.plates.grade, thk: String(r.t), size: String(r.w / 1000), length: String(r.l / 1000), qty: String(r.n), unit: 'PC' }))); } catch (e) { fail(e); } }; }
+        await nestDraftPR(pno, 'plates', run, sum.map(r => ({ type: 'Plate / Sheet', grade: r.grade || NZ.plates.grade, thk: String(r.t), size: String(r.w / 1000), length: String(r.l / 1000), qty: String(r.n), unit: 'PC' }))); } catch (e) { fail(e); } }; }
   else P.innerHTML = `<div class="empty">${L('مفيش بلتات', 'No plates')}</div>`;
   if (res.bres.length) { showBarRes(pno, B, res.bres, NZ.bars);
     $('#nr-pr', B).onclick = async () => { try { const tot = res.bres.reduce((a, r) => a + r.kg, 0), lines = [];
-        res.bres.forEach(r => Object.entries(r.cnt).forEach(([l, n]) => lines.push({ type: r.g.type, grade: NZ.bars.grade, thk: r.g.thk == null ? '' : String(r.g.thk), size: r.g.size, length: String(l / 1000), qty: String(n), unit: 'PC' })));
+        res.bres.forEach(r => Object.entries(r.cnt).forEach(([l, n]) => lines.push({ type: r.g.type, grade: r.g.grade || NZ.bars.grade, thk: r.g.thk == null ? '' : String(r.g.thk), size: r.g.size, length: String(l / 1000), qty: String(n), unit: 'PC' })));
         const { data: run, error } = await S.sb.from('nest_runs').insert({ project_no: pno, kind: 'profiles', settings: { ...NZ.bars, src: res.src }, result: res.bres.map(r => ({ k: r.k, cnt: r.cnt, use: r.use, kg: r.kg })), total_weight: tot, created_by_name: ME().full_name }).select().single(); if (error) throw error;
         await nestDraftPR(pno, 'hot_rolled', run, lines); } catch (e) { fail(e); } }; }
   else B.innerHTML = `<div class="empty">${L('مفيش قطاعات هوت رولد', 'No hot-rolled profiles')}</div>`;
@@ -565,7 +565,7 @@ function sheetSvg(s, wpx = 520) {
       return body + (Math.min(ww, hh) * k > 9 ? `<text x="${tx + ww / 2}" y="${ty + hh / 2}" font-size="${Math.min(fs, 120)}" text-anchor="middle" dominant-baseline="middle" fill="#14213d">${esc(p.mark)}</text>` : ''); }).join('')}</svg>`;
 }
 function plateSummary(res) {
-  const rows = []; res.forEach(g => { const c = {}; g.sheets.filter(s => !s.size.rem).forEach(s => { const k = s.size.w + 'x' + s.size.l; c[k] = c[k] || { t: g.t, w: s.size.w, l: s.size.l, n: 0 }; c[k].n++; }); Object.values(c).forEach(x => rows.push({ ...x, kg: x.w * x.l * x.t * 7.85e-6 * x.n })); });
+  const rows = []; res.forEach(g => { const c = {}; g.sheets.filter(s => !s.size.rem).forEach(s => { const k = s.size.w + 'x' + s.size.l; c[k] = c[k] || { t: g.t, grade: g.grade || '', w: s.size.w, l: s.size.l, n: 0 }; c[k].n++; }); Object.values(c).forEach(x => rows.push({ ...x, kg: x.w * x.l * x.t * 7.85e-6 * x.n })); });
   return rows;
 }
 function showPlateRes(pno, el, res, st) {
@@ -574,10 +574,10 @@ function showPlateRes(pno, el, res, st) {
   el.innerHTML = `<div class="card"><h3 class="sec" style="margin-top:0">✔ ${L('نتيجة النستنج', 'Nesting result')} — ${L('استغلال', 'utilisation')} <b class="num">${fmt(useAvg, 1)}%</b></h3>
     ${bad.length ? `<div class="msg err">${L('قطع أكبر من كل مقاسات الستوك', 'Parts larger than every stock size')}: ${esc([...new Set(bad.map(b => b.mark + ' (t' + b.t + ')'))].join(', '))}</div>` : ''}
     <table class="grid"><thead><tr><th>${L('التخانة', 'Thk')}</th><th>${L('مقاس اللوح', 'Sheet')}</th><th>${L('عدد الألواح', 'Sheets')}</th><th>${L('الوزن kg', 'Weight kg')}</th></tr></thead><tbody>
-      ${sum.map(r => `<tr><td class="num">${r.t} mm</td><td class="num">${r.w} × ${r.l}</td><td class="num"><b>${r.n}</b></td><td class="num">${fmt(r.kg, 1)}</td></tr>`).join('')}
+      ${sum.map(r => `<tr><td class="num">${r.t} mm${r.grade ? ` <span class="pill gray">${esc(r.grade)}</span>` : ''}</td><td class="num">${r.w} × ${r.l}</td><td class="num"><b>${r.n}</b></td><td class="num">${fmt(r.kg, 1)}</td></tr>`).join('')}
       <tr class="tot"><td colspan="2">${L('الإجمالي', 'Total')}</td><td class="num">${sum.reduce((a, r) => a + r.n, 0)}</td><td class="num">${fmt(tot, 1)}</td></tr></tbody></table>
     <div class="nest-btns"><button class="btn ghost" id="nr-pdf">🖨 PDF ${L('النستنج', 'nesting')}</button><button class="btn green" id="nr-pr">🛒 ${L('تمام — اعمل طلب شراء', 'OK — raise the purchase request')}</button></div></div>
-    ${res.map(g => g.sheets.map((s, i) => `<div class="card nest-sheet"><b>t = ${g.t} mm — ${s.size.w} × ${s.size.l} — #${i + 1}${s.size.rem ? ' — ♻ ' + esc(s.size.rem) : ''}</b> <span class="muted">${s.parts.length} ${L('قطعة', 'pcs')} — ${fmt(s.use * 100, 1)}%</span><div>${sheetSvg(s)}</div></div>`).join('')).join('')}`;
+    ${res.map(g => g.sheets.map((s, i) => `<div class="card nest-sheet"><b>t = ${g.t} mm${g.grade ? ' — ' + esc(g.grade) : ''} — ${s.size.w} × ${s.size.l} — #${i + 1}${s.size.rem ? ' — ♻ ' + esc(s.size.rem) : ''}${s.size.hi ? ' — ⬆ ' + L('جريد أعلى', 'higher grade') + ' ' + esc(s.size.hi) : ''}</b> <span class="muted">${s.parts.length} ${L('قطعة', 'pcs')} — ${fmt(s.use * 100, 1)}%</span><div>${sheetSvg(s)}</div></div>`).join('')).join('')}`;
   const save = async () => { const { data, error } = await S.sb.from('nest_runs').insert({ project_no: pno, kind: 'plates', settings: { gap: st.gap, margin: st.margin, grade: st.grade, stock: st.stock },
       result: { summary: sum, sheets: res.map(g => ({ t: g.t, sheets: g.sheets.map(s => ({ size: s.size, use: s.use, parts: s.parts.map(x => ({ m: x.p.mark, x: x.x, y: x.y, r: x.r, w: x.p.w, h: x.p.h })) })) })) }, total_weight: tot, created_by_name: ME().full_name }).select().single(); if (error) throw error; return data; };
   $('#nr-pdf', el).onclick = () => printDoc(`<h2 class="doc-t">PLATE NESTING — ${esc(pno)} ${esc(pname(pno))}</h2>

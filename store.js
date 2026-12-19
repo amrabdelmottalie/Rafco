@@ -888,11 +888,16 @@ function prStockMatch(cat, l, c) {
     return { exact, near };
   }
   if (cat === 'fasteners') { const exact = R.find(r => r.code && r.code === c.code) || null; return { exact, near: [] }; }
-  const words = String([l.item, l.spec].filter(Boolean).join(' ')).toLowerCase().split(/[^a-z0-9؀-ۿ.]+/).filter(w => w.length > 2);
+  // 2.34.2 (N94): "same item" (exact) must match EVERY word incl. sizes / numbers (whole words); "close item" (near) needs a real word in common —
+  // numbers alone (100, 250, 125µm…) never make a close match, so paint is no longer offered "Angle 100x100". Steel (plates / hot rolled) is matched above by type + size.
+  const toks = t => String(t || '').toLowerCase().split(/[^a-z0-9؀-ۿ.]+/).filter(Boolean);
+  const all = [...new Set(toks([l.item, l.spec].filter(Boolean).join(' ')).filter(w => w.length > 2 || /\d/.test(w)))];
+  const isNum = w => /^[\d.x×]+([a-zµ]{0,3})?$/.test(w), STOP = ['per', 'and', 'the', 'for', 'with', 'from', 'range', 'type', 'size', 'mm'];
+  const words = all.filter(w => !isNum(w) && w.length > 2 && !STOP.includes(w));
   if (!words.length) return { exact: null, near: [] };
-  const hits = R.map(r => ({ r, n: words.filter(w => String(r.descr || '').toLowerCase().includes(w)).length })).filter(x => x.n);
-  const full = hits.filter(x => x.n === words.length).sort((a, b) => b.n - a.n);
-  return { exact: full.length ? full[0].r : null, near: hits.filter(x => x.n < words.length).slice(0, 3).map(x => x.r) };
+  const scored = R.map(r => { const ws = new Set(toks(r.descr)); return { r, n: words.filter(w => ws.has(w)).length, all: all.every(w => ws.has(w)) }; });
+  const exact = (scored.filter(x => x.all).sort((a, b) => b.n - a.n)[0] || {}).r || null;
+  return { exact, near: scored.filter(x => x.n && x.r !== exact).sort((a, b) => b.n - a.n).slice(0, 3).map(x => x.r) };
 }
 function prStockHint(cat, l, c) {
   if (!nz(l.qty)) return '';

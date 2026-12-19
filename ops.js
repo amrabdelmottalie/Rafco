@@ -144,7 +144,7 @@ function assignJob(j, stage) {
     await logEvent({ pcode: j.project_no }, 'order:' + stage + ':assigned', u.full_name + ' — ' + h + ' h'); m.close(); toast(L('اتوزع ✔', 'Assigned ✔')); refreshInbox(); go(S.page);
   };
 }
-const DET_TABS = [['model', 'Tekla Model', '.db1,.zip,.rar,.7z,*'], ['drawings', 'Drawings (Assembly / Single / GA)', '*'], ['assembly_list', 'Assembly List (Excel)', '.xlsx,.xls,.csv'], ['part_list', 'Part List (Excel)', '.xlsx,.xls,.csv'], ['bolt_list', 'Bolt List (Excel) *', '.xlsx,.xls,.csv'], ['reports', 'Other Reports', '*']];
+const DET_TABS = [['model', 'Tekla Model', '.db1,.zip,.rar,.7z,*'], ['drawings', 'Drawings (Assembly / Single / GA)', '*'], ['assembly_list', 'Assembly List (Excel)', '.xlsx,.xls,.csv'], ['part_list', 'Part List (Excel)', '.xlsx,.xls,.csv'], ['bolt_list', 'Bolt List (Excel) *', '.xlsx,.xls,.csv'], ['ifc', '🧊 IFC Model (.ifc)', '.ifc,.ifczip'], ['reports', 'Other Reports', '*']];   // 2.34.2 (N87): the IFC file itself, not a folder
 async function openJob(j, stage) {
   const fs = await jobFiles(j.id);
   const head = isHead(stage), mine = j.assignee === S.user.id || isAdm();

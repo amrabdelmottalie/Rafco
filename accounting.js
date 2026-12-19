@@ -419,7 +419,7 @@ async function addDueToSheet(d) {
 function dueRow(d, i, acc) {
   const b = dueBucket(d);
   return `<tr><td><b>${esc(d.supplier)}</b></td><td class="ltr"><span class="link" data-dpo="${d.po.id}">${esc(d.po.po_no)}</span></td><td>${d.idx + 1}. ${fmt(d.term.pct, 0)}% <span class="muted">${esc(d.term.text || '')}</span><div class="muted" style="font-size:11px">${esc(TERM_ON[d.on.on])}${d.on.on !== 'date' && d.on.days ? ' + ' + d.on.days + ' ' + L('يوم', 'days') : ''}</div></td>
-    <td class="num">${money(d.left)}</td><td class="ltr">${esc(d.due || '—')}</td><td><span class="pill ${DUE_B[b][1]}">${DUE_B[b][0]}${d.days != null && d.days < 0 ? ' ' + (-d.days) + ' ' + L('يوم', 'd') : ''}</span>${d.inSheet ? ` <span class="pill in">${L('في البيمنت شيت', 'In payment sheet')}</span>` : ''}</td>
+    <td class="num">${money(d.left)}${d.onAcc ? `<div class="muted" style="font-size:11px">${L('اتخصم دفعة على الحساب', 'less on-account payment')} ${money(d.onAcc)}</div>` : ''}</td><td class="ltr">${esc(d.due || '—')}</td><td><span class="pill ${DUE_B[b][1]}">${DUE_B[b][0]}${d.days != null && d.days < 0 ? ' ' + (-d.days) + ' ' + L('يوم', 'd') : ''}</span>${d.inSheet ? ` <span class="pill in">${L('في البيمنت شيت', 'In payment sheet')}</span>` : ''}</td>
     <td>${acc && !d.inSheet && d.due ? `<button class="btn green sm" data-dadd="${i}">➕ ${L('للبيمنت شيت', 'To payment sheet')}</button>` : ''}</td></tr>`;
 }
 async function pageSupDues() {

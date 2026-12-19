@@ -589,7 +589,10 @@ async function renderEstimation(B, r, blds) {
       if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>`;
       if (done.length < ids.length && tries < 200) return setTimeout(tick, 5000);
       const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
-      if (!ok.length) return;
+      if (!ok.length) {   // 2.35 (N80): never silent — say why nothing was filled
+        const errs = rows.filter(x => x.status === 'error').map(x => x.error || x.result?.error || '').filter(Boolean), why = errs.length ? errs.join(' — ') : (done.length < ids.length ? L('RAFCO AI لسه ما خلصش بعد 15 دقيقة', 'RAFCO AI has not finished after 15 minutes') : L('RAFCO AI ما رجّعش بيانات للمباني', 'RAFCO AI returned no building data'));
+        if (st && document.body.contains(st)) st.innerHTML = `<div class="msg err">⚠ ${esc(why)}</div>`; else modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), body: `<div class="msg err">⚠ ${esc(why)}</div><p class="muted">${L('جرّب تاني، أو شيل ملفات رافكو من فولدر الطلب وسيب ملفات العميل بس.', 'Try again, or remove RAFCO files from the RFQ folder and keep only the client files.')}</p>` });
+        return; }
       await aiApplyJobs(ok, mode);
       if (typeof rfAiAfter === 'function') rfAiAfter(r);   // 2.32: rafco ai also turns the client files into a RAFCO-Frame model
       if (m && document.body.contains(m.el)) m.close();

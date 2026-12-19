@@ -410,7 +410,7 @@ async function parseTekla(file, kind) {
   const H = raw[hi].map(clean), col = re => H.findIndex(h => re.test(h));
   const out = []; let total = 0, after = false;
   if (kind === 'assembly_list') {
-    const c = { mark: col(/assembly\s*mark/i), qty: col(/^qty/i), desc: col(/description/i), main: col(/main\s*part|profile/i), len: col(/length/i), area: [col(/area.*(one|each|per|single|1)/i), col(/^(surface\s*)?area\b(?!.*(all|total))/i), col(/surface/i)].find(i => i >= 0) ?? -1, aall: col(/area.*(all|total)/i), w: col(/weight.*one/i), wall: col(/weight.*all/i) };   // round 10: any Area header
+    const c = { mark: col(/assembly\s*mark/i), qty: col(/^qty/i), desc: col(/description/i), main: col(/main\s*part|profile/i), len: col(/length/i), area: [col(/area.*(one|each|per|single|1)/i), col(/^(surface\s*|net\s*|gross\s*|paint(ing)?\s*)?area\b(?!.*(all|total))/i)   /* 2.34.2 (N93): "Net Area" too */, col(/surface/i)].find(i => i >= 0) ?? -1, aall: col(/area.*(all|total)/i), w: col(/weight.*one/i), wall: col(/weight.*all/i) };   // round 10: any Area header
     for (const r of raw.slice(hi + 1)) {
       const first = clean(r.find(v => clean(v) !== '')); if (!first) continue;
       if (after && /SANDWICH|METAL\s*DECK|CORRUG/i.test(r.map(clean).join(' '))) break;   // sheeting sections → purchase requests, not fabrication items
@@ -982,8 +982,8 @@ async function detReleased(pno) { const { count } = await S.sb.from('eng_jobs').
 // ── from r12.js ──
 const GATE_FREE = ['consumables', 'spare_parts', 'tools', 'apartment', 'vehicle_rent'];
 const gateNeeded = p => !!p.project_no && p.project_no !== '1001' && !GATE_FREE.includes(p.category || '');
-async function projGate(pno) { if (!pno) return null; const os = await fetchAll(() => S.sb.from('project_orders').select('id,status,created_at').eq('project_no', pno).eq('stage', 'procurement')).catch(() => []);
-  const o = os.find(x => x.status !== 'cancelled'); return o ? { proc_open_at: o.created_at } : null; }
+async function projGate(pno) { if (!pno) return null; const os = await fetchAll(() => S.sb.from('project_orders').select('id,status,issued_at').eq('project_no', pno).eq('stage', 'procurement')).catch(() => []);   // 2.34.2 (N98): project_orders has issued_at, not created_at — the gate never opened
+  const o = os.find(x => x.status !== 'cancelled'); return o ? { proc_open_at: o.issued_at || true } : null; }
 { const base = stageControls; stageControls = function (p, stage, o, pm) { let h = base(p, stage, o, pm);
     if (stage === 'procurement') { h = h.replace(`▶ ${L('ابدأ المرحلة', 'Start this stage')}`, `🔓 ${L('افتح المشتريات للمشروع', 'Open procurement for the project')}`);
       if (!o || o.status === 'cancelled') h += ` <span class="muted" style="font-size:12px">${L('قبل الفتح: أوامر الشراء بتتعمل Draft بس ومش بتتعتمد (ما عدا المستهلكات والصيانة والعِدد).', 'Before opening: POs can only be drafts and cannot be approved (except consumables, maintenance and tools).')}</span>`; }

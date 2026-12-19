@@ -235,16 +235,32 @@ async function ifcView(row, ctx = {}) {
     const dnOf = id => dns.find(d => d.id === id);
     const statusOfMark = mk => { const xs = byMark[String(mk || '').trim().toUpperCase()] || []; if (!xs.length) return null; const c = { factory: 0, site: 0, lift: 0, done: 0 }; xs.forEach(i => c[itemSt(i)]++);
       const order = ['done', 'lift', 'site', 'factory']; const top = order.find(k => c[k] === xs.length) || order.find(k => c[k] > 0); return { st: top, partial: c[top] !== xs.length, c, n: xs.length }; };
+    // 2.35 (N91): colour by production stage / QC / site — production & QC per piece, the mark shows its least advanced piece (striped when mixed)
+    const PROD = [['none', '#D1D5DB', L('لسه ما بدأش', 'Not started')], ['st_fab', '#A78BFA', L('تجميع', 'Fit-up')], ['st_weld', '#F59E0B', L('لحام', 'Welding')], ['st_blast', '#FB923C', L('سانڤ بلاست', 'Blasting')], ['st_paint', '#3B82F6', L('دهان', 'Painting')], ['qcok', '#10B981', L('عدّى الجودة', 'QC passed')], ['st_deliv', '#065F46', L('اتورّد', 'Delivered')]];
+    const QCS = [['none', '#D1D5DB', L('لسه ما اتفحصش', 'Not inspected')], ['ok', '#10B981', L('عدّى الفحص', 'Passed')], ['rej', '#DC2626', L('اترفض / NCR', 'Rejected / NCR')]];
+    const prodOf = i => { if (i.st_deliv === 'yes' || i.dn_id || i.location === 'site') return 'st_deliv'; const q = i.qc || {}; if (q.ship?.st === 'ok') return 'qcok';
+      for (const k of ['st_paint', 'st_blast', 'st_weld', 'st_fab']) if (i[k] === 'yes') return k; return 'none'; };
+    const qcOf = i => { const v = Object.values(i.qc || {}); return v.some(x => x?.st === 'rej') ? 'rej' : v.some(x => x?.st === 'ok') ? 'ok' : 'none'; };
+    const aggOf = (mk, fn, order) => { const xs = byMark[String(mk || '').trim().toUpperCase()] || []; if (!xs.length) return null; const c = {}; xs.forEach(i => { const k = fn(i); c[k] = (c[k] || 0) + 1; });
+      const ks = Object.keys(c), st = order === 'worst' ? (ks.includes('rej') ? 'rej' : ks.includes('none') && ks.length === 1 ? 'none' : ks.includes('ok') ? 'ok' : 'none') : PROD.map(x => x[0]).find(k => c[k]);
+      return { st, partial: ks.length > 1, c, n: xs.length }; };
+    let MODE = ['installation'].includes(ME().role) ? 'site' : 'prod';
+    const MODES = { prod: { list: PROD, of: mk => aggOf(mk, prodOf) }, qc: { list: QCS, of: mk => aggOf(mk, qcOf, 'worst') }, site: { list: IFC_ST, of: mk => statusOfMark(mk) } };
+    const legendOf = () => { if (!MODE) return ''; const M = MODES[MODE], cnt = {}; Object.keys(byMark).forEach(mk => { const s = M.of(mk); if (s) cnt[s.st] = (cnt[s.st] || 0) + 1; });
+      return M.list.map(([k, c, t]) => `<span><i style="background:${c}"></i>${t} <b class="num">${cnt[k] || 0}</b></span>`).join('') + `<span><i class="vw-part"></i>${L('مخطط = القطع مش كلها في نفس المرحلة', 'Striped = pieces in different stages')}</span>`; };
     const viewer = await RIfc.open(V.stage, bytes, { onProgress: V.msg });
     V.bg._dispose = () => viewer.dispose(); V.msg('');
-    const color = on => { viewer.colorBy(on ? (el => { const pin = pins.find(p => p.ifc_guid === el.guid); if (pin) { const it = items.find(i => i.id === pin.item_id); return it ? IFC_ST.find(s => s[0] === itemSt(it))[1] : null; }
-      const s = el.mark && statusOfMark(el.mark); return s ? IFC_ST.find(x => x[0] === s.st)[1] : null; }) : null);
-      V.legend.classList.toggle('hidden', !on); };
+    const color = on => { if (on === true) on = MODE; else if (on === false) on = ''; MODE = on || ''; const M = MODES[MODE];
+      viewer.colorBy(M ? (el => { const pin = pins.find(p => p.ifc_guid === el.guid); if (pin && MODE === 'site') { const it = items.find(i => i.id === pin.item_id); return it ? IFC_ST.find(s => s[0] === itemSt(it))[1] : null; }
+        const s = el.mark && M.of(el.mark); return s ? (M.list.find(x => x[0] === s.st) || [])[1] || null : null; }) : null);
+      V.legend.innerHTML = legendOf(); V.legend.classList.toggle('hidden', !M); };
     V.legend.innerHTML = IFC_ST.map(([k, c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') + `<span><i class="vw-part"></i>${L('جزئي — مثلاً 3 من 5', 'Partial — e.g. 3 of 5')}</span>`;
     V.tools.innerHTML = `<input type="search" class="vw-q" placeholder="${L('دوّر بالمارك… RF5', 'Search a mark… RF5')}"><button class="btn ghost sm vw-prev">‹</button><span class="vw-n muted"></span><button class="btn ghost sm vw-next">›</button>
-      <label class="chk"><input type="checkbox" class="vw-col" checked> ${L('لوّن بحالة الموقع', 'Colour by site status')}</label><button class="btn ghost sm vw-fit">⤢ ${L('الكل', 'Fit')}</button>
+      <select class="vw-mode sm" title="${L('لوّن الموديل بـ', 'Colour the model by')}"><option value="prod">🎨 ${L('التصنيع', 'Fabrication')}</option><option value="qc">🎨 ${L('الجودة QC', 'QC')}</option><option value="site">🎨 ${L('الموقع', 'Site')}</option><option value="">${L('من غير ألوان', 'No colours')}</option></select>
+      <select class="vw-ph sm"><option value="">${L('كل الفيزات', 'All phases')}</option>${[...new Set(asm.map(i => i.phase || 1))].sort((a, b) => a - b).map(p => `<option value="${p}">Phase ${p}</option>`).join('')}</select><button class="btn ghost sm vw-fit">⤢ ${L('الكل', 'Fit')}</button>
       <button class="btn ghost sm vw-dl">⬇ IFC</button>`;
-    color(true); $('.vw-col', V.tools).onchange = e => color(e.target.checked);
+    $('.vw-mode', V.tools).value = MODE; color(MODE); $('.vw-mode', V.tools).onchange = e => color(e.target.value);
+    $('.vw-ph', V.tools).onchange = e => { const ph = e.target.value; if (!ph) { viewer.isolate(null); return; } const ids = viewer.elements().filter(el => (byMark[String(el.mark || '').toUpperCase()] || []).some(i => String(i.phase || 1) === ph)).map(el => el.id); viewer.isolate(ids.length ? ids : null); if (!ids.length) toast(L('مفيش قطع للفيز ده في الموديل', 'No pieces of this phase in the model'), true); };
     $('.vw-fit', V.tools).onclick = () => { viewer.isolate(null); viewer.fit(); };
     $('.vw-dl', V.tools).onclick = () => downloadPath(row.path, row.name);
     let hits = [], hi = 0; const goHit = () => { if (!hits.length) { $('.vw-n', V.tools).textContent = L('مفيش', 'none'); viewer.isolate(null); return; } hi = (hi + hits.length) % hits.length; $('.vw-n', V.tools).textContent = `${hi + 1} / ${hits.length}`; viewer.isolate(hits.map(h => h.id), hits[hi].id); showCard(hits[hi]); };
@@ -263,7 +279,8 @@ async function ifcView(row, ctx = {}) {
           : row2('Assembly mark', mk) + row2('Part mark', el.part) + row2(L('رقم القطعة', 'Piece'), it?.piece_no) + row2(L('البروفايل', 'Profile'), it?.profile || el.props?.Profile) + row2(L('الطول mm', 'Length mm'), it?.length_mm ?? el.props?.Length)
             + row2(L('الوزن kg', 'Weight kg'), it?.weight_kg != null ? fmt(it.weight_kg, 1) + (xs.length > 1 ? ` (${L('الإجمالي', 'total')} ${fmt(xs.reduce((a, x) => a + nz(x.weight_kg), 0), 1)} × ${xs.length})` : '') : el.props?.Weight)
             + row2(L('المادة', 'Material'), it?.grade || el.props?.Material) + row2(L('التشطيب', 'Finish'), it?.finish || el.props?.Finish) + row2('Phase', it?.phase || el.props?.Phase)
-            + row2('QC', it ? [it.st_fab, it.st_weld, it.st_paint].every(v => ['yes', 'na'].includes(v)) ? '✔ ' + L('خلص تصنيع', 'fabricated') : L('لسه في التصنيع', 'in fabrication') : '')
+            + row2(L('التصنيع', 'Fabrication'), it ? FAB_ST.map(([k, en, ar]) => `${L(ar, en)} ${it[k] === 'yes' ? '✔' + (it[k + '_at'] ? ' ' + String(it[k + '_at']).slice(5, 10) : '') : it[k] === 'na' ? '—' : '·'}`).join(' · ') + (xs.length > 1 ? ` (${xs.length} ${L('قطع', 'pcs')})` : '') : '')
+            + row2('QC', it ? (Object.entries(it.qc || {}).map(([k, v]) => `${k} ${v?.st === 'ok' ? '✔' : v?.st === 'rej' ? '✖ ' + (v.note || '') : '·'} ${v?.by ? '(' + v.by + ' ' + String(v.at || '').slice(5, 10) + ')' : ''}`).join(' · ') || L('لسه ما اتفحصش', 'not inspected yet')) : '')
             + row2(L('دليفري نوت', 'DN'), dn ? `${dn.dn_no} — ${dn.dn_date || ''}${dn.recv_name ? ' — ' + L('استلمها', 'received by') + ' ' + dn.recv_name + ' ' + String(dn.recv_at || '').slice(0, 16).replace('T', ' ') : ''}` : (it ? L('لسه ما اتشحنتش', 'not shipped yet') : ''))
             + row2(L('التركيب', 'Erection'), it ? INST_ST.map(([k, en, ar]) => `${L(ar, en)} ${it[k] === 'yes' ? '✔' : '—'}`).join(' · ') : '')}</table>
         ${!it && !isBolt ? `<div class="muted">${L('المارك ده مش في ليستة الديتيلنج في البرنامج', 'This mark is not in the detailing list in the ERP')}</div>` : ''}
@@ -312,6 +329,12 @@ async function cadView(row, ctx = {}) {
     if (k === 'ifc' || k === 'cad') return openFileView({ ...r, name: String(r.name).split('/').pop(), path: r.path || fileRef(r) }, { pno: r.pcode });
     return base(r, ...a); }; }
 
+// 2.34.2 (N89): file lists (job / phase "الملفات") open an IFC in the 3D viewer instead of downloading it
+{ const base = wireFiles; wireFiles = function (el, rows, key = 'pf') { base(el, rows, key);
+    $$(`[data-${key}]`, el).forEach(a => { const f = rows[Number(a.dataset[key])]; if (!f || VIEW_EXT(String(f.name || '').split('/').pop()) !== 'ifc') return;
+      a.onclick = () => openFileView({ ...f, name: String(f.name).split('/').pop(), path: f.path || fileRef(f) }, { pno: f.pcode || f.project_no });
+      a.insertAdjacentHTML('afterend', ` <span class="link" data-ifcdl title="${esc(L('تنزيل الملف الأصلي', 'Download the original'))}">⬇</span>`);
+      a.nextElementSibling.onclick = () => downloadPath(fileRef(f), f.name); }); }; }
 // ---------- N71 project documents: PRs, POs, DNs, invoices ----------
 async function capturePdf(fn, name) {
   let html = '', nm = name, o = {}; const op = printDoc, opp = printPages;

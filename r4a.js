@@ -103,7 +103,7 @@ filesPanel = async function (el, pcode, { folder = 'rfq', canUpload = true, only
       <td><span class="link" data-dl="${i}">${L('تحميل', 'Download')}</span>${driveUrl(f.path) ? ` · <a class="link" href="${driveUrl(f.path)}" target="_blank" rel="noopener">${L('فتح في Drive', 'Open in Drive')}</a>` : ''}</td></tr>`).join('') : `<tr><td colspan="5" class="empty">${L('لا توجد ملفات', 'No files')}</td></tr>`}</tbody></table></div>`;
   $$('[data-dl]', el).forEach(a => a.onclick = () => downloadPath(fs[Number(a.dataset.dl)].path));
   if (up.length) $('#fp-up', el).onclick = async () => { const files = [...$('#fp-in', el).files]; if (!files.length) return toast(L('اختار ملف', 'Choose a file'), true);
-    try { await uploadFiles(pcode, $('#fp-f', el).value, files); toast(L('تم الرفع', 'Uploaded')); filesPanel(el, pcode, { folder: $('#fp-f', el).value, canUpload, only }); } catch (e) { fail(e); } };
+    try { await uploadFiles(pcode, $('#fp-f', el).value, files, { bg: true }); toast(L('تم الرفع', 'Uploaded')); filesPanel(el, pcode, { folder: $('#fp-f', el).value, canUpload, only }); } catch (e) { fail(e); } };
   return fs;
 };
 async function clientFilesModal(pcode) { const m = modal({ wide: true, title: `📁 ${L('ملفات العميل', 'Client files')} — ${pcode}`, body: '<div id="cf-b"></div>' }); await filesPanel($('#cf-b', m.el), pcode, { canUpload: false, only: ['rfq'] }); }

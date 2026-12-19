@@ -62,6 +62,15 @@ async function newMatReq() {
     const asked = (k, id) => done.filter(x => x[k] === id).reduce((a, x) => a + nz(x.qty), 0);
     cand = pol.map(l => ({ src: 'po', po_line_id: l.id, code: l.code, descr: l.descr, type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length, unit_wt: l.unit_wt, unit: l.unit, total: nz(l.qty), got: nz(l.received), left: nz(l.qty) - asked('po_line_id', l.id), ref: pos.find(x => x.id === l.po_id)?.po_no }))
       .concat(prl.filter(l => !usedPr.has(l.id)).map(l => ({ src: 'pr', pr_line_id: l.id, code: l.code, descr: l.descr || l.item, type: l.type, grade: l.grade, thk: l.thk, size: l.size, length: l.length, unit_wt: l.unit_wt, unit: l.unit, total: nz(l.ordered ?? l.qty), got: 0, left: nz(l.ordered ?? l.qty) - asked('pr_line_id', l.id), ref: prs.find(x => x.id === l.pr_id)?.pr_no })));
+    // 2.35 (N101): no bolts / nuts / washers / anchors in a production material request — the site gets them
+    const BOLT = /\b(bolts?|nuts?|washers?|anchors?|studs?|fasteners?|hsfg|tc bolt)\b|مسامير|مسمار|صواميل|صامولة|وردة|انكور|أنكور/i;
+    cand = cand.filter(c => !/fasten/i.test(String(c.type || '')) && !BOLT.test(`${c.code || ''} ${c.descr || ''} ${c.type || ''}`));
+    prl.forEach(l => { const pr = prs.find(x => x.id === l.pr_id); if (pr?.category === 'fasteners') cand = cand.filter(c => c.pr_line_id !== l.id); });
+    // 2.35 (N102): the request comes from the nesting plan; no nesting → an estimate from the part list (+8 % waste); none → the PO / PR lines
+    const src0 = await mqPlanLines(p, cand, done).catch(e => { console.warn(e); return null; });
+    if (src0 && src0.lines.length) cand = src0.lines;
+    const SRC_T = { nest: '✂ ' + L('من النستنج المعتمد', 'From the approved nesting'), est: '📋 ' + L('تقديري — من البارت ليست من غير نستنج (+8% هالك)', 'Estimate — from the part list without nesting (+8% waste)'), po: '🧾 ' + L('من أوامر / طلبات الشراء (مفيش نستنج ولا بارت ليست)', 'From the POs / PRs (no nesting, no part list)') };
+    $('#nq-src', m.el)?.remove(); $('#nq-l', m.el).insertAdjacentHTML('beforebegin', `<div id="nq-src" class="msg ${src0?.kind === 'est' ? 'wait' : 'ok'}" style="margin:6px 0">${SRC_T[src0?.lines.length ? src0.kind : 'po']}</div>`);
     $('#nq-l', m.el).innerHTML = cand.length ? `<table class="grid"><thead><tr><th></th><th>${L('المرجع', 'Ref')}</th><th>${L('الصنف', 'Item')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('وصل', 'Received')}</th><th>${L('اطلب', 'Request')}</th></tr></thead><tbody>
       ${cand.map((c, i) => `<tr data-q="${esc(lineTxt(c).toLowerCase() + ' ' + String(c.code || '').toLowerCase())}"><td><input type="checkbox" data-c="${i}"></td><td class="ltr">${esc(c.ref || '')}${c.src === 'pr' ? ' <span class="pill gray">PR</span>' : ''}</td>
         <td class="ltr">${esc(c.code || '')} ${esc(lineTxt(c))}</td><td class="num">${fmt(c.total)} ${esc(c.unit || '')}</td><td class="num">${c.src === 'po' ? fmt(c.got) : '—'}</td><td><input data-qq="${i}" value="${Math.max(0, c.left)}" style="width:80px" class="ltr"></td></tr>`).join('')}</tbody></table>`

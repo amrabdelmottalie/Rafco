@@ -908,3 +908,10 @@ tr.att-abs td{opacity:.6}
 .rf75-bar.cur i{background:#dc2626}.rf75-bar.best i{background:#16a34a}
 .rf75-head{display:flex;gap:8px;align-items:center;margin:6px 0}
 .rf75-rates .ef input.ed{background:#fff7ed}
+/* 2.35 — N84 small round help button, see-through until hover, draggable */
+#fb-fab{padding:0;width:40px;height:40px;border-radius:50%;font-size:18px;opacity:.55;transition:opacity .15s,width .15s;touch-action:none;display:flex;align-items:center;justify-content:center;gap:6px;overflow:hidden;white-space:nowrap}
+#fb-fab span{display:none}
+#fb-fab:hover{opacity:1;width:auto;padding:0 14px;border-radius:20px}
+#fb-fab:hover span{display:inline}
+#page{padding-bottom:64px}
+@media (max-width:700px){#fb-fab{bottom:72px;opacity:.7}}

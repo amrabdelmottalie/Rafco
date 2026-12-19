@@ -61,7 +61,7 @@ async function rfAiMake(r, o = {}) {
   if (!r?.id || !r.pcode) return;
   const old = await rfAiRow(r.id).catch(() => null);
   if (old?.status === 'edited' && !(await confirmBox(L('فيه موديل rafco ai اتعدل في المعاينة 3D. تستبدله بقراية جديدة من ملفات العميل؟', 'There is a rafco ai model that was edited in the 3D preview. Replace it with a new reading of the client files?')))) return;
-  const files = (await listFiles(r.pcode).catch(() => [])).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv)$/i.test(f.name)).slice(0, 12);
+  const files = (await listFiles(r.pcode).catch(() => [])).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name)).slice(0, 12);
   if (!files.length) { if (o.manual) toast(L('مفيش ملفات عميل (PDF / صور) في فولدر الطلب', 'No client files (PDF / images) in the RFQ folder'), true); return; }
   const tk = toast(`✨ rafco ai ${L('بيعمل موديل 3D من', 'is making a 3D model from')} ${files.length} ${L('ملف…', 'files…')}`);
   try {
@@ -73,7 +73,8 @@ async function rfAiMake(r, o = {}) {
       if (j?._e) { err = j._e; if (/صلاحية|kind\?/.test(err)) break; continue; }
       err = rfAiCheck(j); if (!err) m = rfAiTidy(j);
     }
-    if (!m) { console.warn('rf_model:', err); return toast(RF_AI_FAIL, true); }
+    if (!m) { console.warn('rf_model:', err); if (!o.manual) return toast(RF_AI_FAIL, true);   // 2.35 (N80): a box that stays, with the reason
+      return modal({ title: '✨ rafco ai — ' + r.pcode, body: `<div class="msg err">⚠ ${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p><p class="muted">${L('الملفات اللي اتقرت', 'Files read')}: ${files.map(f => esc(f.name)).join(' · ')}</p>` }); }
     const row = { rfq_id: r.id, job_no: r.pcode, revision: (old?.revision ?? -1) + 1, model: m, status: 'new', updated_at: new Date().toISOString() };
     const { error } = await S.sb.from('rf_ai_models').upsert(row, { onConflict: 'rfq_id' }); if (error) throw error;
     toast(`✨ ${L('rafco ai عمل موديل', 'rafco ai made a model')}: ${m.buildings.length} ${L('مبنى', 'buildings')}${m.uncertain.length ? ` — ${m.uncertain.length} ${L('قيمة محتاجة مراجعة', 'values to check')}` : ''}. ${L('افتح المعاينة 3D من تاب RAFCO-Frame', 'Open the 3D preview from the RAFCO-Frame tab')}`);

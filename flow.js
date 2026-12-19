@@ -102,7 +102,7 @@ async function filesPanel(el, pcode, { folder = 'rfq', canUpload = true } = {}) 
   $$('[data-dl]', el).forEach(a => a.onclick = () => downloadPath(fs[Number(a.dataset.dl)].path));
   if (canUpload) $('#fp-up', el).onclick = async () => {
     const files = [...$('#fp-in', el).files]; if (!files.length) return toast('اختار ملف', true);
-    try { await uploadFiles(pcode, $('#fp-f', el).value, files); toast('تم الرفع'); filesPanel(el, pcode, { folder: $('#fp-f', el).value, canUpload }); } catch (e) { fail(e); }
+    try { await uploadFiles(pcode, $('#fp-f', el).value, files, { bg: true }); toast('تم الرفع'); filesPanel(el, pcode, { folder: $('#fp-f', el).value, canUpload }); } catch (e) { fail(e); }
   };
   return fs;
 }

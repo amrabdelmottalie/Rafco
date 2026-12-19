@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><base href="../">
+<!-- RAFCO ERP — the AutoCAD (DWG / DXF) viewer runs here, on its own page: its library (libredwg-web) needs 'unsafe-eval', which the main app does not allow. No app data reaches this page except the drawing bytes it is sent. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:">
+<style>html,body{margin:0;height:100%;background:#fff;overflow:hidden}#s{position:absolute;inset:0}</style></head>
+<body><div id="s"></div>
+<script src="viewer/cadview.js"></script>
+<script src="viewer/cadhost.js"></script>
+</body></html>
