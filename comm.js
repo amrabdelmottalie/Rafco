@@ -78,6 +78,8 @@ async function peerCh(uid) {
   await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(L('مش قادر أوصل للسيرفر', 'Cannot reach the server'))), 8000); ch.subscribe(st => { if (st === 'SUBSCRIBED') { clearTimeout(t); res(); } }); });
   return (CALL_CH[uid] = ch);
 }
+// 2.34.1 (N76): a signal to my OTHER devices signed in with the same account (broadcast self:false → not back to this one)
+function callSelf(msg) { try { return CALL.ch?.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: S.user.id, from: S.user.id, fromName: myName(), callId: msg.callId || CALL.id } }); } catch (e) { /* */ } }
 async function callSend(uid, msg) { const ch = await peerCh(uid); return ch.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: uid, from: S.user.id, fromName: myName(), callId: msg.callId || CALL.id } }); }
 
 // ---------- sound: one AudioContext, unlocked by the first touch / click ----------
@@ -88,7 +90,8 @@ const callAC = () => { try { if (!CALL_AC) CALL_AC = new (window.AudioContext ||
 function ringTone(on, kind = 'ring') {
   if (!on) { if (CALL.tone) { clearInterval(CALL.tone.iv); try { navigator.vibrate?.(0); } catch (e) { /* */ } CALL.tone = null; } return; }
   if (CALL.tone) return; const ctx = callAC(); if (!ctx) return;
-  const beep = () => { try { ctx.resume?.(); const t0 = ctx.currentTime;
+  const beep = () => { if (!['ringing', 'calling'].includes(CALL.state)) return ringTone(false);   // 2.34.1 (N76): never ring inside a call
+    try { ctx.resume?.(); const t0 = ctx.currentTime;
       (kind === 'ring' ? [[440, 0], [480, 0], [440, .45], [480, .45]] : [[425, 0]]).forEach(([f, d]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f;
         g.gain.setValueAtTime(kind === 'ring' ? 0.35 : 0.12, t0 + d); g.gain.setValueAtTime(0, t0 + d + (kind === 'ring' ? .4 : 1)); o.connect(g).connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + (kind === 'ring' ? .42 : 1.02)); });
       if (kind === 'ring') try { navigator.vibrate?.([400, 200, 400]); } catch (e) { /* */ } } catch (e) { /* */ } };
@@ -103,10 +106,10 @@ function callUI(mode) {
     ov.innerHTML = `<div class="co-card"><div class="co-av">${esc(callIni(CALL.fromName))}</div><b>${esc(CALL.fromName)}</b><div class="muted">${CALL.video ? L('مكالمة فيديو', 'Video call') : L('مكالمة صوت', 'Voice call')} — ${L('بيتصل بيك', 'is calling you')}${others.length ? ` <br>${L('مع', 'with')} ${esc(others.join('، '))}` : ''}</div>
       <div class="co-btns"><button class="btn green" id="co-acc">📞 ${L('رد', 'Answer')}</button>${CALL.video ? `<button class="btn ghost" id="co-acc-a">🎙 ${L('رد صوت بس', 'Voice only')}</button>` : ''}<button class="btn red" id="co-dec">✖ ${L('رفض', 'Decline')}</button></div></div>`;
     $('#co-acc', ov).onclick = () => callAccept(CALL.video); if ($('#co-acc-a', ov)) $('#co-acc-a', ov).onclick = () => callAccept(false);
-    $('#co-dec', ov).onclick = () => { callSend(CALL.from, { t: 'decline' }).catch(() => {}); callEnd('declined', true); }; return; }
+    $('#co-dec', ov).onclick = () => { callSend(CALL.from, { t: 'decline' }).catch(() => {}); callSelf({ t: 'taken', how: 'declined' }); callEnd('declined', true); }; return; }
   ov.innerHTML = `<div class="co-call"><div class="co-grid" id="co-g"></div><video id="co-lv" autoplay playsinline muted></video>
       <div class="co-top"><b id="co-names"></b> <span id="co-st" class="muted">${mode === 'calling' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…')}</span> <span id="co-tm" class="num"></span></div>
-      <div class="co-bar"><button class="btn ghost" id="co-mic" title="${L('الميكروفون', 'Microphone')}">🎙</button><button class="btn ghost" id="co-cam" title="${L('الكاميرا', 'Camera')}">📷</button>
+      <div class="co-bar"><button class="btn ghost" id="co-mic" title="${L('الميكروفون', 'Microphone')}">🎙</button><button class="btn ghost" id="co-cam" title="${L('الكاميرا', 'Camera')}">📷</button><button class="btn ghost" id="co-flip" style="display:none" title="${L('اقلب الكاميرا (أمامية / خلفية)', 'Flip camera (front / back)')}">🔄</button>
         <button class="btn ghost" id="co-scr" title="${L('مشاركة الشاشة', 'Share screen')}">🖥</button><button class="btn ghost" id="co-spk" title="${L('السماعة', 'Speaker / earpiece')}">🔊</button>
         <button class="btn ghost" id="co-add" title="${L('ضيف حد للمكالمة', 'Add a person')}">➕</button><button class="btn red" id="co-end">☎ ${L('إنهاء', 'End')}</button></div></div>`;
   const b = id => $('#' + id, ov);
@@ -121,6 +124,8 @@ function callUI(mode) {
     for (const p of Object.values(CALL.peers)) { if (!p.pc) continue; const snd = p.pc.getSenders().find(s => s.track?.kind === 'video'); if (snd) await snd.replaceTrack(st); else p.pc.addTrack(st, CALL.screen); }
     st.onended = scrStop; $('#co-scr').classList.add('on'); };
   b('co-spk').onclick = () => callSpeaker();
+  b('co-flip').onclick = () => callFlip();
+  navigator.mediaDevices?.enumerateDevices?.().then(ds => { if (ds.filter(d => d.kind === 'videoinput').length > 1) { const f = $('#co-flip'); if (f) f.style.display = ''; } }).catch(() => {});
   b('co-add').onclick = () => callAddPick();
   const lv = $('#co-lv', ov); if (CALL.local) lv.srcObject = CALL.local;
   callDraw();
@@ -152,6 +157,22 @@ async function callSpeaker() {
     foot: `<button class="btn green" id="spk-ok">✔</button>` });
   $('#spk-ok', m.el).onclick = async () => { const d = outs[Number($('[name="spk"]:checked', m.el)?.value)]; if (!d) return m.close(); CALL.sink = d.deviceId;
     for (const v of $$('#co-g video')) await v.setSinkId(d.deviceId).catch(() => {}); m.close(); };
+}
+// 2.34.1 (N77): flip between the front and the back camera during the call (phones open one camera at a time: stop the old one first)
+async function callFlip() {
+  const old = CALL.local?.getVideoTracks()[0]; if (!old) return toast(L('افتح الكاميرا الأول', 'Turn the camera on first'), true);
+  const was = old.enabled, set = old.getSettings?.() || {}, want = (CALL.facing || set.facingMode || 'user') === 'environment' ? 'user' : 'environment';
+  let cams = []; try { cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); } catch (e) { /* */ }
+  const next = cams.length > 1 ? cams[(cams.findIndex(d => d.deviceId === set.deviceId) + 1) % cams.length] : null;
+  const btn = $('#co-flip'); if (btn) btn.disabled = true;
+  old.stop();
+  const tries = [{ facingMode: { exact: want } }, ...(next ? [{ deviceId: { exact: next.deviceId } }] : []), { facingMode: want }];
+  let nt = null; for (const v of tries) { try { nt = (await navigator.mediaDevices.getUserMedia({ video: { ...v, width: { ideal: 1280 }, height: { ideal: 720 } } })).getVideoTracks()[0]; if (nt) break; } catch (e) { /* next */ } }
+  if (!nt) { try { nt = (await navigator.mediaDevices.getUserMedia({ video: set.deviceId ? { deviceId: { exact: set.deviceId } } : true })).getVideoTracks()[0]; } catch (e) { /* */ } toast(L('مش قادر أفتح الكاميرا التانية', 'Cannot open the other camera'), true); }
+  if (nt) { nt.enabled = was; CALL.local.removeTrack(old); CALL.local.addTrack(nt); CALL.facing = nt.getSettings?.().facingMode || want;
+    if (!CALL.screen) for (const p of Object.values(CALL.peers)) { const snd = p.pc?.getSenders().find(x => x.track?.kind === 'video' || x.track === old); if (snd) await snd.replaceTrack(nt).catch(() => {}); }
+    const lv = $('#co-lv'); if (lv) { lv.srcObject = CALL.local; lv.style.transform = CALL.facing === 'environment' ? 'none' : ''; } }
+  if (btn) btn.disabled = false;
 }
 async function getMedia(video) {
   try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false }); }
@@ -205,7 +226,7 @@ async function callAddPick() {
   $('#ca-q', m.el).oninput = draw; draw();
 }
 async function callAccept(video) {
-  ringTone(false); clearTimeout(CALL.ringT);
+  ringTone(false); clearTimeout(CALL.ringT); callSelf({ t: 'taken', how: 'answered' });
   try { CALL.local = await getMedia(video); } catch (e) { toast(e.message, true); callSend(CALL.from, { t: 'decline' }).catch(() => {}); return callEnd('declined', false); }
   CALL.state = 'in'; CALL.video = video; callUI('connected');
   // connect to everyone already in the call (the inviter included); each side starts its own connection
@@ -223,6 +244,7 @@ async function callSig(m) {
     callUI('incoming'); ringTone(true, 'ring');
     try { if (window.Notification && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) new Notification('📞 ' + (m.fromName || ''), { body: L('بيتصل بيك على RAFCO', 'is calling you on RAFCO'), requireInteraction: true }); } catch (e) { /* */ }
     CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 45000); return; }
+  if (m.t === 'taken') { if (m.from === S.user.id && CALL.state === 'ringing' && m.callId === CALL.id) { toast(m.how === 'declined' ? L('المكالمة اترفضت من جهاز تاني', 'The call was declined on another device') : L('اترد على المكالمة من جهاز تاني', 'The call was answered on another device')); callEnd('elsewhere', false); } return; }
   if (m.callId !== CALL.id) return;
   if (m.t === 'cancel') { if (CALL.state === 'ringing' && m.from === CALL.from) { toast(`📞 ${L('مكالمة فايتة من', 'Missed call from')} ${m.fromName || ''}`, true); callEnd('missed', false); } return; }
   if (m.t === 'busy') { toast(`${m.fromName || ''}: ${L('مشغول في مكالمة تانية', 'busy on another call')}`, true); return peerDrop(m.from); }
