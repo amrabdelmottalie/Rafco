@@ -297,6 +297,14 @@ async function textToPdfBlob(txt) {
 // ======================================================================
 //  N102: the production material request comes from the plan — nesting first, else the part list (+8 %), else the PO / PR lines
 // ======================================================================
+// a PO / PR line is a plate, a hot-rolled profile, or something else (consumables, paint…) that the plan never replaces
+const mqIsPl = c => /plate|sheet|\bpl\s?\d/i.test(`${c.type || ''} ${c.descr || ''}`);
+const mqIsProf = c => !mqIsPl(c) && /beam|channel|angle|tube|pipe|hollow|shs|rhs|chs|\bipe|\bhe[abm]\b|\bupn|\bunp|\bw\d|\bc\d|\bl\d|round bar|rod|flat bar|section|profile|purlin/i.test(`${c.type || ''} ${c.descr || ''} ${c.code || ''}`);
+// 2.35.1: the plan replaces only what it covers (plates / profiles) — consumables and anything not nested stay as they are
+function mqMerge(cand, src) { if (!src || !src.lines.length) return cand; const cv = src.cover || { pl: true, pr: true };
+  const used = new Set(src.lines.map(l => l.po_line_id || ('pr' + l.pr_line_id)).filter(x => x && x !== 'prundefined'));
+  const keep = cand.filter(c => !((cv.pl && mqIsPl(c)) || (cv.pr && mqIsProf(c))) && !used.has(c.po_line_id || ('pr' + c.pr_line_id)));
+  return src.lines.concat(keep); }
 async function mqPlanLines(pno, cand, done) {
   const asked = c => c.po_line_id ? done.filter(x => x.po_line_id === c.po_line_id).reduce((a, x) => a + nz(x.qty), 0) : c.pr_line_id ? done.filter(x => x.pr_line_id === c.pr_line_id).reduce((a, x) => a + nz(x.qty), 0) : 0;
   const near = (a, b) => Math.abs(nz(a) - nz(b)) < 1e-6 || (nz(a) && Math.abs(nz(a) - nz(b)) / nz(a) < 0.02);
@@ -312,7 +320,7 @@ async function mqPlanLines(pno, cand, done) {
       Object.entries(r.cnt || {}).forEach(([len, n]) => { const L2 = nz(len) / 1000;
         const x = link(c => !isPl(c) && pr && String(c.type || '') === pr.type && String(c.size || '') === pr.size && near(c.length, L2), { src: 'nest', type: pr?.type || '', grade: kg0?.[1] || rb.settings?.grade || '', thk: pr?.thk ?? null, size: pr?.size || '', length: L2, unit: 'PC', total: nz(n), descr: `${r.k} L${fmt(L2, 2)} m — ✂ NEST #${rb.id}` });
         x.left = nz(n) - asked(x); out.push(x); }); });
-    return { kind: 'nest', lines: out }; }
+    return { kind: 'nest', lines: out, cover: { pl: !!rp, pr: !!rb } }; }
   // no nesting → the part list (latest revision) as an estimate, +8 % waste
   const its = await fetchAll(() => S.sb.from('fab_items').select('profile,material,qty,length_mm,weight_kg,rev').eq('project_no', pno).eq('kind', 'part')).catch(() => []);
   if (!its.length) return { kind: 'po', lines: [] };
@@ -325,7 +333,7 @@ async function mqPlanLines(pno, cand, done) {
     x.unit = 'KG'; x.left = kg - (x.po_line_id || x.pr_line_id ? 0 : 0); out.push(x); });
   Object.values(bars).forEach(r => { const n = Math.ceil(r.m * W / 12); const x = link(c => !isPl(c) && String(c.type || '') === r.type && String(c.size || '') === r.size, { src: 'est', type: r.type, grade: r.g, thk: r.thk, size: r.size, length: 12, unit: 'PC', total: n, descr: `${r.key} — ${fmt(r.m, 1)} m + 8% → ${n} × 12 m — ${L('تقديري — من غير نستنج', 'estimate — no nesting')}` });
     x.length = 12; x.unit = 'PC'; x.left = n; out.push(x); });
-  return { kind: 'est', lines: out };
+  return { kind: 'est', lines: out, cover: { pl: Object.keys(pl).length > 0, pr: Object.keys(bars).length > 0 } };
 }
 
 // ======================================================================

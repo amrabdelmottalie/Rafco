@@ -246,19 +246,25 @@ async function ifcView(row, ctx = {}) {
       return { st, partial: ks.length > 1, c, n: xs.length }; };
     let MODE = ['installation'].includes(ME().role) ? 'site' : 'prod';
     const MODES = { prod: { list: PROD, of: mk => aggOf(mk, prodOf) }, qc: { list: QCS, of: mk => aggOf(mk, qcOf, 'worst') }, site: { list: IFC_ST, of: mk => statusOfMark(mk) } };
+    // 2.36 (N103): priority colour + picking pieces to send as priority to fabrication
+    const PRIO = [['none', '#D1D5DB', L('عادي', 'Normal')], ['prio', '#EC4899', L('أولوية', 'Priority')], ['done', '#10B981', L('أولوية — خلصت', 'Priority — done')]];
+    MODES.prio = { list: PRIO, of: mk => { const xs = byMark[String(mk || '').trim().toUpperCase()] || []; if (!xs.length) return null; const p = xs.filter(i => i.priority); if (!p.length) return { st: 'none', n: xs.length, c: {} };
+      return { st: p.every(i => i.ready_ship || i.dn_id) ? 'done' : 'prio', partial: p.length !== xs.length, n: xs.length, c: {} }; } };
+    const picked = new Set(); let pickOn = false; const PICK_C = '#06B6D4';
     const legendOf = () => { if (!MODE) return ''; const M = MODES[MODE], cnt = {}; Object.keys(byMark).forEach(mk => { const s = M.of(mk); if (s) cnt[s.st] = (cnt[s.st] || 0) + 1; });
       return M.list.map(([k, c, t]) => `<span><i style="background:${c}"></i>${t} <b class="num">${cnt[k] || 0}</b></span>`).join('') + `<span><i class="vw-part"></i>${L('مخطط = القطع مش كلها في نفس المرحلة', 'Striped = pieces in different stages')}</span>`; };
     const viewer = await RIfc.open(V.stage, bytes, { onProgress: V.msg });
     V.bg._dispose = () => viewer.dispose(); V.msg('');
     const color = on => { if (on === true) on = MODE; else if (on === false) on = ''; MODE = on || ''; const M = MODES[MODE];
-      viewer.colorBy(M ? (el => { const pin = pins.find(p => p.ifc_guid === el.guid); if (pin && MODE === 'site') { const it = items.find(i => i.id === pin.item_id); return it ? IFC_ST.find(s => s[0] === itemSt(it))[1] : null; }
+      viewer.colorBy(M || picked.size ? (el => { if (picked.size && el.mark && picked.has(String(el.mark).trim().toUpperCase())) return PICK_C; if (!M) return null; const pin = pins.find(p => p.ifc_guid === el.guid); if (pin && MODE === 'site') { const it = items.find(i => i.id === pin.item_id); return it ? IFC_ST.find(s => s[0] === itemSt(it))[1] : null; }
         const s = el.mark && M.of(el.mark); return s ? (M.list.find(x => x[0] === s.st) || [])[1] || null : null; }) : null);
       V.legend.innerHTML = legendOf(); V.legend.classList.toggle('hidden', !M); };
     V.legend.innerHTML = IFC_ST.map(([k, c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('') + `<span><i class="vw-part"></i>${L('جزئي — مثلاً 3 من 5', 'Partial — e.g. 3 of 5')}</span>`;
     V.tools.innerHTML = `<input type="search" class="vw-q" placeholder="${L('دوّر بالمارك… RF5', 'Search a mark… RF5')}"><button class="btn ghost sm vw-prev">‹</button><span class="vw-n muted"></span><button class="btn ghost sm vw-next">›</button>
-      <select class="vw-mode sm" title="${L('لوّن الموديل بـ', 'Colour the model by')}"><option value="prod">🎨 ${L('التصنيع', 'Fabrication')}</option><option value="qc">🎨 ${L('الجودة QC', 'QC')}</option><option value="site">🎨 ${L('الموقع', 'Site')}</option><option value="">${L('من غير ألوان', 'No colours')}</option></select>
+      <select class="vw-mode sm" title="${L('لوّن الموديل بـ', 'Colour the model by')}"><option value="prod">🎨 ${L('التصنيع', 'Fabrication')}</option><option value="qc">🎨 ${L('الجودة QC', 'QC')}</option><option value="site">🎨 ${L('الموقع', 'Site')}</option><option value="prio">🎨 🔺 ${L('الأولوية', 'Priority')}</option><option value="">${L('من غير ألوان', 'No colours')}</option></select>
       <select class="vw-ph sm"><option value="">${L('كل الفيزات', 'All phases')}</option>${[...new Set(asm.map(i => i.phase || 1))].sort((a, b) => a - b).map(p => `<option value="${p}">Phase ${p}</option>`).join('')}</select><button class="btn ghost sm vw-fit">⤢ ${L('الكل', 'Fit')}</button>
-      <button class="btn ghost sm vw-dl">⬇ IFC</button>`;
+      <button class="btn ghost sm vw-dl">⬇ IFC</button>
+      ${['admin', 'pm', 'dept_head', 'engineering'].includes(ME().role) || isCEO() ? `<span class="vw-pk"><button class="btn ghost sm vw-pick" title="${L('دوس على القطع في الموديل عشان تعلّم عليها', 'Click pieces in the model to mark them')}">✅ ${L('تعليم قطع', 'Mark pieces')}</button><button class="btn ghost sm vw-flt">🎯 ${L('اختيار بالفلتر', 'Pick by filter')}</button><b class="vw-pn num"></b><button class="btn red sm vw-prio hidden">📣 ${L('إشعار أولوية للتصنيع', 'Priority notice to fabrication')}</button></span>` : ''}`;
     $('.vw-mode', V.tools).value = MODE; color(MODE); $('.vw-mode', V.tools).onchange = e => color(e.target.value);
     $('.vw-ph', V.tools).onchange = e => { const ph = e.target.value; if (!ph) { viewer.isolate(null); return; } const ids = viewer.elements().filter(el => (byMark[String(el.mark || '').toUpperCase()] || []).some(i => String(i.phase || 1) === ph)).map(el => el.id); viewer.isolate(ids.length ? ids : null); if (!ids.length) toast(L('مفيش قطع للفيز ده في الموديل', 'No pieces of this phase in the model'), true); };
     $('.vw-fit', V.tools).onclick = () => { viewer.isolate(null); viewer.fit(); };
@@ -300,7 +306,44 @@ async function ifcView(row, ctx = {}) {
     let mode = 'assembly';
     V.tools.insertAdjacentHTML('afterbegin', `<span class="chips vw-mode">${[['assembly', L('أسمبلي', 'Assembly')], ['part', L('بروفايل', 'Profile')], ['bolt', L('مسمار', 'Bolt')]].map(([k, t]) => `<span class="chip ${k === mode ? 'on' : ''}" data-m="${k}">${t}</span>`).join('')}</span>`);
     $$('.vw-mode .chip', V.tools).forEach(c => c.onclick = () => { mode = c.dataset.m; $$('.vw-mode .chip', V.tools).forEach(x => x.classList.toggle('on', x === c)); viewer.setMode(mode); V.card.classList.add('hidden'); });
-    viewer.onPick(r => { if (!r) { viewer.select(null); V.card.classList.add('hidden'); return; }
+    const pickUi = () => { const n = picked.size, w = [...picked].reduce((a, mk) => a + (byMark[mk] || []).reduce((b, i) => b + nz(i.weight_kg), 0), 0);
+      const pn = $('.vw-pn', V.tools); if (pn) pn.textContent = n ? `${n} ${L('مارك', 'marks')} · ${fmt(w / 1000, 2)} t` : ''; $('.vw-prio', V.tools)?.classList.toggle('hidden', !n); color(MODE); };
+    $('.vw-pick', V.tools)?.addEventListener('click', e => { pickOn = !pickOn; e.target.classList.toggle('vw-pick-on', pickOn); toast(pickOn ? L('دوس على القطع تعلّم عليها / تشيل العلامة', 'Click pieces to mark / unmark them') : L('وقفت التعليم', 'Marking off')); });
+    $('.vw-flt', V.tools)?.addEventListener('click', () => {
+      const marks = [...new Set(viewer.elements().map(e => String(e.mark || '').trim().toUpperCase()).filter(Boolean))];
+      const pre = {}; marks.forEach(mk => { const k = (mk.match(/^[A-Z]+/) || [''])[0]; if (k) pre[k] = (pre[k] || 0) + 1; });
+      const profOf = mk => (byMark[mk] || [])[0]?.profile || '', profs = [...new Set(marks.map(profOf).filter(Boolean))].sort();
+      const phs = [...new Set(asm.map(i => i.phase || 1))].sort((a, b) => a - b);
+      V.card.innerHTML = `<div class="vw-ch"><b>🎯 ${L('اختيار بالفلتر', 'Pick by filter')}</b><span class="grow"></span><span class="vw-cx">✕</span></div><div class="vw-fl">
+        <div class="muted">${L('المارك بيبدأ بـ', 'Mark starts with')}</div><div class="chips">${Object.entries(pre).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="chip" data-pre="${esc(k)}">${esc(k)} <b class="num">${n}</b></span>`).join('')}</div>
+        <div class="row"><input class="vw-ftx ltr" placeholder="${L('أو اكتب: C أو RF أو RF1…', 'or type: C, RF, RF1…')}" style="width:150px">
+          <select class="vw-fpr"><option value="">${L('كل القطاعات', 'All profiles')}</option>${profs.map(p => `<option>${esc(p)}</option>`).join('')}</select>
+          <select class="vw-fph"><option value="">${L('كل الفيزات', 'All phases')}</option>${phs.map(p => `<option value="${p}">Phase ${p}</option>`).join('')}</select></div>
+        <div class="row"><button class="btn green sm vw-fadd">＋ ${L('ضيف للاختيار', 'Add')}</button><button class="btn ghost sm vw-frm">－ ${L('شيل', 'Remove')}</button><button class="btn ghost sm vw-fclr">✕ ${L('امسح الاختيار', 'Clear')}</button><span class="vw-fn muted"></span></div></div>`;
+      V.card.classList.remove('hidden'); $('.vw-cx', V.card).onclick = () => V.card.classList.add('hidden');
+      $$('[data-pre]', V.card).forEach(c => c.onclick = () => c.classList.toggle('on'));
+      const match = () => { const ps = $$('[data-pre].on', V.card).map(c => c.dataset.pre), tx = $('.vw-ftx', V.card).value.trim().toUpperCase(), pr = $('.vw-fpr', V.card).value, ph = $('.vw-fph', V.card).value;
+        return marks.filter(mk => (!ps.length || ps.includes((mk.match(/^[A-Z]+/) || [''])[0])) && (!tx || mk.startsWith(tx)) && (!pr || profOf(mk) === pr) && (!ph || (byMark[mk] || []).some(i => String(i.phase || 1) === ph))); };
+      const upd = () => { $('.vw-fn', V.card).textContent = `${L('بيطابق', 'Matches')} ${match().length}`; };
+      ['.vw-ftx', '.vw-fpr', '.vw-fph'].forEach(q => $(q, V.card).addEventListener('input', upd)); $$('[data-pre]', V.card).forEach(c => c.addEventListener('click', upd)); upd();
+      $('.vw-fadd', V.card).onclick = () => { match().forEach(mk => picked.add(mk)); pickUi(); };
+      $('.vw-frm', V.card).onclick = () => { match().forEach(mk => picked.delete(mk)); pickUi(); };
+      $('.vw-fclr', V.card).onclick = () => { picked.clear(); pickUi(); }; });
+    $('.vw-prio', V.tools)?.addEventListener('click', async () => { const mks = [...picked], its = mks.flatMap(mk => byMark[mk] || []).filter(i => !i.ready_ship && !i.dn_id);
+      if (!its.length) return toast(L('القطع دي خلصت تصنيع أو اتشحنت — أو مش في الأسمبلي ليست', 'These pieces are finished / shipped — or not in the assembly list'), true);
+      const w = its.reduce((a, i) => a + nz(i.weight_kg), 0);
+      const note = await new Promise(res => { let d = false; const fin = v => { if (!d) { d = true; res(v); } };
+        const m = modal({ title: `📣 ${L('أولوية للتصنيع', 'Priority to fabrication')} — ${pno}`, body: `<p><b>${mks.length}</b> ${L('مارك', 'marks')} — <b>${its.length}</b> ${L('قطعة', 'pcs')} — <b class="num">${fmt(w / 1000, 2)} t</b></p><p class="ltr muted">${esc(mks.join('، '))}</p>
+          <div class="field"><label>${L('ملاحظة للتصنيع (اختياري)', 'Note to fabrication (optional)')}</label><textarea id="pr-n" rows="2"></textarea></div>`, foot: `<button class="btn red" id="pr-ok">📣 ${L('ابعت الإشعار', 'Send the notice')}</button>`, onClose: () => fin(null) });
+        $('#pr-ok', m.el).onclick = () => { const v = $('#pr-n', m.el).value.trim(); fin(v); m.close(); }; }); if (note === null) return;
+      const at = new Date().toISOString(), patch = { priority: true, priority_at: at, priority_by: myName(), priority_note: note || null };
+      for (let k = 0; k < its.length; k += 300) { const { error } = await S.sb.from('fab_items').update(patch).in('id', its.slice(k, k + 300).map(i => i.id)); if (error) return fail(error); }
+      its.forEach(i => Object.assign(i, patch));
+      await notify(['fabrication', 'dept:fabrication'], `🔺 ${pno}: ${L('أولوية من مدير المشروع', 'Priority from the project manager')} — ${mks.slice(0, 15).join('، ')}${mks.length > 15 ? ' …' : ''} (${its.length} ${L('قطعة', 'pcs')} · ${fmt(w / 1000, 2)} t)${note ? ' — ' + note : ''}`, { project_no: pno, kind: 'fab' });
+      await logEvent({ pcode: pno }, 'note', `🔺 ${L('أولوية للتصنيع', 'Priority to fabrication')}: ${mks.join('، ')} — ${its.length} ${L('قطعة', 'pcs')} (${myName()})${note ? ' — ' + note : ''}`);
+      picked.clear(); pickUi(); const ms = $('select.vw-mode', V.tools); if (ms) ms.value = 'prio'; color('prio'); toast(L('اتبعت للتصنيع ✔ — القطع دي بقت أولوية', 'Sent to fabrication ✔ — these pieces are now priority')); });
+    viewer.onPick(r => { if (pickOn && r && r.kind !== 'part' && r.entry?.mark) { const mk = String(r.entry.mark).trim().toUpperCase(); picked.has(mk) ? picked.delete(mk) : picked.add(mk); pickUi(); return; }
+      if (!r) { viewer.select(null); V.card.classList.add('hidden'); return; }
       if (r.kind === 'part') { viewer.selectPart(r.part.id); partCard(r.part); } else { viewer.select(r.entry.id); showCard(r.entry); } });
   } catch (e) { V.msg('⚠ ' + (e.message || e)); console.error(e); }
 }

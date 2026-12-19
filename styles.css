@@ -915,3 +915,8 @@ tr.att-abs td{opacity:.6}
 #fb-fab:hover span{display:inline}
 #page{padding-bottom:64px}
 @media (max-width:700px){#fb-fab{bottom:72px;opacity:.7}}
+/* 2.36: priority pieces (N103) and IFC picking */
+.pill.prio { background: #FCE7F3; color: #9D174D; font-weight: 600; }
+.vw-pick-on { background: #CFFAFE !important; border-color: #06B6D4 !important; }
+.vw-fl .chips .chip { cursor: pointer; }
+.vw-fl .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
