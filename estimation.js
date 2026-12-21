@@ -262,7 +262,7 @@ async function renderEstimation(B, r, blds) {
     B.innerHTML = `<div class="est-top">
         ${ests.map(e => `<button class="btn ${cur && cur.id === e.id ? '' : 'ghost'} sm" data-e="${e.id}">${esc(e.building)} ${e.status === 'approved' ? '✔' : e.status === 'proposed' ? '✨' : ''}</button>`).join('')}
         ${ed ? '<button class="btn ghost sm" id="ew-add">+ مبنى</button>' : ''}<div class="grow"></div>
-
+        ${ed ? `<button class="btn ai" id="ew-ai">✨ RAFCO AI — ${L('ابدأ التسعير', 'Start pricing')}</button>` : ''}
         ${cur && ed ? `<button class="btn" id="ew-save">حفظ</button><button class="btn green" id="ew-ok">✔ ${L('موافق — جهّز الكوتيشن', 'Approve — prepare the quotation')}</button>` : ''}
         ${cur && cur.status === 'approved' && canUnapprove() ? `<button class="btn ghost sm" id="ew-unl" title="${L('يرجّع المبنى ده مسودة علشان تعدّل وتحط أوزان جديدة في التسعير', 'Back to draft so you can edit and apply new weights')}">🔓 ${L('فك الاعتماد', 'Unlock')}</button>` : ''}
         ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
@@ -274,7 +274,7 @@ async function renderEstimation(B, r, blds) {
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
-    if (ed) { $('#ew-add', B).onclick = addBuilding; aiPendingBanner(); }
+    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; aiPendingBanner(); }
     if (!cur) return;
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
