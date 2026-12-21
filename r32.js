@@ -53,8 +53,41 @@ function rfAiTidy(m) {   // numbered building names when they repeat; lists ever
   out.sources = Array.isArray(m.sources) ? m.sources : m.sources && typeof m.sources === 'object' ? Object.entries(m.sources).map(([item, v]) => typeof v === 'object' ? { item, ...v } : { item, value: '', from: String(v) }) : [];
   const names = out.buildings.map(b => String(b.building || '').trim());
   if (out.buildings.length > 1 && (new Set(names).size < names.length || names.some(n => !n))) out.buildings.forEach((b, i) => { b.building = `B${String(i + 1).padStart(2, '0')}`; });
-  out.buildings.forEach(b => { if (b.cr_count != null && b.cr_count !== '') b.cr_count = String(b.cr_count); if (Number(b.cr_count) > 0 && !b.crane) b.crane = 'Yes'; });
+  out.buildings.forEach(b => { if (b.cr_count != null && b.cr_count !== '') b.cr_count = String(b.cr_count); if (Number(b.cr_count) > 0 && !b.crane) b.crane = 'Yes'; rfAiClad(b); });
   return out;
+}
+// 2.37 (N107): the cladding as RAFCO-Frame writes it ("sandwich panel 50 mm") + the panel fields (core, skins …),
+// so a free text like "50 mm PIR sandwich panel" never falls back to the engine default (75 mm)
+function rfAiClad(b) {
+  for (const k of ['roof', 'wall']) {
+    const v = String(b[k] ?? '').trim(); if (!v) continue;
+    if (/^(none|no|-|0)$/i.test(v)) { b[k] = 'none'; continue; }
+    const core = (v.match(/\b(PIR|PUR|PU|ROCK\s*WOOL|ROCKWOOL|ROCKWALL|EPS|MINERAL\s*WOOL)\b/i) || [])[1];
+    if (core && !b.panel_core) b.panel_core = /rock|mineral/i.test(core) ? 'Rockwool' : /pur?$/i.test(core) && !/pir/i.test(core) ? 'PU' : core.toUpperCase();
+    const skin = (v.match(/[-–]\s*([\d.]+)\s*mm\s*$/i) || v.match(/([\d.]+)\s*mm\s*(?:skin|sheet|steel)/i) || [])[1];
+    if (skin && !b.skin_out && Number(skin) < 2) b.skin_out = Number(skin);
+    if (/sandwich|insulat|panel|PIR|PU\b|rock/i.test(v)) { const t = (v.replace(/[-–]\s*[\d.]+\s*mm\s*$/i, '').match(/(\d{2,3})\s*(?:mm)?/) || [])[1]; b[k] = t ? `sandwich panel ${t} mm` : 'sandwich panel 50 mm'; }
+    else if (/single|skin|corrug|trapez|sheet/i.test(v)) { const t = (v.match(/([\d.]+)\s*mm/) || [])[1]; b[k] = t ? `single skin ${t} mm` : 'single skin 0.5 mm'; }
+  }
+  for (const k of ['panel_density', 'skin_out', 'skin_in']) if (b[k] != null && b[k] !== '' && Number.isFinite(Number(b[k]))) b[k] = Number(b[k]);
+  return b;
+}
+// 2.37 (N107): empty cladding cells of the estimation get the client's cladding (B16 roof, B17 wall, the rest in _cspec) — never over a value
+async function rfAiCladToEst(r, m) {
+  const { data: ests } = await S.sb.from('estimations').select('id,building,inputs,status').eq('rfq_id', r.id); if (!ests?.length) return;
+  const txt = (b, k) => { const v = String(b[k] || ''); const t = (v.match(/(\d[\d.]*)\s*mm/) || [])[1];
+    if (/^sandwich/i.test(v)) return `sandwich panel ${t || 50} ${b.panel_core || 'PIR'} - ${b.skin_out || 0.5} mm`;
+    if (/^single/i.test(v)) return `single skin - ${t || 0.5} mm`; return ''; };
+  for (const e of ests) {
+    if (e.status === 'approved') continue;
+    const b = m.buildings.find(x => String(x.building || '') === e.building) || m.buildings[0]; if (!b) continue;
+    const I = { ...(e.inputs || {}) }; let ch = false;
+    for (const [cell, k] of [['SUMMARY!B16', 'roof'], ['SUMMARY!B17', 'wall']]) { const v = txt(b, k); if (v && !String(I[cell] ?? '').trim()) { I[cell] = v; ch = true; } }
+    const C = { ...(I._cspec || {}) };
+    for (const k of ['skin_colour', 'skin_coat', 'skin_in', 'panel_density', 'cladding_acc']) if (b[k] != null && b[k] !== '' && !String(C[k] ?? '').trim()) { C[k] = String(b[k]); ch = true; }
+    if (!ch) continue; I._cspec = C;
+    await S.sb.from('estimations').update({ inputs: I, updated_at: new Date().toISOString() }).eq('id', e.id);
+  }
 }
 async function rfAiRow(rfqId) { const { data } = await S.sb.from('rf_ai_models').select('*').eq('rfq_id', rfqId).maybeSingle(); return data || null; }
 async function rfAiMake(r, o = {}) {
@@ -77,6 +110,7 @@ async function rfAiMake(r, o = {}) {
       return modal({ title: '✨ rafco ai — ' + r.pcode, body: `<div class="msg err">⚠ ${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p><p class="muted">${L('الملفات اللي اتقرت', 'Files read')}: ${files.map(f => esc(f.name)).join(' · ')}</p>` }); }
     const row = { rfq_id: r.id, job_no: r.pcode, revision: (old?.revision ?? -1) + 1, model: m, status: 'new', updated_at: new Date().toISOString() };
     const { error } = await S.sb.from('rf_ai_models').upsert(row, { onConflict: 'rfq_id' }); if (error) throw error;
+    rfAiCladToEst(r, m).catch(e => console.warn('clad → est', e));
     toast(`✨ ${L('rafco ai عمل موديل', 'rafco ai made a model')}: ${m.buildings.length} ${L('مبنى', 'buildings')}${m.uncertain.length ? ` — ${m.uncertain.length} ${L('قيمة محتاجة مراجعة', 'values to check')}` : ''}. ${L('افتح المعاينة 3D من تاب RAFCO-Frame', 'Open the 3D preview from the RAFCO-Frame tab')}`);
   } catch (e) { fail(e); } finally { tk?.remove?.(); }
 }

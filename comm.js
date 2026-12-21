@@ -242,7 +242,7 @@ async function callSig(m) {
     if (CALL.state !== 'idle') { if (m.callId !== CALL.id) callSend(m.from, { t: 'busy', callId: m.callId }).catch(() => {}); return; }
     Object.assign(CALL, { id: m.callId, from: m.from, fromName: m.fromName || '', video: !!m.video, state: 'ringing', t0: 0, peers: {}, members: m.members || [{ id: m.from, name: m.fromName }], invited: Object.fromEntries((m.members || []).map(x => [x.id, x.name])) });
     callUI('incoming'); ringTone(true, 'ring');
-    try { if (window.Notification && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) new Notification('📞 ' + (m.fromName || ''), { body: L('بيتصل بيك على RAFCO', 'is calling you on RAFCO'), requireInteraction: true }); } catch (e) { /* */ }
+    // 2.37 (N108): the notification is shown by callUI('incoming') in r39.js
     CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 45000); return; }
   if (m.t === 'taken') { if (m.from === S.user.id && CALL.state === 'ringing' && m.callId === CALL.id) { toast(m.how === 'declined' ? L('المكالمة اترفضت من جهاز تاني', 'The call was declined on another device') : L('اترد على المكالمة من جهاز تاني', 'The call was answered on another device')); callEnd('elsewhere', false); } return; }
   if (m.callId !== CALL.id) return;

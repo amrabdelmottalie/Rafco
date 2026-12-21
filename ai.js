@@ -51,11 +51,14 @@ async function aiSend() {
   try {
     let schema = [];
     if (c && can.est() && /سعر|سعّر|تسعير|price|estimat|شيت|sheet|اقتراح|propos|املا|fill/i.test(t)) { try { await needEstLibs(); schema = estSchema(Est.create({})); } catch (e) { /* chat still works without the sheet */ } }
+    // 2.37 (N106): asking it to read / study the files or drawings ticks the box by itself
+    if (c && /(ا|إ|أ)?قر[اأىي]|يقر|ذاكر|ادرس|شوف|افتح|ملف|رسوم|رسمة|درو[ءي]ن|اكسل|إكسل|bo?q|spec|مواصف|file|drawing|read|study|excel|sheet|pdf/i.test(t) && /ملف|رسوم|رسمة|درو[ءي]ن|اكسل|إكسل|bo?q|مواصف|file|drawing|excel|pdf|المشروع|الطلب|العميل|الكلاينت|client/i.test(t)) $('#ac-files').checked = true;
     const body = { rfq_id: c ? c.id : null, read_files: !!(c && $('#ac-files').checked), schema, messages: AI.msgs.filter(m => !m.err).map(m => ({ role: m.role, content: m.content })) };
     const { data, error } = await S.sb.functions.invoke('erp-chat', { body });
     if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
     if (data?.error) throw new Error(data.error);
-    AI.msgs.push({ role: 'assistant', content: (data.text || '').trim() || '—', proposal: data.proposal || null });
+    const fr = (data.read || []).length || (data.skipped || []).length ? `\n\n📎 ${L('قريت', 'Read')}: ${(data.read || []).join('، ') || '—'}${(data.skipped || []).length ? ` — ⚠ ${L('ما قدرتش أقرا', 'Could not read')}: ${data.skipped.join('، ')}` : ''}` : '';
+    AI.msgs.push({ role: 'assistant', content: ((data.text || '').trim() || '—') + fr, proposal: data.proposal || null });
     if (data.files_read) $('#ac-files').checked = false;   // the files were read once in this chat
   } catch (e) { AI.msgs.push({ role: 'assistant', err: true, content: String(e.message || e) }); }
   AI.busy = false; aiDraw();

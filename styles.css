@@ -920,3 +920,7 @@ tr.att-abs td{opacity:.6}
 .vw-pick-on { background: #CFFAFE !important; border-color: #06B6D4 !important; }
 .vw-fl .chips .chip { cursor: pointer; }
 .vw-fl .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+/* 2.37: engine 1.0.2 design nesting card */
+.rf102-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.rf102-k { border: 1px solid var(--line, #e5e7eb); border-radius: 8px; padding: 6px 10px; min-width: 130px; }
+.rf102-k b { font-size: 1.15em; } .rf102-k.pos b { color: #047857; } .rf102-k.neg b { color: #b91c1c; }
