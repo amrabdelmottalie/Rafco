@@ -73,3 +73,69 @@ async function openReleasedQuote(d, r) {
       quoteFilesBox(el, r); };
   }
 }; }
+
+/* N115: RAFCO-Frame through the Office Engine.
+   The design tab used to look only for an engine on the PC in front of the user (http://127.0.0.1:8765).
+   Now, when that is not running, it uses the Office Engine (the office PC that signs in as the RAFCO-Frame account and
+   takes requests from the rf_jobs queue): same form, same results; the request waits in the queue, the office PC designs it
+   and uploads the drawings / calc note to the project folder (estimation). Done at the network level, so every part of the
+   design tab (old and new form, rates, buildings) works unchanged. 3D preview / edit / nesting screens still need the local engine. */
+let RF_MODE = 'local', RF_OFF = null, RF_OFF_AT = 0, RF_CTX = null;
+async function rfOffice(force) {
+  if (!force && RF_OFF && Date.now() - RF_OFF_AT < 60000) return RF_OFF;
+  try { const { data, error } = await S.sb.from('rf_engines').select('name,last_seen,version,busy,info').order('last_seen', { ascending: false }).limit(5); if (error) throw error;
+    RF_OFF = (data || []).find(x => Date.now() - new Date(x.last_seen).getTime() < 3 * 60000) || null; } catch (e) { RF_OFF = null; }
+  RF_OFF_AT = Date.now(); return RF_OFF;
+}
+{ const nativeFetch = window.fetch.bind(window);
+  const J = (s, o) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
+  const health = o => J(200, { ok: true, version: o.version, busy: o.busy, office: o.name });
+  window.fetch = async function (input, init) {
+    let base = ''; try { base = RF_URL(); } catch (e) { return nativeFetch(input, init); }
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (!base || !url.startsWith(base + '/')) return nativeFetch(input, init);
+    const p = url.slice(base.length).split('?')[0], off = p.match(/^\/jobs\/off:(\d+)(?:\/files\/(.+))?$/);
+    if (!off && (RF_MODE !== 'office' || p === '/health')) {
+      try { const r = await nativeFetch(input, init); if (p === '/health') RF_MODE = 'local'; return r; }
+      catch (e) { if (p !== '/health') throw e; const o = await rfOffice(true); if (!o) { RF_MODE = 'local'; throw e; } RF_MODE = 'office'; return health(o); }
+    }
+    try {
+      if (off && off[2]) {   // a file of an office design → from the project folder it was uploaded to
+        const { data } = await S.sb.from('rf_jobs').select('result').eq('id', Number(off[1])).maybeSingle();
+        const nm = decodeURIComponent(off[2]), f = (data?.result?.files || []).find(x => x.name === nm);
+        if (!f?.path) return J(404, { error: L('الملف مش موجود', 'File not found') + ': ' + nm });
+        const { blob } = await getBlob(f.path); return new Response(blob, { status: 200, headers: { 'content-type': blob.type || 'application/octet-stream' } });
+      }
+      if (off) {
+        const { data, error } = await S.sb.from('rf_jobs').select('*').eq('id', Number(off[1])).maybeSingle(); if (error) throw error;
+        if (!data) return J(404, { error: L('طلب التصميم مش موجود', 'Design request not found') });
+        const st = data.status === 'cancelled' ? 'error' : data.status, log = [...(data.log || [])];
+        if (st === 'queued') { const o = await rfOffice(); log.push(o ? L('في الطابور — مستني محرك المكتب', 'Queued — waiting for the office engine') + ` (${o.name}${o.busy ? ', ' + L('بيصمّم طلب تاني دلوقتي', 'busy with another request') : ''})` : '⚠ ' + L('محرك المكتب مش متصل دلوقتي — الطلب هيتعمل أول ما جهاز المكتب يشتغل', 'The office engine is offline — the request runs when the office PC is back')); }
+        return J(200, { id: 'off:' + data.id, status: st, log, result: data.result, error: data.error || (data.status === 'cancelled' ? L('اتلغى', 'Cancelled') : null), fields: data.fields });
+      }
+      if (p === '/fields') { const o = await rfOffice(); return J(200, (o && o.info && o.info.fields) || []); }
+      if (p === '/preview') return J(200, { ok: true });   // the check runs on the office PC with the design itself
+      if (p === '/jobs' && String(init?.method || 'GET').toUpperCase() === 'POST') {
+        const body = JSON.parse(init.body || '{}'), c = RF_CTX, est = (c && c.est && c.est()) || {};
+        if (!c?.r?.pcode) return J(400, { error: L('المشروع ملوش كود (P....) لسه', 'The project has no code (P....) yet') });
+        const { data, error } = await S.sb.from('rf_jobs').insert({ pcode: c.r.pcode, rfq_id: String(c.r.id), est_id: est.id != null ? String(est.id) : null, building: est.building || '',
+          fields: body.fields || {}, options: body.options || {}, status: 'queued', log: [], created_by_name: myName() }).select('id').single();
+        if (error) return J(403, { error: error.message });
+        return J(200, { id: 'off:' + data.id, status: 'queued' });
+      }
+      if (/^\/jobs\/[0-9a-f]{32}/.test(p)) return J(404, { error: L('التصميم ده اتعمل على محرك جهاز تاني', 'This design was made on another PC\'s engine') });
+      return J(503, { error: L('الجزء ده محتاج محرك RAFCO-Frame على نفس الجهاز (المعاينة 3D / التعديل / النستنج)', 'This part needs the RAFCO-Frame Engine on this PC (3D preview / edit / nesting)') });
+    } catch (e) { return J(500, { error: e.message || String(e) }); }
+  };
+}
+{ const base = rfTab; rfTab = async function (el, ctx) {
+  RF_CTX = ctx; await base(el, ctx);
+  const box = $('#rf-eng', el); if (!box) return;
+  if (RF_MODE === 'office' && RF_OFF) {
+    const pill = $('.pill.in', box);
+    if (pill) pill.textContent = `● ${L('محرك المكتب شغال', 'Office engine running')} (${RF_OFF.name}) v${RF_OFF.version}`;
+    if (!$('#rf-offnote', box)) box.insertAdjacentHTML('beforeend', `<div class="muted" id="rf-offnote" style="font-size:12px;margin-top:4px">${L('جهازك مفيهوش محرك — التصميم هيتبعت لجهاز المكتب ويرجع هنا لوحده، والرسومات والكالكوليشن نوت بتتحفظ في فولدر المشروع. المعاينة 3D والتعديل والنستنج محتاجين المحرك على نفس الجهاز.', 'No engine on this PC — the design is sent to the office PC and comes back here; drawings and the calc note are saved to the project folder. 3D preview, edit and nesting need the engine on this PC.')}</div>`);
+  } else if (box.classList.contains('ai-box') && !$('#rf-offnote', box)) {
+    box.insertAdjacentHTML('beforeend', `<div class="muted" id="rf-offnote" style="font-size:12px;margin-top:6px">${L('ومحرك المكتب كمان مش متصل دلوقتي (جهاز المكتب مقفول أو المحرك واقف) — أول ما يشتغل اضغط "حاول تاني" والتصميم هيتبعت له.', 'The office engine is offline too (office PC off or engine stopped) — once it is back press "Retry" and the design is sent to it.')}</div>`);
+  }
+}; }
