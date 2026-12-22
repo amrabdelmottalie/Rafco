@@ -7,7 +7,7 @@ const ST_RED = ['HOLD', 'NOT YET', 'REJECTED'];
 const stCls = v => { const s = String(v || '').toUpperCase().trim(); return ST_GREEN.includes(s) ? 'in' : ST_AMBER.includes(s) ? 'ret' : ST_RED.includes(s) ? 'out' : 'gray'; };
 const stCell = v => v ? `<span class="pill ${stCls(v)}">${esc(v)}</span>` : '';
 const dCell = v => `<span class="num">${esc(v || '')}</span>`;
-can.eng = () => ['engineering', 'admin'].includes(S.profile?.role);
+can.eng = () => ['engineering', 'admin'].includes(estRole());
 
 const DESIGN_ST = ['INPROGRESS', 'SUBMITTED (WAIT APPROVAL)', 'SUBMITTED (APPROVED)', 'HOLD', 'CANCELLED'];
 const ORDER_ST = ['ORDERED', 'NOT YET', 'NO NEED'];

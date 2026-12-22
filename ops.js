@@ -8,7 +8,7 @@ Object.assign(EN, { 'رئيس قسم': 'Department head', 'مهندس': 'Enginee
 const DEPTS = { design: 'التصميم', detailing: 'الديتيلنج', estimation: 'الاستيميشن', fabrication: 'التصنيع', installation: 'التركيب', store: 'المخازن', procurement: 'المشتريات', accounts: 'الحسابات', hr: 'الموارد البشرية', sales: 'المبيعات' };
 const ME = () => S.profile || {};
 const isAdm = () => ME().role === 'admin';
-const isHead = d => isAdm() || (ME().role === 'dept_head' && (!ME().dept || ME().dept === d));
+const isHead = d => isAdm() || (ME().role === 'dept_head' && (!ME().dept || ME().dept === d || (ME().dept === 'estimation' && ['design', 'engineering'].includes(d))));
 const isEngr = d => ['engineer', 'engineering'].includes(ME().role) && (!ME().dept || ME().dept === d);
 for (const k of Object.keys(STAGES)) STAGES[k].role = [...new Set([...(STAGES[k].role || []), 'dept_head', 'engineer'])];
 MODULES.eng.roles = ['engineering', 'pm', 'dept_head', 'engineer'];

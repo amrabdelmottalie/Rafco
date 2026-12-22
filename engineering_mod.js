@@ -7,7 +7,7 @@
 async function pageEstimList() {
   const rows = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
   const box = (st, t, cls) => { const rs = rows.filter(r => st.includes(r.status)); return `<div class="kpi ${cls || ''}" data-st="${st.join(',')}" style="cursor:pointer"><div class="v">${rs.length}</div><div class="l">${t}</div></div>`; };
-  $('#page').innerHTML = `<div class="page-head"><h1>الاستيميشن والكوتيشن</h1><div class="grow"></div><span class="muted">${L('الأوردرات الجديدة بتيجي من المبيعات بس', 'New orders come from Sales only')}</span></div>
+  $('#page').innerHTML = `<div class="page-head"><h1>الاستيميشن والكوتيشن</h1><div class="grow"></div>${estHead() ? `<button class="btn green" id="es-new">+ ${L('طلب تسعير جديد', 'New RFQ')}</button>` : `<span class="muted">${L('الأوردرات الجديدة بتيجي من المبيعات بس', 'New orders come from Sales only')}</span>`}</div>
     <div class="kpis">${box(['new'], 'أوردرات جديدة محتاجة تسعير', 'hot')}${box(['estimating'], 'جاري التسعير')}${box(['quote_ready'], 'عروض جاهزة عند السيلز')}
       ${box(['quoted', 'revised'], 'عروض عند العميل')}${box(['client_approved', 'contract_review', 'won'], 'موافقات / مشاريع')}</div>
     <div class="filters"><div><label>الحالة</label><select id="es-st"><option value="new,estimating">محتاج تسعير</option><option value="open">المفتوحة</option><option value="">الكل</option></select></div><div><label>بحث</label><input type="search" id="es-q"></div></div>
@@ -21,6 +21,7 @@ async function pageEstimList() {
   const f = () => { const st = $('#es-st').value, q = $('#es-q').value.trim().toLowerCase();
     g.set(rows.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : st.split(',').includes(r.status))) && (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name].some(v => String(v ?? '').toLowerCase().includes(q))))); };
   $('#es-st').onchange = f; $('#es-q').oninput = f; f();
+  if ($('#es-new')) $('#es-new').onclick = () => { S._estNew = true; editCharter(null); };
   $$('.kpi[data-st]').forEach(k => k.onclick = () => { const o = [...$('#es-st').options].find(x => x.value === k.dataset.st); if (o) $('#es-st').value = k.dataset.st; else { $('#es-st').add(new Option(k.querySelector('.l').textContent, k.dataset.st)); $('#es-st').value = k.dataset.st; } f(); });
 }
 

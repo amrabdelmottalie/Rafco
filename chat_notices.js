@@ -10,7 +10,7 @@ function startInbox() {
 
 // ── from r4a.js ──
 // 2.24: a department head also gets what is sent to his department's role (QC manager → 'qa', factory manager → 'fabrication', …)
-const HEAD_ROLE = { qa: 'qa', fabrication: 'fabrication', store: 'storekeeper', accounts: 'accountant', procurement: 'procurement', installation: 'installation', hr: 'hr', fleet: 'fleet', design: 'engineering', detailing: 'engineering', sales: 'sales' };
+const HEAD_ROLE = { qa: 'qa', fabrication: 'fabrication', store: 'storekeeper', accounts: 'accountant', procurement: 'procurement', installation: 'installation', hr: 'hr', fleet: 'fleet', design: 'engineering', detailing: 'engineering', estimation: 'engineering', sales: 'sales' };
 const myTargets = () => { const p = ME(); return ['all', p.role, p.dept ? 'dept:' + p.dept : null, p.role === 'dept_head' && p.dept ? HEAD_ROLE[p.dept] : null, 'user:' + (S.user?.id || ''), p.role === 'admin' ? 'ceo' : null].filter(Boolean); };
 const NOTICE_MOD = { qa: 'qa', mnt: 'mnt', fleet: 'fleet', hr_abs: 'hr', hr: 'hr', custody: 'store', payroll: 'hr', dues: 'inst', proc: 'proc', acc: 'acc', store: 'store', inst: 'inst', fab: 'fab', pm: 'pm', ceo: 'pm' };
 

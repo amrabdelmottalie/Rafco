@@ -155,7 +155,7 @@ function applyCharter(D, r) {
 
 // ---------------- quotations tab ----------------
 async function tabWordQuotes(B, r, blds, legacy) {
-  const ed = ['engineering', 'admin'].includes(S.profile.role);
+  const ed = ['engineering', 'admin'].includes(estRole());
   const [docs, ests] = await Promise.all([fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false })),
     fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building'))]);
   const next = docs.length ? docs[0].rev + 1 : 0;
@@ -177,7 +177,7 @@ async function tabWordQuotes(B, r, blds, legacy) {
 
 // ---------------- the editor ----------------
 async function editQuote(r, blds, ests, doc, prev, rev) {
-  const ed = ['sales', 'engineering', 'admin'].includes(S.profile.role), rel = ['engineering', 'admin'].includes(S.profile.role);
+  const ed = ['sales', 'engineering', 'admin'].includes(estRole()), rel = ['engineering', 'admin'].includes(estRole());
   const client = (S.clients || []).find(c => c.id === r.client_id) || {};
   const D = doc ? JSON.parse(JSON.stringify(doc.data)) : buildQuoteDraft(r, client, blds, ests, prev, rev);
   const theRev = doc ? doc.rev : rev;

@@ -1158,3 +1158,8 @@ async function pmSendPackage(p, stage, j, after) {
     const html = `Dear Sir,<br><br>Please find attached the <b>${esc(STAGES[stage].en)} package — Phase ${j.phase || 1} Rev${revS(j.rev)}</b> for project <b>${esc(p.project_no)} — ${esc(p.name || '')}</b>, submitted for your review and approval.<br><br>Best regards,`;
     composeToClient({ pno: p.project_no, dept: 'technical', subject: `${tag} — ${p.name || ''} — For Approval`, html, fileChoices, words: `${p.project_no} ${p.name || ''}`, title: `📤 ${tag}`, onSent: () => markSent(L('بالإيميل', 'by e-mail')) }); };
 }
+
+// N111: the head of Estimation & Design opens a new RFQ from the estimation list; after saving (or going back)
+// he stays in Estimation, never in the Sales pages
+{ const baseGo = go; go = function (p, ...a) { if (S._estNew) { S._estNew = false; if (p === 'rfqs') p = 'estim'; } return baseGo(p, ...a); }; }
+{ const baseOpen = openRfq; openRfq = function (id, tab, ...a) { if (S._estNew) { S._estNew = false; S.page = 'estim'; return baseOpen(id, 'est', ...a); } return baseOpen(id, tab, ...a); }; }

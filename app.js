@@ -47,11 +47,14 @@ const ROLE_AR = { admin: 'مدير', sales: 'مبيعات', procurement: 'مشت
 const VOUCHERS = ['اضافه', 'صرف', 'ارتجاع', 'دليفرى', 'رصيد بدايه', 'LAZER', 'جديد'];
 
 const S = { sb: null, user: null, profile: null, projects: [], projMap: {}, sections: {}, lookups: {}, page: 'home' };
+// N111: head of Estimation & Design (dept_head + dept estimation) = full estimator / design-engineer rights
+const estHead = () => S.profile?.role === 'dept_head' && S.profile?.dept === 'estimation';
+const estRole = () => estHead() ? 'engineering' : S.profile?.role;
 const can = {
   edit: () => ['storekeeper', 'admin'].includes(S.profile?.role),
   admin: () => S.profile?.role === 'admin',
-  sales: () => ['sales', 'admin'].includes(S.profile?.role),
-  seeSales: () => ['sales', 'admin', 'viewer', 'engineering'].includes(S.profile?.role),
+  sales: () => ['sales', 'admin'].includes(S.profile?.role) || (estHead() && !!S._estNew),
+  seeSales: () => ['sales', 'admin', 'viewer', 'engineering'].includes(estRole()),
   seeStore: () => ['storekeeper', 'procurement', 'admin', 'viewer'].includes(S.profile?.role),
   proc: () => ['procurement', 'admin'].includes(S.profile?.role),
   receive: () => ['storekeeper', 'admin'].includes(S.profile?.role),

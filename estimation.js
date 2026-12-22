@@ -191,7 +191,7 @@ function estSchema(eng) { // what RAFCO AI may fill (with the option lists of th
 async function renderEstimation(B, r, blds) {
   B.innerHTML = '<div class="loading">جاري تحميل شيت الاستيميشن…</div>';
   await needEstLibs();
-  const ed = ['engineering', 'admin'].includes(S.profile.role) || (S.profile.role === 'sales' && ['new', 'estimating'].includes(r.status));
+  const ed = ['engineering', 'admin'].includes(estRole()) || (S.profile.role === 'sales' && ['new', 'estimating'].includes(r.status));
   let ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building').order('id'));
   const defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
   let cur = null, eng = null, dirty = false, view = 'bld';   // 2.29: one tab "المبنى" (data + RAFCO-Frame design)

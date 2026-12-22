@@ -8,7 +8,7 @@ OPEN_ST.splice(0, OPEN_ST.length, 'new', 'estimating', 'quote_ready', 'quoted', 
 Object.assign(ROLE_AR, { pm: 'مدير مشاريع', fabrication: 'تصنيع', installation: 'تركيب' });
 Object.assign(EN, { 'أوردر جديد — بانتظار التسعير': 'New order — to be priced', 'العرض جاهز للإرسال': 'Quotation ready to send', 'عرض معدّل مُرسل': 'Revised quote sent',
   'العميل وافق — العقد': 'Client approved — contract', 'العقد للاعتماد': 'Contract for approval', 'مشروع (معتمد)': 'Project (approved)', 'مدير مشاريع': 'Project Manager', 'تصنيع': 'Fabrication', 'تركيب': 'Installation' });
-can.est = () => ['engineering', 'admin'].includes(S.profile?.role);
+can.est = () => ['engineering', 'admin'].includes(estRole());
 can.pm = () => ['pm', 'admin'].includes(S.profile?.role);
 const STAGES = { design: { ar: 'التصميم', en: 'Design', role: ['engineering'] }, detailing: { ar: 'الديتيلنج', en: 'Detailing', role: ['engineering'] },
   procurement: { ar: 'المشتريات', en: 'Procurement', role: ['procurement'] }, fabrication: { ar: 'التصنيع', en: 'Fabrication', role: ['fabrication'] },
@@ -154,7 +154,7 @@ async function clientBanner(el, r) {
 // ======================================================================
 let INBOX = {}, inboxTimer = null;
 async function inboxCounts() {
-  const role = S.profile.role, adm = role === 'admin', out = { sales: 0, eng: 0, pm: 0, fab: 0, inst: 0, proc: 0, items: [] };
+  const role = estRole(), adm = role === 'admin', out = { sales: 0, eng: 0, pm: 0, fab: 0, inst: 0, proc: 0, items: [] };
   const q = async (fn) => { try { return await fn(); } catch (e) { return []; } };
   if (adm || ['sales', 'engineering', 'pm', 'viewer'].includes(role)) {
     const rs = await q(() => fetchAll(() => S.sb.from('rfqs').select('id,pcode,status,project_name')));

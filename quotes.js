@@ -28,7 +28,7 @@ const QT_SUB = {
 // ── from r7.js ──
 async function quotePdfBackfill() {
   return; // 2.15.1: off — on the desktop it opened a Save-as window for every old quotation at start-up (the CEO asked to remove it)
-  if (!window.desktop?.docxToPdf || S._qpdf || !['admin', 'engineering', 'sales'].includes(ME().role)) return; S._qpdf = true;
+  if (!window.desktop?.docxToPdf || S._qpdf || !['admin', 'engineering', 'sales'].includes(estRole())) return; S._qpdf = true;
   const ds = await fetchAll(() => S.sb.from('quote_docs').select('id,rfq_id,rev,docx_path').not('released_at', 'is', null).is('pdf_path', null).not('docx_path', 'is', null).limit(10)).catch(() => []);
   for (const q of ds) {
     try { const { data: r } = await S.sb.from('rfqs').select('pcode').eq('id', q.rfq_id).single(); const { blob, name } = await getBlob(q.docx_path);
@@ -120,7 +120,7 @@ async function ensureQuotePdf(r) {
 }
 async function quoteFilesBox(el, r) {
   const { data: d } = await S.sb.from('quote_docs').select('id,rev,docx_path,pdf_path,pdf_error,released_at,edited_by_name,edited_at').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
-  if (!d || !(isCEO() || can.sales() || ME().role === 'engineering')) return;
+  if (!d || !(isCEO() || can.sales() || estRole() === 'engineering')) return;
   el.innerHTML = `<div class="card q-files"><b>📄 ${L('الكوتيشن', 'Quotation')} Rev${revS(d.rev)}</b>
     ${d.docx_path ? `<button class="btn ghost sm" id="qf-w">⬇ Word</button>` : ''}${d.pdf_path ? `<button class="btn ghost sm" id="qf-p">⬇ PDF</button>` : `<span class="pill ret" title="${esc(d.pdf_error || '')}">PDF ${d.pdf_error ? L('ما اتعملش — ' , 'failed — ') + esc(String(d.pdf_error).slice(0, 60)) : L('بيتعمل على جهاز المكتب…', 'being made on the office PC…')}</span>`}
     ${d.docx_path && window.desktop?.docxToPdf ? `<label class="btn green sm">✎ ${L('ارفع الوورد بعد التعديل → PDF جديد', 'Upload the edited Word → new PDF')}<input type="file" id="qf-up" accept=".docx" hidden></label>` : ''}
