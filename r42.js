@@ -6,8 +6,8 @@
 'use strict';
 
 const SQ_SCHEMA = 'rafco.quote.v1';
-// the Word templates: private bucket "project-files", checked by their fingerprint and kept on the device
-const SQ_TPL = { RAFCO_Quote_Supply_v1: { path: '_templates/RAFCO_Quote_Supply_v1.docx', sha: '54bd16011a95b0a28a65a9661d9c414d8a71653007c30c54ab36a8899fc209a4' } };
+// the Word templates: read from the company Drive (RAFCO_Quote_Kit_v1), or the private bucket "project-files" if the Drive fails; checked by their fingerprint and kept on the device
+const SQ_TPL = { RAFCO_Quote_Supply_v1: { path: '_templates/RAFCO_Quote_Supply_v1.docx', drive: '1N4iprS2GAQPHxyIunZ5ZnYKShqkAAOIU', sha: '54bd16011a95b0a28a65a9661d9c414d8a71653007c30c54ab36a8899fc209a4' } };
 const SQ_DIR = { inquiry: ['rfq', ''], images: ['quotation', 'images - '], estimate: ['estimation', ''], reference: ['quotation', 'reference - '] };
 const SQ_MAX = 150 * 1048576;
 const sqCanEdit = () => ['engineering', 'admin'].includes(estRole());
@@ -166,8 +166,10 @@ async function sqClients() { if (!(S.clients || []).length) await reloadClients(
 async function sqTemplate(name) {
   const T = SQ_TPL[name]; if (!T) throw new Error(L('قالب الكوتيشن مش موجود في البرنامج: ', 'Unknown template: ') + name);
   const key = 'sqt:' + T.sha; let u = await assetGet(key);
-  if (!u) { const { data, error } = await PF().download(T.path); if (error) throw new Error(L('قالب الوورد بتاع السيلزمان مش موجود على السيرفر', 'The Salesman Word template is not on the server') + ' (' + T.path + ')');
-    u = new Uint8Array(await data.arrayBuffer()); if (crypto.subtle && (await sqHash(u)) !== T.sha) throw new Error(L('قالب الوورد على السيرفر مش هو القالب المعتمد', 'The Word template on the server is not the approved one')); await assetPut(key, u); }
+  if (!u) { let blob = null, why = '';
+    try { blob = (await driveBlob(T.drive)).blob; } catch (e) { why = errText(e); }
+    if (!blob) { const { data, error } = await PF().download(T.path); if (error) throw new Error(L('قالب الوورد ما فتحش من الدرايف', 'The Word template did not open from the Drive') + ' (' + why + ')'); blob = data; }
+    u = new Uint8Array(await blob.arrayBuffer()); if (crypto.subtle && (await sqHash(u)) !== T.sha) throw new Error(L('قالب الوورد على الدرايف مش هو القالب المعتمد', 'The Word template on the Drive is not the approved one')); await assetPut(key, u); }
   return u;
 }
 const sqSig = Q => sqHash(JSON.stringify(Q.pkg));
