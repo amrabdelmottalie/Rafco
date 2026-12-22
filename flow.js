@@ -76,13 +76,35 @@ async function listFiles(pcode) {
   }
   return out;
 }
+// N119: files come from the Drive in 4 MB parts, each with its own retries — a cut connection no longer fails the whole file.
+// Before the server update the answer has no x-total: it is the whole file in one piece, as before.
+async function driveBlob(id) {
+  const parts = []; let from = 0, total = null, name = 'file', type = '';
+  do {
+    let r = null, buf = null, last = '';
+    for (let t = 0; t < 4 && !buf; t++) {
+      if (t) await new Promise(res => setTimeout(res, 1200 * t));
+      try {
+        r = await fnFetch(`a=download&id=${encodeURIComponent(id)}&from=${from}`);
+        if (r.ok) { buf = await r.arrayBuffer(); if (total != null && !r.headers.get('x-total')) throw new Error('part'); }
+        else { let j = {}; try { j = await r.json(); } catch (e) { /* */ } last = j.error || ('Drive ' + r.status); if (r.status < 500) throw Object.assign(new Error(last), { stop: true }); }
+      } catch (e) { if (e.stop) throw e; buf = null; last = /[\u0600-\u06FF]/.test(e.message || '') ? e.message : L('النت قطع والملف بينزل — جرّب تاني', 'The connection dropped while the file was loading — try again'); }
+    }
+    if (!buf) throw new Error(last);
+    const tot = Number(r.headers.get('x-total') || 0);
+    if (total == null) { name = decodeURIComponent(r.headers.get('x-name') || 'file'); type = r.headers.get('content-type') || ''; }
+    parts.push(buf); from += buf.byteLength; total = tot || from;
+    if (!buf.byteLength) break;
+  } while (from < total);
+  if (from !== total) throw new Error(L('الملف وصل ناقص — جرّب تاني', 'The file arrived incomplete — try again'));
+  return { blob: new Blob(parts, { type }), name };
+}
 async function downloadPath(path, name) {
   let blob;
   if (String(path).startsWith('gdrive:')) {
     toast(L('جاري التحميل من جوجل درايف…', 'Downloading from Google Drive…'));
-    const r = await fnFetch('a=download&id=' + encodeURIComponent(path.slice(7)));
-    if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) {} return fail(j.error || ('Drive ' + r.status)); }
-    blob = await r.blob(); name = name || decodeURIComponent(r.headers.get('x-name') || 'file');
+    let f; try { f = await driveBlob(path.slice(7)); } catch (e) { return fail(e); }
+    blob = f.blob; name = name || f.name;
   } else {
     const { data, error } = await PF().download(path); if (error) return fail(error);
     blob = data; name = name || path.split('/').pop().replace(/^[a-z0-9]+_/, '');

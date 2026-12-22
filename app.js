@@ -296,36 +296,6 @@ async function afterLogin(user) {
   go(S.page);
   if (typeof startInbox === 'function') startInbox();
   if (typeof aiSync === 'function') aiSync();
-  if (can.admin() && !S.projects.length) offerImport();
-}
-
-// First run: load the data that came from Store_Metal.xlsx (bundled with the app)
-function offerImport() {
-  const m = modal({ title: 'تحميل بيانات الشيت القديم',
-    body: `<p>قاعدة البيانات فاضية. هل تريد تحميل بيانات شيت Store_Metal.xlsx؟</p>
-      <p class="muted">72 مشروع — 2942 حركة — 880 سطر PR — 183 قطاع. تتعمل مرة واحدة فقط.</p><div id="imp-st"></div>`,
-    foot: `<button class="btn green" id="imp-go">تحميل البيانات</button><button class="btn ghost" id="imp-no">لاحقاً</button>` });
-  $('#imp-no', m.el).onclick = () => m.close();
-  $('#imp-go', m.el).onclick = async () => {
-    $('#imp-go', m.el).disabled = true;
-    const st = t => $('#imp-st', m.el).innerHTML = `<div class="msg ok">${esc(t)}</div>`;
-    try {
-      st('جاري التحميل…');
-      if (!window.INITIAL_DATA) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'initial_data.js'; sc.onload = res; sc.onerror = rej; document.body.appendChild(sc); });
-      const D = window.INITIAL_DATA;
-      const { count } = await S.sb.from('movements').select('id', { count: 'exact', head: true });
-      if (count) throw new Error('توجد حركات بالفعل — تم إيقاف التحميل لتجنب التكرار');
-      for (const [t, rows] of [['sections', D.sections], ['projects', D.projects], ['movements', D.movements], ['pr_lines', D.pr_lines]]) {
-        for (let i = 0; i < rows.length; i += 400) {
-          st(`${t}: ${Math.min(i + 400, rows.length)} / ${rows.length}`);
-          const { error } = await S.sb.from(t).upsert(rows.slice(i, i + 400), { ignoreDuplicates: true, defaultToNull: true });
-          if (error) throw error;
-        }
-      }
-      st('تم تحميل كل البيانات ✔'); toast('تم تحميل بيانات الشيت');
-      setTimeout(async () => { m.close(); await loadMaster(); go('stock'); }, 900);
-    } catch (e) { fail(e); $('#imp-go', m.el).disabled = false; }
-  };
 }
 
 async function loadMaster() {

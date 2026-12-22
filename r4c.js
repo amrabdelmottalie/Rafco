@@ -4,7 +4,7 @@
 
 // ---------- files as blobs / base64 for the AI reader ----------
 async function getBlob(path) {
-  if (String(path).startsWith('gdrive:')) { const r = await fnFetch('a=download&id=' + encodeURIComponent(path.slice(7))); if (!r.ok) throw new Error('Drive ' + r.status); return { blob: await r.blob(), name: decodeURIComponent(r.headers.get('x-name') || 'file') }; }
+  if (String(path).startsWith('gdrive:')) return driveBlob(path.slice(7));
   const { data, error } = await PF().download(path); if (error) throw error; return { blob: data, name: path.split('/').pop().replace(/^[a-z0-9]+_/, '') };
 }
 const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });

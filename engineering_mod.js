@@ -643,7 +643,7 @@ async function lastNest(pno) { const { data } = await S.sb.from('nest_runs').sel
 
 // ── from r12.js ──
 async function fileBlob(row) { const ref = row.path || fileRef(row);
-  if (String(ref).startsWith('gdrive:')) { const r = await fnFetch('a=download&id=' + encodeURIComponent(ref.slice(7))); if (!r.ok) throw new Error('Drive ' + r.status); return r.blob(); }
+  if (String(ref).startsWith('gdrive:')) return (await driveBlob(ref.slice(7))).blob;
   const { data, error } = await PF().download(ref); if (error) throw error; return data; }
 async function zipRows(rows, zipName) {
   if (!rows.length) return toast(L('مفيش ملفات', 'No files'), true);

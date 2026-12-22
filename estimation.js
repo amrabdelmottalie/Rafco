@@ -655,7 +655,7 @@ async function renderEstimation(B, r, blds) {
     const fresh = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building'));
     const docs = await fetchAll(() => S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }));
     const last = docs[0];
-    let target = last && !last.released_at ? last : null;
+    let target = last && !last.released_at && !last.data?._sq ? last : null;   // N118: never write over a Salesman quotation
     const specs = fresh.map(e => e.proposal?.specs).find(Boolean);
     const D = buildQuoteDraft(r, client, blds, fresh, null, last ? (target ? target.rev : last.rev + 1) : 0);
     if (last && !target) { // new revision keeps the texts of the last one, prices from the new estimate
