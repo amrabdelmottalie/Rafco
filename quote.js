@@ -294,7 +294,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
       let pdfPath = null, error;
       if (window.desktop?.docxToPdf) {
         const res = await window.desktop.docxToPdf(new Uint8Array(await blob.arrayBuffer()), base + '.pdf');
-        if (res?.error) throw new Error('تحويل PDF: ' + res.error);
+        if (res?.error) throw new Error('تحويل PDF: ' + pdfErrAr(res.error));
         pdfPath = await putFile(r.pcode, 'quotation', base + '.pdf', new Blob([res.pdf], { type: 'application/pdf' }));
       }
       // record the release and move the order FIRST — on a phone, opening the file can stop the page
@@ -432,7 +432,7 @@ async function tabReleasedQuotes(B, r) {
   B.innerHTML = docs.length ? `<div class="muted" style="margin-bottom:8px">${L('العروض اللي صدرت من الاستيميشن — للاطلاع والتحميل والإرسال للعميل', 'Quotations released by Estimation — view, download and send')}</div><div id="rq-grid"></div>`
     : `<div class="empty">⏳ ${L('لسه مفيش عرض سعر صادر — هيظهر هنا أول ما الاستيميشن يصدره', 'No released quotation yet — it will appear here once Estimation releases it')}</div>`;
   if (!docs.length) return;
-  grid($('#rq-grid', B), { footer: false, rows: docs,
+  grid($('#rq-grid', B), { footer: false, rows: docs, onRow: d => openReleasedQuote(d, r),   // N113: click a quotation → open / PDF / Word
     cols: [{ key: 'rev', label: 'Rev', f: d => `<b class="ltr">Rev${revS(d.rev)}</b>` }, { key: 'released_at', label: L('تاريخ الإصدار', 'Released'), f: d => `<span class="num">${esc(String(d.released_at).slice(0, 10))}</span>` },
       { key: 'total', label: L('قبل الضريبة', 'Before VAT'), num: true }, { key: 'status', label: L('الحالة', 'Status'), f: d => `<span class="pill ${d.status === 'sent' ? 'in' : 'gray'}">${esc(Q_ST[d.status] || d.status)}</span>` },
       { key: 'f', label: L('الملف', 'File'), f: d => `${d.pdf_path ? `<span class="link" data-rqp="${d.id}">PDF</span>` : ''} ${d.docx_path ? `<span class="link" data-rqw="${d.id}">Word</span>` : ''}` }] });

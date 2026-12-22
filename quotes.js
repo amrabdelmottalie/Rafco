@@ -115,7 +115,7 @@ async function ensureQuotePdf(r) {
     await S.sb.from('quote_docs').update({ pdf_path: path }).eq('id', d.id);
     return { ...d, pdf_path: path };
   } catch (e) {
-    toast(L('Word مقدرش يحول الكوتيشن PDF: ', 'Word could not make the PDF: ') + (e.message || e), true); return d;
+    toast(L('الـ PDF ما اتعملش: ', 'PDF not made: ') + pdfErrAr(e.message || e), true); return d;
   }
 }
 async function quoteFilesBox(el, r) {

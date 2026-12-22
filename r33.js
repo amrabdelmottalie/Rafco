@@ -193,7 +193,8 @@ function permUserEd(uid) {
     row.limits = permReadLimits($('#pu-lim', ed));
     for (const [k, v] of Object.entries(row.perms)) if (!v.g && !v.r) delete row.perms[k];
     const rec = { user_id: uid, templates: row.templates, perms: row.perms, scopes: row.scopes, limits: row.limits, temp: row.temp || [], active: true, updated_at: new Date().toISOString() };
-    if (!rec.templates.length && !Object.values(rec.perms).some(v => v.g) && !rec.temp.length && !(await confirmBox(L('مفيش ولا صفحة مسموحة للشخص ده — هيدخل يلاقي الرئيسية فاضية. تحفظ؟', 'No page is allowed for this person — he will only see an empty home page. Save?')))) return;
+    // N112 (2.37.3): saving a person with no allowed page hid the whole program from him — refuse it and point to the right buttons
+    if (!rec.templates.length && !Object.values(rec.perms).some(v => v.g) && !rec.temp.length) return toast(L('مش هينفع تحفظ من غير ولا صفحة — كده البرنامج كله هيتقفل عليه. علّم على الصفحات المسموحة له (أو اختار قالب)، ولو عايزه يرجع لصلاحيات دوره دوس "رجّعه لصلاحيات الدور".', 'Cannot save with no page — the whole program would be hidden from him. Tick his pages (or pick a template), or use "Back to the role rules".'), true);
     const { error } = await S.sb.from('user_perms').upsert(rec, { onConflict: 'user_id' }); if (error) return fail(error);
     toast(L('اتحفظت الصلاحيات — هتتطبق عليه أول ما يفتح البرنامج تاني', 'Saved — it applies the next time he opens the program')); pagePerms('users');
   };
