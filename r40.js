@@ -43,10 +43,9 @@ async function openReleasedQuote(d, r) {
     $('#ro-p', el)?.addEventListener('click', () => downloadPath(d.pdf_path));
     $('#ro-w', el)?.addEventListener('click', () => downloadPath(d.docx_path));
     $('#ro-pv', el)?.addEventListener('click', async () => {
-      try { $('#ro-view', el).innerHTML = `<div class="loading">${L('جاري فتح الـ PDF…', 'Opening the PDF…')}</div>`;
-        const { blob } = await getBlob(d.pdf_path); const u = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-        $('#ro-view', el).innerHTML = `<iframe src="${u}" style="width:100%;height:70vh;border:1px solid var(--line,#ddd);border-radius:8px"></iframe>`;
-      } catch (e) { $('#ro-view', el).innerHTML = ''; fail(e); } });
+      // N116: pages drawn inside the screen (pdf.js) — a PDF in an iframe failed and made the desktop fall back to the old version
+      const v = $('#ro-view', el); v.style.cssText = 'max-height:70vh;overflow:auto;border:1px solid var(--line,#ddd);border-radius:8px;padding:4px';
+      await docPreview(v, d.pdf_path, { maxPages: 30 }); });
     $('#ro-mk', el)?.addEventListener('click', async e => {
       e.target.disabled = true; $('#ro-msg', el).innerHTML = `<div class="loading">${L('جاري عمل الـ PDF بالوورد…', 'Making the PDF with Word…')}</div>`;
       try { d.pdf_path = await quoteMakePdf(d, r); d.pdf_error = null; toast(L('اتعمل الـ PDF واتحفظ على العرض ✔', 'PDF made and saved ✔')); }
