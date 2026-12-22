@@ -196,12 +196,13 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
         ${rel ? `<button class="btn green" id="qe-rel">📄 ${window.desktop?.docxToPdf ? 'إصدار الكوتيشن PDF وإرساله للسيلز' : 'إصدار الكوتيشن (Word) وإرساله للسيلز'}</button>` : ''}${doc?.pdf_path ? '<button class="btn ghost" id="qe-pdf">PDF</button>' : ''}
         ${doc && ed ? `<select id="qe-st" class="btn ghost" style="padding:6px">${['draft', 'sent', 'accepted', 'rejected', 'superseded'].map(s => `<option value="${s}" ${doc.status === s ? 'selected' : ''}>${Q_ST[s]}</option>`).join('')}</select>` : ''}
       </div>
-      <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">بيانات العرض</h3><div class="form-grid">${H.map(([k, l]) => `<div class="field ${['supply_period', 'erection_period', 'validity', 'scope_title'].includes(k) ? 'span2' : ''}"><label>${l}</label>${inp(k, D[k])}</div>`).join('')}</div></div>
+      ${D._sq ? sqPointsHtml(D, ed) : ''}<div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">بيانات العرض</h3><div class="form-grid">${H.map(([k, l]) => `<div class="field ${['supply_period', 'erection_period', 'validity', 'scope_title'].includes(k) ? 'span2' : ''}"><label>${l}</label>${inp(k, D[k])}</div>`).join('')}</div></div>
       <div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">10) Building description</h3>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${D.buildings.map((x, i) => `<button class="btn ${i === bi ? '' : 'ghost'} sm" data-b="${i}">${esc(x.name || '?')}</button>`).join('')}
           ${ed ? '<button class="btn ghost sm" id="qe-badd">+ مبنى</button>' + (D.buildings.length > 1 ? '<button class="btn red sm" id="qe-bdel">حذف المبنى</button>' : '') : ''}</div>
         ${b && typeof qt3dEditorHtml === 'function' ? qt3dEditorHtml(b, ed) : ''}
         ${b ? `<div class="form-grid">${QB_FIELDS.map(([k, l, , area]) => k === '§' ? `<div class="span2" style="grid-column:1/-1"><b>${esc(l)}</b></div>` : `<div class="field ${area ? 'span2' : ''}"><label>${esc(l)}</label>${inp('b.' + k, b[k], { area })}</div>`).join('')}</div>` : ''}
+        ${!b && D._sq ? `<div class="field"><label>Section 10 — job without a building: one line each</label>${inp('sq_desc', D.sq_desc, { area: true, rows: 10 })}</div>` : ''}
       </div>
       ${Object.entries(QT_SUB).map(([k, s]) => `<div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">${s.t} ${D[k].length ? '' : '<span class="muted">(مش موجود — مش هيظهر في العرض)</span>'}</h3>
         ${D[k].length ? `<table class="lines"><thead><tr><th>#</th>${s.cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${D[k].map((row, i) => `<tr><td>${i + 1}</td>${s.cols.map(c => `<td>${inp(`${k}.${i}.${c[0]}`, row[c[0]])}</td>`).join('')}<td>${ed ? `<span class="del-line" data-del="${k}.${i}">✕</span>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -238,6 +239,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     $$('[data-b]', B).forEach(x => x.onclick = () => { bi = Number(x.dataset.b); draw(); });
     $('#qe-word', B).onclick = () => issue();
     $('#qe-prev', B).onclick = () => quotePreview(D, r);
+    if (D._sq) sqPointsWire(D, B, () => draw());
     if (typeof chkMarks === 'function') chkMarks(D, B, bi, ed, () => draw());
     if (typeof qt3dWire === 'function') qt3dWire(B, D.buildings[bi], ed, () => draw(), ests);
     const rb = $('#qe-rel', B); if (rb) rb.onclick = () => release();
@@ -252,6 +254,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     $('#qe-mode', B).onchange = async () => { const m = $('#qe-mode', B).value; if (!(await confirmBox(m === 'boq' ? 'جدول الأسعار هيبقى بنود الـ BOQ بأسعار الوحدات اللي اتكتبت في تاب BOQ. تكمل؟' : 'جدول الأسعار هيرجع للبنود الأربعة الديفولت. تكمل؟'))) { $('#qe-mode', B).value = D.price_mode || 'normal'; return; }
       D.price_mode = m; const { data: fr } = await S.sb.from('rfqs').select('boq').eq('id', r.id).maybeSingle(); if (fr?.boq) r.boq = fr.boq;
       if (m === 'boq') D.items = (r.boq?.items || []).map(x => ({ desc: [x.ref, x.description].filter(Boolean).join(' — '), unit: x.unit || '', qty: x.qty ?? '', unit_price: nz(x.rate), amount: nz(x.qty) * nz(x.rate) }));
+      else if (D._sq) D.items = sqItems(D._sq.pkg);
       else { const ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id)); D.items = buildQuoteDraft(r, client, blds, ests, null, theRev).items; }
       draw(); };
     const st = $('#qe-st', B); if (st) st.onchange = async () => {
@@ -264,7 +267,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     const out = [];
     for (const [k, l, opt] of H) if (!opt && !String(D[k] ?? '').trim()) out.push(l);
     D.buildings.forEach(b => QB_FIELDS.forEach(([k, l, opt]) => { if (k !== '§' && !opt && !String(b[k] ?? '').trim()) out.push(`${b.name || 'Building'}: ${l}`); }));
-    if (!D.buildings.length) out.push('Building description');
+    if (!D.buildings.length && !(D._sq && String(D.sq_desc || '').trim())) out.push('Building description');
     if (!D.items.length) out.push('Prices');
     D.items.forEach((it, i) => { if (!String(it.desc || '').trim()) out.push(`Item ${i + 1}: Description`); if (!nz(it.amount)) out.push(`Item ${i + 1}: Price`); });
     for (const [k, s] of Object.entries(QT_SUB)) D[k].forEach((row, i) => s.cols.forEach(([c, l, opt]) => { if (!opt && !String(row[c] ?? '').trim()) out.push(`${s.t} ${i + 1}: ${l}`); }));
@@ -280,6 +283,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     return true;
   }
   async function release() {
+    if (D._sq && sqLeft(D._sq)) { $('#sq-qpts', B)?.scrollIntoView?.(); return toast(L(`لسه ${sqLeft(D._sq)} نقطة مفتوحة ما اتعلّمتش`, `${sqLeft(D._sq)} open point(s) not ticked`), true); }
     const miss = missing();
     if (miss.length && !TEST_MODE()) return modal({ title: 'خانات ناقصة في العرض', body: `<p>لازم تتملي قبل الإصدار (لو مش معروفة اكتب "To be agreed" أو "--"):</p><ul class="ltr" style="max-height:50vh;overflow:auto">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` });
     if (miss.length && !(await confirmBox(`تيست: في ${miss.length} خانة ناقصة في العرض. تكمل الإصدار برضه؟`))) return;
