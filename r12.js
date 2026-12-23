@@ -388,7 +388,8 @@ async function rfqFolders(B, r, canUp) {
   const F = [['client', '📂 Client Files', client], ['quote', '📄 Quotation', quoteRows], ['contract', '📑 Contract', conRows]];
   // the folder the program made on the company Drive; if the files are not there, the link the salesman typed on the order
   const DF = { client: 'rfq', quote: 'quotation', contract: 'contract' };
-  const drive = (k, rs) => !DRIVE_LINKS ? r.drive_link || null : rs.some(x => String(x.path).startsWith('gdrive:')) ? () => driveFolderUrl(r.pcode, DF[k]) : k === 'client' && /^https?:\/\//i.test(r.drive_link || '') ? r.drive_link : null;
+  const typed = /^https?:\/\//i.test(r.drive_link || '') ? r.drive_link : null;   // typed by hand: only a web address becomes a link
+  const drive = (k, rs) => !DRIVE_LINKS ? typed : rs.some(x => String(x.path).startsWith('gdrive:')) ? () => driveFolderUrl(r.pcode, DF[k]) : k === 'client' ? typed : null;
   B.innerHTML = `<div class="fv-tiles">${F.map(([k, t, rs]) => `<div class="card fv-tile" data-fk="${k}"><b>${t}</b><div class="muted">${rs.length} ${L('ملف', 'files')}${k === 'client' && rs.some(x => /^Rev\d+\//.test(x.name)) ? ' · Rev' : ''}</div></div>`).join('')}</div>
     ${canUp ? `<div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap"><label class="btn ghost sm">⬆ ${L('رفع ملفات للعميل', 'Upload client files')}<input type="file" id="fv-up" multiple hidden></label><label class="btn ghost sm">📁 Attach folder<input type="file" id="fv-upd" webkitdirectory directory multiple hidden></label></div>` : ''}<div id="fv-b"></div>`;
   const open = k => { const [, t, rs] = F.find(x => x[0] === k); $$('.fv-tile', B).forEach(x => x.classList.toggle('active', x.dataset.fk === k));
