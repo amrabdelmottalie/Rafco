@@ -155,7 +155,10 @@ async function stShowOver(box, row) {
       ${a.map(m => `<tr><td class="ltr">${esc(m.member)}</td><td class="ltr">${esc(m.gl ?? '')}</td><td>${esc(stGrp(m.group))}<br><span class="muted">${esc(ST_KIND[m.kind] || m.kind || '')}</span></td><td class="ltr">${esc(m.x0 ?? '')}–${esc(m.x1 ?? '')}</td><td class="ltr"><b>${esc(Number(m.ratio).toFixed(3))}</b></td><td class="ltr">${esc(m.clause || '')}</td><td class="ltr">${esc(m.combo || '')}</td></tr>`).join('')}</tbody></table></div></details>`;
   } catch (e) { if (el.isConnected) el.innerHTML = `<div class="msg err">${L('قايمة الأعضاء ما اتفتحتش', 'The list of members could not be opened')}: ${esc(e.message || e)}</div>`; }
 }
-const stSvc = (a, t) => (a.length ? `<div class="msg err"><b>${t}</b><ul style="margin:4px 0 0">${a.map(x => `<li>${esc(ST_KIND[x.frame] || x.frame)} · <span class="ltr">${esc(x.item)}, GL ${esc(x.gl)}: <b>${esc(x.staad)} mm</b> > ${esc(x.limit)} mm</span></li>`).join('')}</ul></div>` : '');
+// From RAFCO-Frame 1.0.9 a limit comes with a key in place of a name, and the station names no frame for it
+const ST_ITEM = { eave_drift: L('حركة جانبية عند الـ eave', 'Eave side sway'), crane_sway: L('حركة جانبية عند قضيب الونش', 'Side sway at the crane rail'), rafter_deflection: L('ترخيم الرافتر الرأسي', 'Rafter vertical deflection') };
+const stItem = x => ST_ITEM[x.item] || String(x.item ?? '—').replace(/_/g, ' '), stFrame = x => ST_KIND[x.frame] || x.frame || '';
+const stSvc = (a, t) => (a.length ? `<div class="msg err"><b>${t}</b><ul style="margin:4px 0 0">${a.map(x => `<li>${esc([stFrame(x), stItem(x)].filter(Boolean).join(' · '))} · <span class="ltr">GL ${esc(x.gl)}: <b>${esc(x.staad)} mm</b> > ${esc(x.limit)} mm</span></li>`).join('')}</ul></div>` : '');
 
 function stResultHtml(row, can) {
   const r = row.result || {}, s = r.summary || {}, ps = r.proposals || [], acc = new Set(row.accepted || []), n3 = v => (v == null ? '—' : Number(v).toFixed(3)), ok = r.status === 'ok', verdict = stVerdict(r), pass = verdict === 'passed', points = stOpen(r), over = Number(s.over_limit), bad = stOver(r.service), must = stMust(r), svc = (r.service || []).length > 0, left = r.proposal_check?.over_limit || [], notes = (r.notes || []).filter(x => x.id !== 'DEMO');
@@ -265,15 +268,53 @@ async function stCtx(job, model, onSaved) {
     markDirty() { if (!stEditable(job)) return; dirty = true; clearTimeout(timer); timer = setTimeout(save, 800); } };
 }
 
+// ---------- Design starts from Estimation ----------
+// Only the inputs are copied. The estimation is never written, and a change in Design stays in Design.
+const stTake = R => { const { fields, mode, buildings, free, mezz, openings, shared_columns } = R || {}; return JSON.parse(JSON.stringify({ fields, mode, buildings, free, mezz, openings, shared_columns })); };
+// Buildings beside each other with their own columns are separate buildings, and STAAD takes one at a time. With shared columns they are one frame and stay together.
+// Loads, wind, seismic and limits come from building 1; the RF_BKEYS and the cranes belong to each building.
+function stSplit(name, R) {
+  const more = R.mode === 'free' || R.shared_columns !== false ? [] : R.buildings || []; if (!more.length) return [{ name, R }];
+  const own = k => RF_BKEYS.includes(k) || rfIsCrane(k), common = Object.fromEntries(Object.entries(R.fields).filter(([k]) => !own(k)));
+  const doors = i => (R.openings || []).filter(o => Number(String(o.wall ?? '0:').split(':')[0]) === i).map(o => ({ ...o, wall: String(o.wall ?? '0:').replace(/^\d+/, '0') }));
+  return [R.fields, ...more].map((f, i) => { const { start, ...rest } = f; return { name: `${name}-${i + 1}`, R: { ...R, fields: i ? { ...common, ...rest } : f, buildings: [], openings: doors(i) } }; });
+}
+// newest revision first. stErr: the estimation could not be read; bare: buildings that were priced without RAFCO-Frame
+async function stEstimation(job) {
+  let { data, error } = await S.sb.rpc('st_estimation_models', { p_job: job.id });
+  if (error && /PGRST202|42883/.test(error.code || '')) {      // the function is not on this server: read as this account may
+    const q = await S.sb.from('rfqs').select('id').eq('pcode', job.project_no); error = q.error; data = [];
+    if (q.data?.length) { const e = await S.sb.from('estimations').select('building,rev,status,created_at,updated_at,inputs').in('rfq_id', q.data.map(x => x.id)).order('rev', { ascending: false }).order('id', { ascending: false }).limit(100); error = e.error;
+      data = (e.data || []).map(x => ({ building: x.building, rev: x.rev, status: x.status, updated_at: x.updated_at || x.created_at, edited: !!x.inputs?._rframe?.edited, model: x.inputs?._rframe?.fields ? stTake(x.inputs._rframe) : null })); }
+  }
+  const all = data || [], seen = new Set(), last = all.filter(x => !seen.has(x.building) && seen.add(x.building));   // the last revision of each building
+  const open = a => a.filter(x => x.model).flatMap(x => stSplit(x.building, x.model).map(y => ({ ...y, est: { building: x.building, rev: x.rev ?? 0, status: x.status, at: x.updated_at, edited: !!x.edited } })));
+  return { error, all: open(all), last: open(last), bare: last.filter(x => !x.model).map(x => x.building) };
+}
+const stRev = v => 'Rev' + String(v ?? 0).padStart(2, '0');
+const stInputs = (R, est) => ({ _rframe: { ...R, opts: { model3d: true, staad: true } }, ...(est ? { _est: { ...est, copied: new Date().toISOString() } } : {}) });
+const stEarlier = async job => ((await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50)).data || []).filter(m => m.inputs?._rframe?.fields);
+// The first time a design job is opened: its buildings come from the last revision of the estimation. Returns what to tell the engineer when nothing came.
+async function stFromEstimation(job) {
+  if ((await stEarlier(job)).length) return L('المشروع ده ليه تصميم سابق، فما جبناش بيانات الاستيميشن لوحدها. من "مبنى جديد" اختار تبدأ من التصميم السابق أو من الاستيميشن.', 'This project has an earlier design, so nothing was brought from the estimation by itself. Under "New building", start from the earlier design or from the estimation.');
+  const { error, last, bare } = await stEstimation(job); if (error) return L('بيانات الاستيميشن ما اتقرتش: ', 'The estimation could not be read: ') + error.message;
+  if (!last.length) return bare.length ? L('الاستيميشن بتاع المشروع ده مفيهوش بيانات RAFCO-Frame. ابدأ من "مبنى جديد".', 'The estimation of this project has no RAFCO-Frame data. Start with "New building".')
+    : L('ما لقيناش استيميشن للمشروع ده تقدر تشوفه. ابدأ من "مبنى جديد".', 'No estimation that you can see was found for this project. Start with "New building".');
+  // two engineers may open the job together: a building that is already there stays as it is
+  const { error: e2 } = await S.sb.from('design_models').upsert(last.map(x => ({ job_id: job.id, building: x.name, inputs: stInputs(x.R, x.est) })), { onConflict: 'job_id,building', ignoreDuplicates: true });
+  if (e2) return L('بيانات الاستيميشن ما اتحفظتش في الديزاين: ', 'The estimation data could not be saved in Design: ') + e2.message;
+  toast(L(`جبنا ${last.length} مبنى من الاستيميشن كبداية للتصميم`, `${last.length} building(s) brought from the estimation as a start`));
+  return bare.length ? L('مباني من غير بيانات RAFCO-Frame في الاستيميشن: ', 'Buildings without RAFCO-Frame data in the estimation: ') + bare.join(', ') : '';
+}
+const stEstNote = m => { const e = m.inputs?._est; if (!e) return ''; const n = m.inputs?._rframe?.buildings?.length || 0;
+  return `<div class="msg in" id="sd-est"><b>${L('بداية التصميم من الاستيميشن', 'Started from the estimation')}: <span class="ltr">${esc(e.building)} ${stRev(e.rev)}</span></b>${e.status === 'approved' ? '' : ` · ${L('الاستيميشن ده لسه ما اتعتمدش', 'this estimation is not approved yet')}`}<br>${L('دي بيانات أولية: عدّلها أو سيبها زي ما هي، وبعدين صمّم وابعت لـ STAAD. أي تعديل هنا مش بيغير الاستيميشن.', 'These are starting values: change them or leave them, then design and send to STAAD. Nothing you change here changes the estimation.')}
+    ${e.edited ? `<br>${L('قطاعات اتعدلت بإيد في الاستيميشن. التعديل ده ما اتنقلش، وRAFCO-Frame هيختار القطاعات من جديد.', 'Sections were changed by hand in the estimation. That change was not copied, and RAFCO-Frame will choose the sections again.')}` : ''}${n && m.inputs._rframe.mode !== 'free' && m.inputs._rframe.shared_columns !== false ? `<br>${L(`${n + 1} مباني بأعمدة مشتركة، فنزلوا كموديل واحد.`, `${n + 1} buildings with shared columns, so they came as one model.`)}` : ''}</div>`; };
+
 // where a new building can start from: earlier design of the same project, or the RAFCO-Frame data of its estimation
 async function stSources(job) {
-  const out = [], take = R => { const { fields, mode, buildings, free, mezz, openings, shared_columns } = R || {}; return JSON.parse(JSON.stringify({ fields, mode, buildings, free, mezz, openings, shared_columns })); };
-  const { data: ms } = await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50);
-  for (const m of ms || []) if (m.inputs?._rframe?.fields) out.push({ name: m.building, label: `${L('تصميم سابق', 'Earlier design')} — ${m.building} (#${m.job_id})`, R: take(m.inputs._rframe) });
-  const { data: rfq } = await S.sb.from('rfqs').select('id').eq('pcode', job.project_no).limit(1).maybeSingle();
-  if (rfq) { const { data: es } = await S.sb.from('estimations').select('building,rev,status,inputs').eq('rfq_id', rfq.id).order('rev', { ascending: false }).limit(50);
-    for (const e of es || []) if (e.inputs?._rframe?.fields) out.push({ name: e.building, label: `${L('الاستيميشن', 'Estimation')} — ${e.building} Rev${String(e.rev ?? 0).padStart(2, '0')}`, R: take(e.inputs._rframe) }); }
-  return out;
+  const [ms, es] = await Promise.all([stEarlier(job), stEstimation(job)]);
+  return [...ms.map(m => ({ name: m.building, label: `${L('تصميم سابق', 'Earlier design')} — ${m.building} (#${m.job_id})`, R: stTake(m.inputs._rframe) })),
+    ...es.all.map(x => ({ ...x, label: `${L('الاستيميشن', 'Estimation')} — ${x.name} ${stRev(x.est.rev)}` }))];
 }
 
 // Read the model from the client's files (Design). It reuses the readers of r32.js but keeps the result in this building only:
@@ -309,18 +350,21 @@ async function stFromFiles(ctx, box) {
   $('#sf-ok', md.el).onclick = async () => {
     const root = box.closest('.rf'), cur = ctx.est(); if (!root?.isConnected) return md.close();
     const { job: _j, summary: _s, at: _a, free: _f, ...R } = cur.inputs?._rframe || {};   // the old result does not belong to the new values
-    cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R, mode: 'frame', fields: { ...(R.fields || {}), ...blds[0] }, buildings: blds.slice(1), openings: m.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) } };
+    const { _est: _e, ...I } = cur.inputs || {}; $('#sd-est')?.remove();   // these values no longer come from the estimation
+    cur.inputs = { ...I, _rframe: { ...R, mode: 'frame', fields: { ...(R.fields || {}), ...blds[0] }, buildings: blds.slice(1), openings: m.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) } };
     ctx.markDirty(); md.close(); if (await ctx.save()) await rfTab(root.parentElement, ctx);
   };
 }
 
 async function pageStaadDesign(job, modelId, start) {
-  const { data: models, error } = await S.sb.from('design_models').select('*').eq('job_id', job.id).order('id'); if (error) return fail(error);
-  const ed = stEditable(job), cur = models.find(m => m.id === modelId) || models[0];
+  const read = () => S.sb.from('design_models').select('*').eq('job_id', job.id).order('id'), ed = stEditable(job); let { data: models, error } = await read(), say = ''; if (error) return fail(error);
+  if (ed && !models.length) { say = await stFromEstimation(job); ({ data: models, error } = await read()); if (error) return fail(error); }
+  const cur = models.find(m => m.id === modelId) || models[0];
   $('#page').innerHTML = `<div class="page-head"><button class="btn ghost" id="sd-back">${L('رجوع للتصميم', 'Back to Design')}</button><h1>${L('التصميم على STAAD', 'STAAD design')} <span class="ltr">${esc(job.project_no)}</span></h1><div class="grow"></div><span class="muted" id="sd-save" role="status"></span></div>
     <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(String(job.rev ?? 0).padStart(2, '0'))}</span> · ${esc(job.assignee_name || '')}</div>
     ${ed ? '' : `<div class="msg wait">${L('للعرض بس. التعديل للمهندس المستلم الشغلانة وهي شغالة.', 'View only. The assigned engineer can edit while the job is in progress.')}</div>`}
     <div class="chips" style="margin:10px 0">${models.map(m => `<button class="chip ${m.id === cur?.id ? 'on' : ''}" data-sdm="${m.id}">${esc(m.building)}</button>`).join('')}${ed ? `<button class="btn ghost sm" id="sd-new">+ ${L('مبنى جديد', 'New building')}</button>` : ''}</div>
+    ${say ? `<div class="msg wait" id="sd-say">${esc(say)}</div>` : ''}${cur ? stEstNote(cur) : ''}
     <div id="sd-b">${cur ? '' : `<div class="muted">${L('لسه مفيش مباني في الشغلانة دي.', 'This job has no buildings yet.')}</div>`}</div>`;
   let ctx = null;
   const leave = async fn => { if (ctx && ctx.ed) await ctx.save(); fn(); };
@@ -343,7 +387,7 @@ async function stNewBuilding(job, models) {
   $('#sd-ok', m.el).onclick = async e => { const name = $('#sd-n', m.el).value.trim(), v = $('#sd-s', m.el).value; if (!name) return toast(L('اكتب اسم المبنى', 'Enter the building name'), true);
     if (models.some(x => x.building === name)) return toast(L('فيه مبنى بنفس الاسم', 'A building has this name already'), true);
     const R = src[Number(v)]?.R || (v === 'dxf' ? { mode: 'free' } : {});
-    const { data, error } = await S.sb.from('design_models').insert({ job_id: job.id, building: name, inputs: { _rframe: { ...R, opts: { model3d: true, staad: true } } } }).select('id').single();
+    const { data, error } = await S.sb.from('design_models').insert({ job_id: job.id, building: name, inputs: stInputs(R, src[Number(v)]?.est) }).select('id').single();
     if (error) return fail(error); m.close(); pageStaadDesign(job, data.id, v); };
 }
 
