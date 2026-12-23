@@ -153,7 +153,7 @@ function syQuiet(root, st) {
 }
 { const base = soDraw; soDraw = function (root) {
     base(root); const g = root._so; if (!g?.box.isConnected) return; syQuiet(root, g.st); syDepthBox(root, g.st); if (!stDesigns(g.st)) return;
-    const t = $('[data-so-text]', g.box); if (t) t.textContent = L('راجع بيانات المبنى تحت ودوس الزرار مرة واحدة: STAAD بيصمّم المبنى ويختار أخف قطاعات ناجحة، وبيطلّع الموديل النهائي. RAFCO-Frame بيكتب الموديل بس، وأرقامه بتظهر للمقارنة.', 'Check the building data below and press once: STAAD designs the building, chooses the lightest sections that pass and gives the final model. RAFCO-Frame only writes the model; its figures are shown for comparison.');
+    const t = $('[data-so-text]', g.box); if (t) t.textContent = L('راجع بيانات المبنى تحت ودوس الزرار مرة واحدة: STAAD بيصمّم المبنى ويختار أخف قطاعات ناجحة، وبيطلّع الموديل النهائي. RAFCO-Frame بيكتب الموديل بس، وأرقامه بتظهر للمقارنة. لو فيه موديل جاهز بنفس البيانات، بيروح لـ STAAD على طول.', 'Check the building data below and press once: STAAD designs the building, chooses the lightest sections that pass and gives the final model. RAFCO-Frame only writes the model; its figures are shown for comparison. A model that is already there for the same data goes straight to STAAD.');
   }; }
 
 // ---------- in Design, RAFCO-Frame's own drawings, pictures and old calculation note are not made, shown or filed ----------
@@ -162,7 +162,7 @@ function syQuiet(root, st) {
 const syOwn = root => !!root?._ctx?.design && !['free', 'mezz'].includes(root.dataset.mode);
 { const base = rfExtraOpt; rfExtraOpt = function (box) { const o = base(box), root = box?.closest?.('.rf'); if (!syOwn(root)) return o;
     return { ...o, drawings: false, calcnote: !stDesigns(root._so?.st), model3d: false, ifc: false, shop: false, ...(rfHas('0.9.12') ? { staad: true } : {}), ...(rfHas('1.0.8') ? { staad_code: '2016' } : {}) }; }; }   // calcnote: only where this run can be the last one, for RAFCO-Frame's part of the note
-{ const base = rfForm; rfForm = function (box, ctx, R, ro) { base(box, ctx, R, ro); if (syOwn(box.closest('.rf'))) for (const id of ['dw', 'cn', 'm3', 'std', 'ifc', 'shop']) { const l = $('#rf-' + id, box)?.closest('label'); if (l) l.style.display = 'none'; } }; }
+{ const base = rfForm; rfForm = function (box, ctx, R, ro) { base(box, ctx, R, ro); if (syOwn(box.closest('.rf'))) for (const id of ['dw', 'cn', 'm3', 'std', 'ifc', 'shop']) { const l = $('#rf-' + id, box)?.closest('label'); if (l) l.style.display = 'none'; } if (syOwn(box.closest('.rf'))) $$('.panel > .efs', box).forEach(e => { if (!e.children.length) e.parentElement.style.display = 'none'; }); }; }   // the engine's own section for its drawings has no box here
 { const base = rfResult; rfResult = function (root, ctx, j) { base(root, ctx, j); if (!syOwn(root)) return;
     const all = j.result.files.filter(f => f.kind !== 'results').concat(j.result.files.filter(f => f.kind === 'results')), out = $('#rf-out', root), panel = $('[data-rfd]', out)?.closest('.panel'); if (!panel) return;
     for (const a of $$('[data-rfd]', panel)) if (all[Number(a.dataset.rfd)]?.kind !== 'staad') { const tr = a.closest('tr'), c = $('[data-rfs]', tr); if (c) c.checked = false; tr.remove(); }

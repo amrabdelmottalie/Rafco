@@ -113,12 +113,14 @@ function journalLines(D, sale) {
       : [{ ...base, account_id: partnerAcc(D.partner_id, '201100'), label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: cash, label: D.ref || 'Payment', debit: 0, credit: amt }]; }
   const refund = t.endsWith('refund'), out = [], sgn = (refund ? -1 : 1) * (sale ? 1 : -1);   // +1: credit income / debit receivable
   const put = (acc, label, amt, cc) => { if (!amt) return; const v = amt * sgn; out.push({ ...base, account_id: acc, label, debit: v < 0 ? -v : 0, credit: v > 0 ? v : 0, ...(cc ? { cost_center: cc } : {}) }); };
-  D.lines.forEach(l => put(l.account_id, l.label || '', nz(l.qty) * nz(l.price), l.cost_center));
-  const tax = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * nz(l.tax) / 100, 0);
+  // every figure in halalas, rounded line by line the same way as the totals of the document
+  const amt = l => hal(nz(l.qty) * nz(l.price));
+  D.lines.forEach(l => put(l.account_id, l.label || '', amt(l), l.cost_center));
+  const tax = D.amount_tax != null ? hal(D.amount_tax) : hal(D.lines.reduce((a, l) => a + hal(amt(l) * nz(l.tax) / 100), 0));
   if (tax) put(A(sale ? '201300' : '104400'), 'VAT 15%', tax);
-  const tot = D.lines.reduce((a, l) => a + nz(l.qty) * nz(l.price) * (1 + nz(l.tax) / 100), 0);
-  const ret = sale && t === 'out_invoice' ? nz(D.retention) : 0, adv = sale && t === 'out_invoice' ? nz(D.advance) : 0;
-  put(partnerAcc(D.partner_id, sale ? '102100' : '201100'), D.ref || D.name || '', -(tot - ret - adv));
+  const tot = hal(D.lines.reduce((a, l) => a + amt(l), 0) + tax);
+  const cust = ['out_invoice', 'out_refund'].includes(t), ret = cust ? hal(D.retention) : 0, adv = cust ? hal(D.advance) : 0;   // a credit note gives the deductions of its invoice back
+  put(partnerAcc(D.partner_id, sale ? '102100' : '201100'), D.ref || D.name || '', -hal(tot - ret - adv));
   if (ret) put(A('102200'), L('ضمان أعمال محتجز', 'Retention'), -ret);
   if (adv) put(A('201200'), L('خصم دفعات مقدمة', 'Advance deduction'), -adv);
   return out;
@@ -312,7 +314,7 @@ async function pageSubcon() {
     try { if (x.status === 'proc') { await S.sb.from('subcon_payments').update({ status: 'ceo', proc_by_name: myName(), proc_at: new Date().toISOString() }).eq('id', x.id); await notify(['ceo'], `💰 ${x.project_no}: ${L('دفعة مقاول باطن مستنية اعتمادك', 'sub-contractor payment waiting for you')} ${money(x.amount)}`, { project_no: x.project_no, kind: 'subcon_pay' }); }
       else { await accLoad(); const { data: po } = await S.sb.from('v_pos').select('*').eq('id', x.po_id).single(); await reloadSuppliers(); const sup = (S.suppliers || []).find(s => s.id === po.supplier_id) || {};
         let pt = ACC.partners.find(p => p.supplier_id === po.supplier_id); if (!pt) { const { data, error } = await S.sb.from('acc_partners').insert({ name: po.supplier_name || 'Sub-contractor', kind: 'vendor', supplier_id: po.supplier_id, vat_no: sup.vat_no || null }).select().single(); if (error) throw error; ACC.partners.push(data); pt = data; }
-        const vat = nz(po.vat_pct ?? 15), u = Math.round(nz(x.amount) / (1 + vat / 100) * 100) / 100, D = { move_type: 'in_invoice', partner_id: pt.id, project_no: x.project_no, ref: `${po.po_no} — ${x.term_text || 'Sub-contractor'}`, move_date: today(), lines: [{ label: `${po.po_no} — ${x.term_text || ''}`, account_id: (accBy('501000') || {}).id, qty: 1, price: u, tax: vat }] };
+        const vat = nz(po.vat_pct ?? 15), u = Math.round(nz(x.amount) / (1 + vat / 100) * 100) / 100, D = { move_type: 'in_invoice', partner_id: pt.id, project_no: x.project_no, ref: `${po.po_no} — ${x.term_text || 'Sub-contractor'}`, move_date: today(), lines: [{ label: `${po.po_no} — ${x.term_text || ''}`, account_id: (accBy('501000') || {}).id, qty: 1, price: u, tax: vat }], amount_tax: Math.round((nz(x.amount) - u) * 100) / 100 };
         const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
         const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.move_date, partner_id: pt.id, project_no: x.project_no, ref: D.ref, lines: D.lines, amount_untaxed: u, amount_tax: Math.round((nz(x.amount) - u) * 100) / 100, amount_total: nz(x.amount), attachment: x.file_path, po_id: po.id, state: 'posted' }, journalLines(D, false).map(l => ({ ...l, line_date: D.move_date })));
         await S.sb.from('subcon_payments').update({ status: 'approved', ceo_by_name: myName(), ceo_at: new Date().toISOString(), move_id: mv.id }).eq('id', x.id);

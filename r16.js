@@ -163,37 +163,62 @@ function coaPrint() {
 }
 
 // ---------- general ledger (its own page) ----------
+// nothing is shown until an account is searched by its name or number; the columns are the user's choice, kept on his computer
+const GL_COLS = () => [['n', L('مسلسل', 'Serial'), 0], ['line_date', L('التاريخ', 'Date'), 1], ['doc', L('رقم القيد', 'Entry no.'), 1], ['typ', L('النوع', 'Type'), 0], ['ac', L('الحساب', 'Account'), 1], ['label', L('البيان', 'Label'), 1], ['ctr', L('الحساب المقابل', 'Counter account'), 0],
+  ['cc', L('مركز التكلفة', 'Cost centre'), 1], ['pn', L('الشريك', 'Partner'), 0], ['project_no', L('المشروع', 'Project'), 0], ['debit', L('مدين', 'Debit'), 2], ['credit', L('دائن', 'Credit'), 2], ['run', L('الرصيد', 'Balance'), 2]];   // 2: always there
+const glKey = () => 'gl_cols_' + (S.user?.id || '');
+const glOn = () => { let v = null; try { v = JSON.parse(localStorage.getItem(glKey()) || 'null'); } catch (e) { /* */ } return new Set(GL_COLS().filter(c => c[2] === 2 || (v ? v.includes(c[0]) : c[2])).map(c => c[0])); };
 async function pageGL() {
   await accLoad();
-  const f0 = S._glF || today().slice(0, 4) + '-01-01', t0 = S._glT || today();
-  $('#page').innerHTML = `<div class="page-head"><h1>${L('الأستاذ العام', 'General ledger')}</h1><div class="grow"></div><button class="btn ghost" id="gl-pdf">🖨 PDF</button></div>
-    <div class="filters"><div style="min-width:320px"><label>${L('الحساب (الرئيسي بيجيب كل اللي تحته)', 'Account (a group brings all below it)')}</label><select id="gl-a"><option value="">${L('كل الحسابات', 'All accounts')}</option>${coaOpts(S._glAcc || '', true)}</select></div>
+  const pre = ACC.accs.find(a => a.id === Number(S._glAcc)) || null; S._glAcc = null;   // an account sent from another screen opens once
+  const cen = await ccCentres().catch(() => []), f0 = S._glF || today().slice(0, 4) + '-01-01', t0 = S._glT || today();
+  $('#page').innerHTML = `<div class="page-head"><h1>${L('الأستاذ العام', 'General ledger')}</h1><div class="grow"></div><button class="btn ghost" id="gl-cb">☰ ${L('الأعمدة', 'Columns')}</button><button class="btn ghost" id="gl-pdf">🖨 PDF</button></div>
+    <div class="card" id="gl-cols" style="display:none">${GL_COLS().filter(c => c[2] !== 2).map(c => `<label style="display:inline-flex;gap:6px;align-items:center;margin-inline-end:16px"><input type="checkbox" style="width:auto" data-gc="${c[0]}" ${glOn().has(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</div>
+    <div class="filters"><div style="min-width:320px"><label>${L('الحساب: اكتب الاسم أو الرقم (الرئيسي بيجيب كل اللي تحته)', 'Account: type its name or number (a group brings all below it)')}</label><input type="search" id="gl-q" autocomplete="off"><div id="gl-hits"></div></div>
       <div><label>${L('من', 'From')}</label><input type="date" id="gl-f" value="${f0}"></div><div><label>${L('إلى', 'To')}</label><input type="date" id="gl-t" value="${t0}"></div>
       <div><label>${L('المشروع', 'Project')}</label><select id="gl-p">${projOptions('')}</select></div>
-      <div><label>${L('الشريك', 'Partner')}</label><select id="gl-pt"><option value="">${L('الكل', 'All')}</option>${ACC.partners.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div></div>
+      <div><label>${L('الشريك', 'Partner')}</label><select id="gl-pt"><option value="">${L('الكل', 'All')}</option>${ACC.partners.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>&nbsp;</label><button class="btn ghost" id="gl-all">${L('كل الحسابات', 'All accounts')}</button></div></div>
     <div class="kpis" id="gl-k"></div><div id="gl-g"></div>`;
-  let last = { rows: [], open: 0, acc: null };
+  let last = null, pick, seq = 0;   // pick: undefined = nothing searched yet, null = all accounts
+  const ccTxt = l => { const c = String(l.cost_center || ''); if (c) { const k = c.replace(/^dept:/, ''), x = cen.find(y => y.code === k); return x ? `${x.code} ${ccName(x)}` : k; } return l.project_no ? `${l.project_no} ${pname(l.project_no) || ''}`.trim() : ''; };
+  // the other side of each entry: the accounts on the opposite side of the line
+  const counters = async rows => { const ids = [...new Set(rows.map(r => r.move_id))].filter(Boolean), by = {};
+    for (let i = 0; i < ids.length; i += 100) (await fetchAll(() => S.sb.from('acc_lines').select('id,move_id,account_id,debit,credit').in('move_id', ids.slice(i, i + 100)).order('id'))).forEach(l => (by[l.move_id] = by[l.move_id] || []).push(l));
+    rows.forEach(r => { const o = [...new Set((by[r.move_id] || []).filter(l => l.account_id !== r.account_id && (nz(r.debit) ? nz(l.credit) : nz(l.debit)) > 0).map(l => l.account_id))].map(id => ACC.accs.find(a => a.id === id)).filter(Boolean);
+      r.ctr = o.slice(0, 3).map(a => `${a.code} ${coaName(a)}`).join(' + ') + (o.length > 3 ? ` +${o.length - 3}` : ''); }); };
+  const cols = acc => { const on = glOn(); return GL_COLS().filter(c => on.has(c[0]) && (c[0] !== 'ac' || !acc || acc.is_group)); };
   const run = async () => {
-    S._glF = $('#gl-f').value; S._glT = $('#gl-t').value; S._glAcc = Number($('#gl-a').value) || null;
-    const pj = $('#gl-p').value, pt = Number($('#gl-pt').value) || 0, acc = ACC.accs.find(a => a.id === S._glAcc), ids = acc ? coaSubtree(acc.id) : null;
+    S._glF = $('#gl-f').value; S._glT = $('#gl-t').value; const me = ++seq;
+    if (pick === undefined) { last = null; $('#gl-k').innerHTML = ''; $('#gl-g').innerHTML = `<div class="empty">🔍 ${L('اكتب اسم الحساب أو رقمه عشان تظهر حركته ورصيده', 'Type an account name or number to see its entries and balance')}</div>`; return; }
+    const pj = $('#gl-p').value, pt = Number($('#gl-pt').value) || 0, acc = pick, ids = acc ? coaSubtree(acc.id) : null;
     const G = await accLedgerQ(ids, S._glF, S._glT, pj, pt), open = G.open; let run = open;
-    const rows = G.rows.map(l => { run += nz(l.debit) - nz(l.credit); const a = ACC.accs.find(x => x.id === l.account_id); const mv = { id: l.move_id, name: l.doc, ref: l.ref, move_type: l.move_type, state: l.state };
-      return { ...l, run, mv, doc: l.doc || '', typ: MT[l.move_type] || '', ac: a ? `${a.code} ${coaName(a)}` : '', pn: ACC.partners.find(p => p.id === l.partner_id)?.name || '' }; });
+    const rows = G.rows.map((l, i) => { run = hal(run + nz(l.debit) - nz(l.credit)); const a = ACC.accs.find(x => x.id === l.account_id);
+      return { ...l, n: i + 1, run, label: l.label || l.ref || '', doc: l.doc || '', typ: MT[l.move_type] || '', ac: a ? `${a.code} ${coaName(a)}` : '', cc: ccTxt(l), pn: ACC.partners.find(p => p.id === l.partner_id)?.name || '' }; });
+    if (glOn().has('ctr')) await counters(rows);
+    if (me !== seq || !$('#gl-g')) return;   // a newer search is on its way
     const d = rows.reduce((a, r) => a + nz(r.debit), 0), c = rows.reduce((a, r) => a + nz(r.credit), 0);
     last = { rows, open, acc, d, c, end: open + d - c };
     $('#gl-k').innerHTML = `<div class="kpi"><div class="v num">${money(open)}</div><div class="l">${L('رصيد أول المدة', 'Opening balance')}</div></div><div class="kpi"><div class="v num">${money(d)}</div><div class="l">${L('مدين', 'Debit')}</div></div>
       <div class="kpi"><div class="v num">${money(c)}</div><div class="l">${L('دائن', 'Credit')}</div></div><div class="kpi"><div class="v num">${money(open + d - c)}</div><div class="l">${L('الرصيد آخر المدة', 'Closing balance')}</div></div>`;
-    grid($('#gl-g'), { rows, footer: true, filters: true, onRow: r => r.move_id && S.sb.from('acc_moves').select('*').eq('id', r.move_id).single().then(({ data }) => data && editMove(data)), cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'doc', label: L('القيد', 'Entry') }, { key: 'typ', label: L('النوع', 'Type') },
-      ...(!acc || acc.is_group ? [{ key: 'ac', label: L('الحساب', 'Account') }] : []), { key: 'label', label: L('البيان', 'Label'), v: r => r.label || r.mv?.ref || '' }, { key: 'pn', label: L('الشريك', 'Partner') }, { key: 'project_no', label: L('المشروع', 'Project') },
-      { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }, { key: 'run', label: L('الرصيد', 'Balance'), num: true }] });
+    grid($('#gl-g'), { rows, footer: true, filters: true, onRow: r => r.move_id && S.sb.from('acc_moves').select('*').eq('id', r.move_id).single().then(({ data }) => data && editMove(data)),
+      cols: cols(acc).map(([key, label]) => ({ key, label, ...(['debit', 'credit'].includes(key) ? { num: true, sum: true } : ['run', 'n'].includes(key) ? { num: true } : {}) })) });
   };
-  ['gl-a', 'gl-f', 'gl-t', 'gl-p', 'gl-pt'].forEach(id => $('#' + id).onchange = () => run().catch(fail));
-  $('#gl-pdf').onclick = () => { const x = last; printDoc(`<h2 class="doc-t">GENERAL LEDGER — الأستاذ العام</h2><p><b>${x.acc ? esc(x.acc.code + ' — ' + coaName(x.acc)) : L('كل الحسابات', 'All accounts')}</b> — ${esc(S._glF)} → ${esc(S._glT)}</p>
-    <table class="qt"><thead><tr><th>Date</th><th>Entry</th>${!x.acc || x.acc.is_group ? '<th>Account</th>' : ''}<th>Label</th><th>Project</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody>
-    <tr><td colspan="${!x.acc || x.acc.is_group ? 7 : 6}"><b>${L('رصيد أول المدة', 'Opening balance')}</b></td><td class="r">${money(x.open)}</td></tr>
-    ${x.rows.map(r => `<tr><td>${esc(r.line_date)}</td><td>${esc(r.doc)}</td>${!x.acc || x.acc.is_group ? `<td>${esc(r.ac)}</td>` : ''}<td>${esc(r.label || r.mv?.ref || '')}</td><td>${esc(r.project_no || '')}</td><td class="r">${r.debit ? money(r.debit) : ''}</td><td class="r">${r.credit ? money(r.credit) : ''}</td><td class="r">${money(r.run)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr class="tot"><td colspan="${!x.acc || x.acc.is_group ? 5 : 4}" class="r">TOTAL</td><td class="r">${money(x.d || 0)}</td><td class="r">${money(x.c || 0)}</td><td class="r">${money(x.end || 0)}</td></tr></tfoot></table>`, `General ledger ${x.acc ? x.acc.code : 'all'} ${S._glF}_${S._glT}.pdf`); };
-  run().catch(fail);
+  const go1 = () => run().catch(fail);
+  accSearchBox($('#gl-q'), $('#gl-hits'), a => { pick = a; go1(); });
+  $('#gl-all').onclick = () => { pick = null; $('#gl-q').value = ''; $('#gl-hits').innerHTML = ''; go1(); };
+  $('#gl-q').addEventListener('input', () => { if (!$('#gl-q').value.trim()) { pick = undefined; go1(); } });
+  ['gl-f', 'gl-t', 'gl-p', 'gl-pt'].forEach(id => $('#' + id).onchange = go1);
+  $('#gl-cb').onclick = () => { const b = $('#gl-cols'); b.style.display = b.style.display === 'none' ? '' : 'none'; };
+  $$('[data-gc]').forEach(x => x.onchange = () => { try { localStorage.setItem(glKey(), JSON.stringify($$('[data-gc]').filter(y => y.checked).map(y => y.dataset.gc))); } catch (e) { /* */ } go1(); });
+  $('#gl-pdf').onclick = () => { const x = last; if (!x) return toast(L('اختار الحساب الأول', 'Pick an account first'), true); const C = cols(x.acc), num = k => ['debit', 'credit', 'run'].includes(k), lead = C.length - 3;
+    printDoc(`<h2 class="doc-t">GENERAL LEDGER — الأستاذ العام</h2><p><b>${x.acc ? esc(x.acc.code + ' — ' + coaName(x.acc)) : L('كل الحسابات', 'All accounts')}</b> — ${esc(S._glF)} → ${esc(S._glT)}</p>
+    <table class="qt"><thead><tr>${C.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>
+    <tr><td colspan="${C.length - 1}"><b>${L('رصيد أول المدة', 'Opening balance')}</b></td><td class="r">${money(x.open)}</td></tr>
+    ${x.rows.map(r => `<tr>${C.map(([k]) => num(k) ? `<td class="r">${k === 'run' || r[k] ? money(r[k]) : ''}</td>` : `<td>${esc(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>
+    <tfoot><tr class="tot">${lead ? `<td colspan="${lead}" class="r">TOTAL</td>` : ''}<td class="r">${money(x.d || 0)}</td><td class="r">${money(x.c || 0)}</td><td class="r">${money(x.end || 0)}</td></tr></tfoot></table>`, `General ledger ${x.acc ? x.acc.code : 'all'} ${S._glF}_${S._glT}.pdf`); };
+  if (pre) { $('#gl-q').value = `${pre.code} — ${coaName(pre)}`; pick = pre; }
+  go1();
 }
 
 // account ledger from anywhere now opens the general ledger on that account

@@ -6,6 +6,9 @@
 'use strict';
 
 const ST_LIM = { bf: [125, 1000], tf: [4, 50], tw: [4, 25] };          // plate limits confirmed 2026-12-22, same list as the STAAD tool
+// a request that got no answer: Chrome, Firefox and Safari each say it in their own words
+const stNet = e => /Failed to fetch|Load failed|NetworkError|network request failed|network connection was lost|ERR_INTERNET|ERR_NETWORK/i.test(String(e?.message || e || ''));
+const stWords = e => (stNet(e) ? errText(e) : e.message);
 const ST_ALIVE = 3 * 60000, ST_POLL = 5000;
 // has the form changed since the job? A field the job did not have counts only when it is not at its default (a newer engine adds fields); price rates do not change the model
 // The mezzanine and attachments tables are text on the form and a list in the job (rf75Lists2Arr): both are compared as lists
@@ -206,6 +209,14 @@ async function stShowLoose(box, row) {
   } catch (e) { if (el.isConnected) el.innerHTML = `<div class="muted">${L('قايمة الشكالات ما اتفتحتش، والسبب في ملاحظات المراجعة', 'The list of struts could not be opened; the reason is in the review notes')}: ${esc(e.message || e)}</div>`; }
 }
 // From RAFCO-Frame 1.0.9 a limit comes with a key in place of a name, and the station names no frame for it
+// frame kinds of this design that came without a rafter or a sway limit. A limit with no frame name covers every frame (RAFCO-Frame 1.0.9). Only a warning: it never holds the request
+const stLimitGaps = d => {
+  const L0 = Array.isArray(d?.limits) ? d.limits : []; if (!L0.length) return [];
+  const kinds = part => [...new Set((Array.isArray(d.groups) ? d.groups : []).filter(g => g?.part === part).map(g => String(g.id ?? '').split('-').filter(x => !/^(\d+|raf|col[HL]?|[rc]\d+)$/i.test(x)).join('-')).filter(Boolean))];
+  const gap = (part, items, name) => { const has = L0.filter(l => items.includes(l?.item)); if (has.some(l => !l.frame)) return null; const all = kinds(part), miss = all.filter(k => !has.some(l => l.frame === k)); return miss.length ? { name, frames: miss.length === all.length ? [] : miss } : has.length || all.length ? null : { name, frames: [] }; };
+  return [gap('rafter', ['rafter_deflection'], L('ترخيم الرافتر', 'rafter deflection')), gap('column', ['eave_drift', 'crane_sway'], L('الحركة الجانبية', 'side sway'))].filter(Boolean);
+};
+const stGapHtml = d => { const g = stLimitGaps(d); return g.length ? `<div class="msg wait" id="st-lim">${L('RAFCO-Frame ما بعتش كل الحدود مع التصميم ده، فـ STAAD مش هيفحص:', 'RAFCO-Frame did not give every limit with this design, so STAAD will not check:')}<br>${g.map(x => `• ${esc(x.name)}: ${esc(x.frames.length ? x.frames.map(k => syKind(k) || k).join(L('، ', ', ')) : L('كل الفريمات', 'all frames'))}`).join('<br>')}<br>${L('ده تنبيه بس، والطلب بيتبعت عادي.', 'This is only a warning; the request can still be sent.')}</div>` : ''; };
 const ST_ITEM = { eave_drift: L('حركة جانبية عند الـ eave', 'Eave side sway'), crane_sway: L('حركة جانبية عند قضيب الونش', 'Side sway at the crane rail'), rafter_deflection: L('ترخيم الرافتر الرأسي', 'Rafter vertical deflection') };
 const stItem = x => ST_ITEM[x.item] || String(x.item ?? '—').replace(/_/g, ' '), stFrame = x => ST_KIND[x.frame] || x.frame || '';
 const stSvc = (a, t) => (a.length ? `<div class="msg err"><b>${t}</b><ul style="margin:4px 0 0">${a.map(x => `<li>${esc([stFrame(x), stItem(x)].filter(Boolean).join(' · '))} · <span class="ltr">GL ${esc(x.gl)}: <b>${esc(x.staad)} mm</b> > ${esc(x.limit)} mm</span></li>`).join('')}</ul></div>` : '');
@@ -234,7 +245,7 @@ function stResultHtml(row, can) {
 
 async function stPanel(box, root, ctx, j) {
   const models = stModels(j), std = models.length === 1 ? models[0] : null, est = ctx.est(), can = !!ctx.ed;
-  let row, st, ap, notes; try { [row, st, ap, notes] = await Promise.all([stLast(ctx), stStation(), stApproval(), st3Notes(est.id)]); } catch (e) { box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')}</h4><div class="msg err">${esc(e.message)}</div></div>`; return; }
+  let row, st, ap, notes; try { [row, st, ap, notes] = await Promise.all([stLast(ctx), stStation(), stApproval(), st3Notes(est.id)]); } catch (e) { if (stNet(e)) throw e; box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')}</h4><div class="msg err">${esc(e.message)}</div></div>`; return; }   // no connection: design_connection.js keeps the card and tries again
   let design = null, unread = ''; if (std && can) try { design = await stDesign(j, std); } catch (e) { unread = e.message; }
   if (!document.body.contains(box)) return;
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
@@ -280,7 +291,8 @@ async function stPanel(box, root, ctx, j) {
   if (see || std) b.push(`<button class="btn ghost" id="st-nt">💬 ${L('الملاحظات', 'Notes')}${open ? ` (${open})` : ''}</button>`);
   if (cur3) b.push(`<button class="btn ghost" id="st-3c">🧊 ${L('شوف موديل التصميم الحالي 3D', 'See the current design model in 3D')}</button>`);
   if (can && live && row.status === 'queued') b.push(`<button class="btn ghost" id="st-x">${L('إلغاء الطلب', 'Cancel the request')}</button>`);
-  if (b.some(x => x.includes('id="st-go"'))) h += unread ? `<div class="msg err" id="st-lim">${esc(unread)}</div>` : design?.limits?.length ? '' : `<div class="msg wait" id="st-lim">${L('RAFCO-Frame ما طلعش حدود الترخيم والحركة مع التصميم ده. STAAD هيفحص المقاومة بس، ومش هيفحص الترخيم.', 'RAFCO-Frame gave no deflection and sway limits with this design. STAAD will check strength, but not deflection.')}</div>`;
+  if (b.some(x => x.includes('id="st-go"'))) h += unread ? `<div class="msg err" id="st-lim">${esc(unread)}</div>` : design?.limits?.length ? stGapHtml(design) : `<div class="msg wait" id="st-lim">${L('RAFCO-Frame ما طلعش حدود الترخيم والحركة مع التصميم ده. STAAD هيفحص المقاومة بس، ومش هيفحص الترخيم.', 'RAFCO-Frame gave no deflection and sway limits with this design. STAAD will check strength, but not deflection.')}</div>`;
+  else if (live) h += stGapHtml(row.design);   // one press sends by itself, so the same warning stays while STAAD works
   box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')} <span class="pill ${st?.on ? 'in' : 'gray'}" style="float:inline-end">${station}</span></h4>${h}${b.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${b.join('')}</div>` : ''}</div>`;
 
   const again = () => stPanel(box, root, ctx, j), act = (id, fn) => { const x = $(id, box); if (x) x.onclick = async () => { try { await fn(); } catch (e) { fail(e); } }; };

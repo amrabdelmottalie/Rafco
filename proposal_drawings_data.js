@@ -233,6 +233,7 @@ function pdDesign(job, info) {
         ...(d ? { bracket: { section: cs.desc, h: +d[3], h_end: +d[3] } } : {}), runway: { top_flange: top, web: [+rw[2], +rw[3]], web_basis: 'clear', bottom_flange: bot } }); });
   }
 
+  const strut = pdStruts(s, panelX, profile);
   const floor = pdMezz(s, f, { mainX, y, gl, W, isNew, grids: xs.map(x => ({ name: gx(x), x })) });
   if (floor && floor.why) return { why: floor.why };
   const ag = { y, gl, W, sp: pdMm(pdNum(f, 'purlin_sp')), gsp, frames, roof, sides }, canopy = !att.length ? null : isNew ? pdAttach(s, att, ag) : pdCanopy(s, can, ag); if (canopy && canopy.why) return { why: canopy.why };
@@ -250,9 +251,9 @@ function pdDesign(job, info) {
       limits: { sway: 'H/' + pdNum(f, 'drift'), rafter: 'L/' + pdNum(f, 'defl_roof') + ' (live), L/' + pdNum(f, 'defl_wind') + ' (wind)' } },
     geometry: { long_grids: gl.map((name, i) => ({ name, y: y[i] })), cross_grids: xs.map(x => ({ name: gx(x), x })), frame_grids: mainX.map(gx), length: y[nb], width: W, eave, ridge, slope: '1:' + Math.round(100 / sl) / 100, roof_profile: profile, valleys: [], block_wall_height: blk, openings: ops.length ? ops : null },
     frames,
-    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: null, ...(pf ? { portals: pf.portals } : {}) },
+    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: strut?.struts || null, ...(pf ? { portals: pf.portals } : {}) },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
-    cranes, connections: [], bases: [], reactions: null, weights: null, issues: pdIssues(s),
+    cranes, connections: [], bases: [], reactions: null, weights: null, issues: [...pdIssues(s), ...(strut?.issue ? [strut.issue] : [])],
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
   frames.forEach(F => { F.kind_ = kindAt(gl.indexOf(F.grids[0])); });
@@ -279,7 +280,7 @@ function pdShared(job, info) {
   if (parts.length) return no(`مباني بأعمدة مشتركة ومعاها ${parts.join(' + ')}`, `buildings with shared columns and ${parts.join(' + ')}`);
   if ((b.member_choice || []).some(m => m.type === 'hot') || (b.quantities || []).some(q => /hot rolled/i.test(q.section))) return { why: [PD_HOT] };
   return { check: d => { const G = d.geometry || {}, near = (x, y) => Math.abs(x - y) < 2, F = d.frames.find(f => f.rafters.length), n = (G.long_grids || []).length;
-    return near(G.width, g.span * 1000) && near(G.length, g.bays.reduce((x, y) => x + Number(y), 0) * 1000) && near(G.eave, g.eave * 1000) && n === g.bays.length + 1 && d.frames.reduce((k, f) => k + f.grids.length, 0) === n && F.columns.length === (b.spans || []).reduce((k, q) => k + 1 + (q.cols || []).length, 1) && d.secondary?.purlins?.lines === lines && pdRafterL(F).reduce((k, L) => k + pdToolLines(L, d.secondary.purlins).length, 0) === lines; }, issues: pdIssues({ ...b, warnings: res.summary.warnings }) };
+    return near(G.width, g.span * 1000) && near(G.length, g.bays.reduce((x, y) => x + Number(y), 0) * 1000) && near(G.eave, g.eave * 1000) && n === g.bays.length + 1 && d.frames.reduce((k, f) => k + f.grids.length, 0) === n && F.columns.length === (b.spans || []).reduce((k, q) => k + 1 + (q.cols || []).length, 1) && d.secondary?.purlins?.lines === lines && pdRafterL(F).reduce((k, L) => k + pdToolLines(L, d.secondary.purlins).length, 0) === lines; }, issues: [...pdIssues({ ...b, warnings: res.summary.warnings }), ...((b.quantities || []).some(q => /^Separate (roof|eave) struts/.test(q.item)) ? [PD_STRUTS] : [])] };
 }
 
 /** every sheet prints the grade of the built up members as the grade of all members, so the hot rolled grade stands beside it */
@@ -315,7 +316,13 @@ function pdCanopy(s, items, g) {
 }
 
 const pdBu = v => { const m = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(v)); return m && { kind: 'built_up', top: { b: +m[1], t: +m[2] }, bottom: { b: +m[1], t: +m[2] }, web_t: +m[4], depth: [+m[3]] }; };
+/** the open points of the result on top of those of the file. RAFCO-Frame's file has a ratio over 1.0 only as a warning, which the drawing program does not list as a blocker: it would not hold the client copy */
+function pdAddIssues(d, issues) {
+  d.issues = (d.issues || []).map(q => (issues.some(i => i.text === q.text) ? { ...q, severity: 'blocking', resolved_by: null, resolved_at: null } : q));
+  d.issues.push(...issues.filter(i => !d.issues.some(q => q.text === i.text)));
+}
 const pdIssue = (id, text) => ({ id, severity: 'blocking', ref: 'rafco-frame', text, found_by: 'source', resolved_by: null, resolved_at: null });
+const PD_STRUTS = pdIssue('ST-1', 'the separate roof and eave struts of the design are not on the drawings: their places are not certain');
 const PD_ATT_NAME = { canopy: 'CANOPY', parapet: 'PARAPET', fascia: 'FASCIA', leanto: 'LEAN-TO' }, PD_ATT_AR = { canopy: 'الكانوبي', parapet: 'الباراپت', fascia: 'الفاشيا', leanto: 'اللين تو' };
 
 /** canopies, parapets, fascias and lean-tos on the side walls, as RAFCO-Frame lays them out (attach.py, cad3d.py att_3d): the same steel at every grid line of the attachment.
@@ -454,6 +461,14 @@ function pdInterior(v, span, n) {
 }
 
 /** use ratios per frame title, one list per member in the order the engine writes them */
+/** pipe struts of their own beside the purlins and the eave purlins (RAFCO-Frame 1.0.10, only when the purlins are not enough). The result gives their number, not their places: a line at every bracing point between the walls, two at the ridge */
+function pdStruts(s, panels, profile) {
+  const q = t => (s.quantities || []).find(v => String(v.item).startsWith(t)), R = q('Separate roof struts'), E = q('Separate eave struts'); if (!R && !E) return null;
+  const n = v => parseInt((v || {}).qty, 10), ridge = profile.length > 2 ? profile[1][0] : null, inner = (panels || []).slice(1, -1), two = ridge != null && inner.some(x => Math.abs(x - ridge) < 1);
+  if ((R && n(R) !== inner.length + (two ? 1 : 0)) || (E && n(E) !== 2)) return { issue: PD_STRUTS };
+  const W = profile[profile.length - 1][0], note = [R ? 'pipes beside the purlins' + (two ? ', 2 at the ridge' : '') : '', E ? (R ? `eave struts ${E.section}` : 'pipes beside the eave purlins') : ''].filter(Boolean).join(', ');
+  return { struts: { x: [...(E ? [0] : []), ...(R ? inner : []), ...(E ? [W] : [])], section: pdText((R || E).section), note, ratio: null, ratio_source: null } };
+}
 function pdRatios(members) {
   const out = {}; for (const m of members || []) { const F = out[m.frame] = out[m.frame] || new Map(); if (!F.has(m.member)) F.set(m.member, []); F.get(m.member).push(m.uc); }
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v.values()]]));
@@ -494,7 +509,7 @@ function pdFromFile(file, own, info) {
     // a file with its bracket at another level is not used
     if ((d.cranes || []).some(c => own.cranes.length && c.seat_level != null && Math.abs(c.seat_level - own.cranes[0].seat_level) > 6)) throw new Error('design_data: crane level');
     if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
-    d.issues = [...(d.issues || []), ...own.issues.filter(i => !(d.issues || []).some(q => q.text === i.text))];
+    pdAddIssues(d, own.issues);
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }
@@ -502,6 +517,7 @@ function pdFromFile(file, own, info) {
   }
   for (const F of d.frames) { const m = (own?.frames || []).find(q => q.grids.join() === F.grids.join()), n = m && /\([^()]* \/ [^()]*\)$/.exec(m.title); if (n && !F.title.includes(n[0])) F.title += ' ' + n[0]; }
   if (own?.materials?.hot_rolled && d.materials) pdHotGrade(d.materials, d.materials.hot_rolled || own.materials.hot_rolled);
+  if (own?.bracing?.struts && d.bracing && !d.bracing.struts) d.bracing.struts = own.bracing.struts;
   if (own?.attachments) pdFileAttach(d, own);
   if (own?.bracing?.portals) { const have = d.bracing?.portals || [];
     if (have.length && have.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0) !== own.bracing.portals.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0)) throw new Error('design_data: portal frames');

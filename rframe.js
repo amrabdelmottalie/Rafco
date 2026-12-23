@@ -82,10 +82,13 @@ function rfForm(box, ctx, R, ro) {
 
 async function rfPoll(root, ctx, id) {
   const run = $('#rf-run', root), go = $('#rf-go', root); if (go) go.disabled = true;
-  $('#rf-out', root).innerHTML = '';
+  $('#rf-out', root).innerHTML = ''; let lost = 0;
   for (;;) {
     if (!document.body.contains(root)) return;
-    let j; try { j = await rfGet('/jobs/' + id); } catch (e) { run.innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; if (go) go.disabled = false; return; }
+    let j; try { j = await rfGet('/jobs/' + id); } catch (e) {
+      if (ctx.design && stNet(e) && ++lost <= 24) { run.innerHTML = `<div class="ai-box" data-rf-lost>${L('الاتصال قطع. RAFCO-Frame مكمل لوحده، والشاشة بتحاول تتصل تاني.', 'The connection dropped. RAFCO-Frame goes on by itself, and the screen is trying to connect again.')}</div>`; await new Promise(res => setTimeout(res, 5000)); continue; }   // two minutes; after that as before
+      run.innerHTML = `<div class="ai-box">${esc(ctx.design ? stWords(e) : e.message)}</div>`; if (go) go.disabled = false; return; }
+    lost = 0;
     run.innerHTML = `<div class="ai-box"><b>${j.status === 'queued' ? '⏳ ' + L('الطلب مستني دوره، والتصميم لسه ما بدأش', 'Waiting for its turn, the design has not started yet') : j.status === 'running' ? '⏳ ' + L('بيصمّم… (التصميم بياخد دقيقة أو اتنين، والرسومات والكالكوليشن نوت دقيقة كمان)', 'Designing… (design takes a minute or two, drawings and the calc note another minute)') : j.status === 'error' ? '⚠ ' + esc(j.error) : '✓ ' + L('خلص', 'Done')}</b>
       <pre class="ltr" style="max-height:160px;overflow:auto;font-size:11px;margin:6px 0 0">${esc((j.log || []).slice(-12).join('\n'))}</pre></div>`;
     if (j.status === 'done') { if (go) go.disabled = false; run.innerHTML = ''; return rfResult(root, ctx, j); }

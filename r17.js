@@ -195,6 +195,7 @@ async function postVendorInvoice(p, v, lines, note) {
     lines: [{ label: `${p.po_no}${t ? ' — ' + fmt(t.pct, 2) + '% ' + (t.text || '') : ''}`, account_id: acc, qty: 1, price: Math.round(nz(v.amount) / (1 + vat / 100) * 1e6) / 1e6, tax: vat }] };
   const u = r2(D.lines[0].price), tx = r2(nz(v.amount) - u);
   const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toYMD();
+  D.amount_tax = tx;   // the tax left after the net, so the payable is exactly the supplier's figure
   const jl = journalLines(D, false);
   const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
   const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
