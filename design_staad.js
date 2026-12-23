@@ -104,10 +104,20 @@ async function stPut(pcode, name, blob) {
 const stModels = j => (j.result?.files || []).filter(x => x.kind === 'staad' && x.view !== '2d' && x.format !== 'json' && !/\.json$|STAAD 2D FRAMES(?!.*STAAD 3D)/i.test(x.name || ''));
 // design.json of the one building that is sent. RAFCO-Frame returns a list with one entry for each building, and the station reads one entry
 const stDesignJson = (j, f) => { const d = [j.result?.design_json || []].flat(); return d.length === 1 && (!d[0].std_file || d[0].std_file === f.name) ? d[0] : null; };
+// RAFCO-Frame on the engineer's own PC (seen with 1.0.9.1) can leave design_json out of its answer and give the same data only as the file "<model> - design.json"
+const ST_DESIGN = new Map();
+async function stDesign(j, f) {
+  const d = stDesignJson(j, f); if (d) return d;
+  const key = j.id + '|' + f.name; if (ST_DESIGN.has(key)) return ST_DESIGN.get(key);
+  const x = (j.result?.files || []).filter(y => y.name === f.name.replace(/\.std$/i, '') + ' - design.json'); if (x.length !== 1) return null;
+  let o; try { o = [JSON.parse(await (x[0].path ? (await getBlob(x[0].path)).blob : await rfBlob(j.id, x[0].name)).text())].flat(); }
+  catch (e) { throw new Error(L('ملف حدود الترخيم (design.json) بتاع التصميم ده ما اتقراش، فما اتبعتش حاجة لـ STAAD. جرّب تاني، أو صمّم تاني.', 'The deflection limits file (design.json) of this design could not be read, so nothing was sent to STAAD. Try again, or design again.')); }
+  const one = o.length === 1 && Array.isArray(o[0]?.limits) && (!o[0].std_file || o[0].std_file === f.name) ? o[0] : null; ST_DESIGN.set(key, one); return one;
+}
 
 async function stSend(ctx, j, kind, parent) {
   const est = ctx.est(), [f, more] = stModels(j); if (!f || more) throw new Error(ST_ONE);
-  const design = stDesignJson(j, f), st = await stStation(); if (stNeedsRail(design) && !st?.rail) throw new Error(stRailText(st));
+  const design = await stDesign(j, f), st = await stStation(); if (stNeedsRail(design) && !st?.rail) throw new Error(stRailText(st));
   if (!st) throw new Error(L('محطة STAAD لسه ما اتوصلتش، فما اتبعتش حاجة', 'No STAAD station is connected yet, so nothing was sent'));   // the first request a new station takes must be its trial building, not one that was left waiting
   const blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
   const path = await stPut(ctx.r.pcode, f.name, blob);
@@ -189,12 +199,13 @@ function stResultHtml(row, can) {
         <td>${stRow(p.old)}</td><td><b>${stRow(p.new)}</b>${p.verified || r.demo ? '' : `<br><span class="pill ret">${L('STAAD ما أكدهاش', 'Not confirmed by STAAD')}</span>`}</td><td class="ltr">${n3(p.ratio_before)} → <b>${n3(p.ratio_after)}</b></td><td class="num ltr">${nz(p.delta_kg) > 0 ? '+' : ''}${fmt(p.delta_kg)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${ps.length && r.editor_problem ? `<div class="msg err"><b>${L('المقترحات دي كلها مع بعض مش هينفع ترجع لـ RAFCO-Frame', 'These proposals, all together, cannot go back to RAFCO-Frame')}</b><br><span class="ltr">${esc(r.editor_problem)}</span></div>` : ''}
     ${left.length ? `<div class="msg err">${L('أعضاء لسه من غير حل', 'Members still without a solution')}: <span class="ltr">${left.slice(0, 30).map(esc).join(', ')}</span></div>` : ''}
-    ${files.length ? `<h4 style="margin-top:12px">${L('ملفات STAAD', 'STAAD files')}</h4><ul>${files.map((f, i) => `<li><a class="link ltr" data-stf="${i}">⬇ ${esc(f)}</a></li>`).join('')}</ul>` : ''}`;
+    ${files.length ? `<h4 style="margin-top:12px">${L('ملفات STAAD', 'STAAD files')}</h4><ul>${files.map((f, i) => f === 'reactions.csv' ? '' : `<li><a class="link ltr" data-stf="${i}">⬇ ${esc(f)}</a></li>`).join('')}</ul>` : ''}`;
 }
 
 async function stPanel(box, root, ctx, j) {
   const models = stModels(j), std = models.length === 1 ? models[0] : null, est = ctx.est(), can = !!ctx.ed;
   let row, st, ap, notes; try { [row, st, ap, notes] = await Promise.all([stLast(ctx), stStation(), stApproval(), st3Notes(est.id)]); } catch (e) { box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')}</h4><div class="msg err">${esc(e.message)}</div></div>`; return; }
+  let design = null, unread = ''; if (std && can) try { design = await stDesign(j, std); } catch (e) { unread = e.message; }
   if (!document.body.contains(box)) return;
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
   const sent = row?.rf_applied_job && String(row.rf_job) === String(j.id) ? await stFrameState(row.rf_applied_job) : ''; if (!document.body.contains(box)) return;
@@ -206,7 +217,7 @@ async function stPanel(box, root, ctx, j) {
   const station = !st ? L('محطة STAAD لسه ما اتوصلتش', 'No STAAD station is connected yet') : st.on ? `${L('محطة STAAD شغالة', 'STAAD station is running')} (${esc(st.name)})` : `${L('محطة STAAD مقفولة، آخر ظهور', 'STAAD station is off, last seen')} ${esc(new Date(st.last_seen).toLocaleString())}`;
   const ready = can && mine && !changed && ['approved', 'partial'].includes(row.decision) && (row.accepted || []).length && (!row.rf_applied_job || sent === 'error' || sent === 'gone');   // approved, and not sent back yet or RAFCO-Frame failed on it
   const late = ready && !row.editor && !row.editor_problem && Date.now() - new Date(row.decided_at).getTime() > 10 * 60000;
-  const noRail = !!std && !live && !st?.rail && stNeedsRail(stDesignJson(j, std));   // the station would check the crane on the unsafe side
+  const noRail = !!std && !live && !st?.rail && stNeedsRail(design);   // the station would check the crane on the unsafe side
   let h = '';
   if (noRail) h += `<div class="msg err" id="st-rail">${esc(stRailText(st))}</div>`;
   if (!std) h += `<div class="msg wait">${models.length > 1 ? ST_ONE : ctx.est().inputs?._rframe?.mode === 'free' ? L('الموديل الحر (DXF) لسه مالوش ملف STAAD من RAFCO-Frame. التصميم شغال، وفحص STAAD هييجي بعد نسخة 1.0.9.', 'RAFCO-Frame makes no STAAD file for a free model (DXF) yet. Design works; the STAAD check comes after version 1.0.9.') : L('التصميم ده اتعمل من غير موديل STAAD. علّم على "اطلع موديل STAAD Pro" وصمّم تاني.', 'This design has no STAAD model. Tick "Make the STAAD.Pro model" and design again.')}</div>`;
@@ -238,6 +249,7 @@ async function stPanel(box, root, ctx, j) {
   if (see || std) b.push(`<button class="btn ghost" id="st-nt">💬 ${L('الملاحظات', 'Notes')}${open ? ` (${open})` : ''}</button>`);
   if (cur3) b.push(`<button class="btn ghost" id="st-3c">🧊 ${L('شوف موديل التصميم الحالي 3D', 'See the current design model in 3D')}</button>`);
   if (can && live && row.status === 'queued') b.push(`<button class="btn ghost" id="st-x">${L('إلغاء الطلب', 'Cancel the request')}</button>`);
+  if (b.some(x => x.includes('id="st-go"'))) h += unread ? `<div class="msg err" id="st-lim">${esc(unread)}</div>` : design?.limits?.length ? '' : `<div class="msg wait" id="st-lim">${L('RAFCO-Frame ما طلعش حدود الترخيم والحركة مع التصميم ده. STAAD هيفحص المقاومة بس، ومش هيفحص الترخيم.', 'RAFCO-Frame gave no deflection and sway limits with this design. STAAD will check strength, but not deflection.')}</div>`;
   box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')} <span class="pill ${st?.on ? 'in' : 'gray'}" style="float:inline-end">${station}</span></h4>${h}${b.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${b.join('')}</div>` : ''}</div>`;
 
   const again = () => stPanel(box, root, ctx, j), act = (id, fn) => { const x = $(id, box); if (x) x.onclick = async () => { try { await fn(); } catch (e) { fail(e); } }; };
