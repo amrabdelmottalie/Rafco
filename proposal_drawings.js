@@ -81,7 +81,7 @@ async function pdOrder(ctx, j, design) {
 async function pdPanel(root, ctx, j, design) {
   const out = $('#rf-out', root), my = ++PD.tick, live = () => my === PD.tick && document.body.contains(root) && $('#rf-out', root) === out;
   if (!$('#pd-box', out)) pdBox(out, `<div class="muted">…</div>`);
-  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select('id,options,status,attempts,error_code,error,error_items,result,created_at').eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
+  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select('id,options,status,attempts,error_code,error,error_items,result,created_at,hold,released_at,release_reason').eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
     return ['client', 'full'].map(s => (data || []).find(d => d.options?.set === s)); };
   let shown = false;
   const show = async () => {
@@ -91,10 +91,10 @@ async function pdPanel(root, ctx, j, design) {
       pdBox(out, `<div class="msg warn">⚠ ${L('الرسومات ما اتطلبتش', 'The drawings were not ordered')}: ${esc(e.message)}</div>${pdAgainBtn(ctx, design, true)}`), pdWire(root, ctx, j, design, []); return; }
     if (!live()) return;
     shown = true; const open = rows.some(pdOpen), queued = open && !rows.some(d => d?.status === 'running'), off = !pdFresh(pc?.last_seen);
-    pdBox(out, `${rows[0] || rows[1] ? `<table class="erows"><tbody>${rows.map((d, i) => `<tr><td><b>${esc(PD_SET[['client', 'full'][i]])}</b></td><td>${pdState(d)}</td></tr>`).join('')}</tbody></table>` : `<div class="muted">${L('لسه ما اتطلبتش رسومات للتصميم ده', 'No drawings were ordered for this design yet')}</div>`}
+    pdBox(out, `${rows[0] || rows[1] ? `<table class="erows"><tbody>${rows.map((d, i) => `<tr><td><b>${esc(PD_SET[['client', 'full'][i]])}</b></td><td>${pdState(d, rows[1])}</td></tr>`).join('')}</tbody></table>${pdHeld(rows[0], ctx)}` : `<div class="muted">${L('لسه ما اتطلبتش رسومات للتصميم ده', 'No drawings were ordered for this design yet')}</div>`}
       ${queued && busy ? `<div class="msg wait">${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني، وممكن تاخد ساعة أو اتنين. هتترسم لوحدها بعده.', 'Waiting its turn: the drawing PC is busy with other work, which can take an hour or two. It is drawn by itself after that.')} <span class="muted">${esc(busy)}</span></div>` : ''}
       ${open && off && !busy ? `<div class="msg wait">${L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
-      ${rows.some(pdDone) ? `<div class="muted" style="margin-top:4px">${L('الملفات اتحفظت في فولدر المشروع (estimation).', 'The files are in the project folder (estimation).')} ${pdDone(rows[0]) ? L('نسخة العميل بتتعلّم لوحدها مع الكوتيشن.', 'The client copy is ticked for the quotation by itself.') : L('نسخة العميل لسه ما اترسمتش: لو فيه نسخة عميل أقدم في الفولدر، فهي مش للتصميم ده.', 'The client copy is not drawn yet: an older client copy in the folder is not of this design.')}</div>` : ''}
+      ${rows.some(pdDone) ? `<div class="muted" style="margin-top:4px">${L('الملفات اتحفظت في فولدر المشروع (estimation).', 'The files are in the project folder (estimation).')} ${pdFree(rows[0]) ? L('نسخة العميل بتتعلّم لوحدها مع الكوتيشن.', 'The client copy is ticked for the quotation by itself.') : L('نسخة العميل بتاعة التصميم ده لسه مش في الفولدر: لو فيه نسخة عميل أقدم هناك، فهي مش للتصميم ده.', 'The client copy of this design is not in the folder yet: an older client copy there is not of this design.')}</div>` : ''}
       ${open ? (ctx.ed ? `<button class="btn ghost sm" id="pd-x" style="margin-top:6px">✕ ${L('إلغاء', 'Cancel')}</button>` : '') : pdAgainBtn(ctx, design, !rows[0] && !rows[1])}`);
     pdWire(root, ctx, j, design, rows);
     if (open) setTimeout(() => live() && show(), 4000);
@@ -134,19 +134,36 @@ function pdError(d) {
 }
 /** done, and by a drawing program that knows the two sets */
 const pdDone = d => d?.status === 'done' && d.result?.kind === 'proposal' && d.result?.set === d.options?.set;
-function pdState(d) {
+/** the client copy may go out: the check of the full set found nothing, or an engineer has read what it found */
+const pdFree = d => pdDone(d) && Array.isArray(d.hold) && (!d.hold.length || !!d.released_at);
+/** what the check of the drawing program found. The program does not stop at these, so the client copy waits for the engineer */
+function pdHeld(d, ctx) {
+  if (!pdDone(d) || !d.hold?.length) return '';
+  const list = `<ul class="ltr">${d.hold.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  if (d.released_at) return `<div class="msg warn" id="pd-held">⚠ ${L('نسخة العميل اتسمح بيها بعد مراجعة الملاحظات دي', 'The client copy was allowed after these points were reviewed')} (${esc(dtL(d.released_at))}):${list}${L('السبب', 'Reason')}: ${esc(d.release_reason || '')}</div>`;
+  const fails = d.hold.some(x => /ratio \d|fails/i.test(x));      // the server refuses these as well
+  return `<div class="msg err" id="pd-held"><b>⚠ ${L('نسخة العميل متوقفة. فحص الرسومات لقى:', 'The client copy is held. The check of the drawings found:')}</b>${list}
+    ${fails ? L('فيه قطاع أو وصلة مش مستحملة (نسبة أكبر من 1.00)، فنسخة العميل مش هتطلع. عدّل التصميم وارسم تاني.', 'A member or a connection fails (ratio over 1.00), so the client copy cannot go out. Change the design and draw again.') : L('افتح النسخة الكاملة وراجع النقط دي. لو فيه غلط، عدّل التصميم وارسم تاني. لو سليمة، اكتب السبب.', 'Open the full set and look at these points. If something is wrong, change the design and draw again. If it is right, write the reason.')}
+    ${L('السطور دي داخلية، ما تتبعتش للعميل.', 'These lines are internal: do not send them to the client.')}
+    ${ctx.ed && !fails ? `<div style="margin-top:6px"><input id="pd-why" maxlength="500" style="width:min(420px,100%)" placeholder="${L('ليه نسخة العميل تنفع تطلع؟', 'Why may the client copy go out?')}"> <button class="btn sm" id="pd-free" disabled>${L('اسمح بنسخة العميل', 'Allow the client copy')}</button></div>` : ''}</div>`;
+}
+function pdState(d, full) {
   if (!d) return '—';
   if (d.status === 'queued') return `⏳ ${d.attempts ? L('هيتحاول تاني', 'will be tried again') : L('في الطابور', 'waiting')}`;
   if (d.status === 'running') return `⏳ ${L('بيترسم…', 'drawing…')}`;
   if (d.status === 'cancelled') return L('اتلغى', 'cancelled');
   if (d.status === 'error') return pdError(d);
   if (!pdDone(d)) return `<span class="neg">⚠ ${L('برنامج الرسم على الجهاز نسخة قديمة، والملفات دي ما اتحفظتش. حدّثه وارسم تاني.', 'The drawing program on the PC is an old version, so these files were not saved. Update it and draw again.')}</span>`;
+  if (d.options.set === 'client' && !pdFree(d)) return d.hold?.length ? `<span class="neg">⚠ ${L('اترسمت، ومستنية مراجعة المهندس', 'drawn, waiting for the engineer')}</span>`
+    : pdOpen(full) ? `⏳ ${L('اترسمت، ومستنية فحص النسخة الكاملة', 'drawn, waiting for the check of the full set')}` : `<span class="neg">⚠ ${L('اترسمت، بس فحصها بييجي مع النسخة الكاملة اللي ما اترسمتش. ارسم تاني.', 'drawn, but its check comes with the full set, which was not drawn. Draw again.')}</span>`;
   const n = (d.result.sheets || []).length; return `✅ ${n} ${L('لوحة', 'sheets')} ${(d.result.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-pdf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('')}`;
 }
 function pdWire(root, ctx, j, design, rows) {
   const b = $('#pd-box', root); if (!b) return;
   const go = $('#pd-go', b); if (go) go.onclick = async () => { go.disabled = true; try { await pdOrder(ctx, j, design); } catch (e) { fail(e); } pdPanel(root, ctx, j, design); };
   const x = $('#pd-x', b); if (x) x.onclick = async () => { x.disabled = true; for (const d of rows) if (pdOpen(d)) { const { error } = await S.sb.rpc('draw_cancel_proposal', { p_id: d.id }); if (error) fail(error); } pdPanel(root, ctx, j, design); };
+  const why = $('#pd-why', b), free = $('#pd-free', b); if (why) why.oninput = () => { free.disabled = why.value.trim().length < 5; };
+  if (free) free.onclick = async () => { free.disabled = true; const { error } = await S.sb.rpc('draw_release_client', { p_id: rows[0].id, p_reason: why.value.trim() }); if (error) fail(error); pdPanel(root, ctx, j, design); };
   $$('[data-pdf]', b).forEach(a => a.onclick = async () => { const [id, kind] = a.dataset.pdf.split('|'), d = rows.find(q => q && String(q.id) === id), f = d.result.files.find(q => q.kind === kind);
     // the project folder knows the file under its final name, also after it moved to Drive
     try { const { data } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', d.id), row = (data || []).find(q => q.name.endsWith('.' + kind)); await downloadPath(row ? fileRef(row) : f.path, row ? row.name : f.name); } catch (e) { fail(e); } });
