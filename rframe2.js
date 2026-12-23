@@ -89,7 +89,7 @@ function rfVis(scope, get) {   // show only what applies
     drawB(); drawF(); vis();
     $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))], null, ro ? null : {
       fields: d => { let n = 0;
-        Object.entries(d.fields || {}).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); if (!i || v == null) return; const sv = String(v);
+        Object.entries(d.fields || {}).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); if (!i || v == null) return; const sv = rfTxt(v);
           if (i.tagName === 'SELECT' && ![...i.options].some(o => o.value === sv)) i.insertAdjacentHTML('beforeend', `<option>${esc(sv)}</option>`);
           if (i.value !== sv) { i.value = sv; n++; } });
         if (Array.isArray(d.buildings)) { blds.splice(0, blds.length, ...d.buildings.map(x => rfClean(x))); n++; drawB(); }

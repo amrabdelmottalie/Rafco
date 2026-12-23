@@ -33,6 +33,8 @@ async function rfTab(el, ctx) {
   if (R.summary) rfShowSaved(el, ctx, R);
 }
 
+// a saved table (mezzanine, attachments) is a list; in the form's box it is written as text
+const rfTxt = v => (Array.isArray(v) ? (v.length ? (v.some(x => x && typeof x === 'object') ? JSON.stringify(v) : v.join(', ')) : '') : v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
 function rfPrefill(ctx, R) {
   const r = ctx.r, est = ctx.est(), b = (ctx.blds || []).find(x => x.name === est.building) || {};
   const cell = a => ctx.eng.get('SUMMARY', a), n = v => { const x = Number(String(v ?? '').replace(/[^\d.]/g, '')); return isFinite(x) && x > 0 ? x : null; };
@@ -57,7 +59,7 @@ function rfForm(box, ctx, R, ro) {
   for (const f of RF_FIELDS) {
     if (f.section) { if (open) html += '</div></div>'; html += `<div class="panel"><h4>${esc(L(f.ar, f.en))}</h4><div class="efs">`; open = true; continue; }
     if (f.key === 'drawings') continue;
-    const v = F[f.key] ?? f.default ?? '', dis = ro ? 'disabled' : '';
+    const v = rfTxt(F[f.key] ?? f.default), dis = ro ? 'disabled' : '';
     const lab = `<label title="${esc(f.hint || '')}">${esc(L(f.ar, f.en))}${f.unit ? ` <span class="muted ltr">${esc(f.unit)}</span>` : ''}</label>`;
     if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); html += `<div class="ef">${lab}<select data-rf="${f.key}" ${dis}>${o.concat(o.includes(String(v)) ? [] : [String(v)]).map(x => `<option ${String(x) === String(v) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
     else html += `<div class="ef">${lab}<input data-rf="${f.key}" class="${f.kind === 'n' ? 'num' : 'ltr'}" value="${esc(v ?? '')}" placeholder="${esc(f.hint || '')}" ${dis}></div>`;

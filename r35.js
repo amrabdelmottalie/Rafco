@@ -356,7 +356,7 @@ function rf75Cards(res, R) {
 }
 function rf75Apply(root, ctx, vals) {
   const box = $('#rf-form', root); let n = 0;
-  Object.entries(vals).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); const sv = Array.isArray(v) ? v.join(', ') : String(v ?? '');
+  Object.entries(vals).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); const sv = rfTxt(v);
     if (!i) return; if (i.tagName === 'SELECT' && ![...i.options].some(o => o.value === sv)) i.insertAdjacentHTML('beforeend', `<option>${esc(sv)}</option>`);
     i.value = sv; i.dispatchEvent(new Event('change', { bubbles: true })); n++; });
   if (!n) return toast(L('الخانة دي مش موجودة في الفورم', 'That field is not in the form'), true);

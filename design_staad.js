@@ -8,7 +8,9 @@
 const ST_LIM = { bf: [125, 1000], tf: [4, 50], tw: [4, 25] };          // plate limits confirmed 2026-12-22, same list as the STAAD tool
 const ST_ALIVE = 3 * 60000, ST_POLL = 5000;
 // has the form changed since the job? A field the job did not have counts only when it is not at its default (a newer engine adds fields); price rates do not change the model
-const stChanged = (form, job) => { const v = x => String(x ?? '').trim(), geo = k => typeof (form[k] ?? job[k]) !== 'object'; return !!job && (Object.keys(job).filter(geo).some(k => k in form && v(form[k]) !== v(job[k])) || Object.keys(form).filter(geo).some(k => !(k in job) && v(form[k]) !== v(rfDef(k)?.default))); };
+// The mezzanine and attachments tables are text on the form and a list in the job (rf75Lists2Arr): both are compared as lists
+const stVal = x => { const a = Array.isArray(x) ? x : typeof x === 'string' ? rf75Parse(x) : null; return a ? (a.length ? stKey(a) : '') : String(x ?? '').trim(); };
+const stChanged = (form, job) => { const v = stVal, geo = k => { const x = form[k] ?? job[k]; return typeof x !== 'object' || Array.isArray(x); }; return !!job && (Object.keys(job).filter(geo).some(k => k in form && v(form[k]) !== v(job[k])) || Object.keys(form).filter(geo).some(k => !(k in job) && v(form[k]) !== v(rfDef(k)?.default))); };
 const stRow = s => `<bdi dir="ltr">${esc(`${(s?.outer_flange || []).join('×')} / ${s?.web} / ${(s?.inner_flange || []).join('×')}`)}</bdi>`;   // HTML: outer flange / web / inner flange, mm
 const stOver = a => (Array.isArray(a) ? a : []).filter(x => Number(x.staad) > Number(x.limit));   // deflection and sway over the limit
 const stMust = r => (r?.notes || []).filter(x => x.level === 'must' && x.id !== 'DEMO');
