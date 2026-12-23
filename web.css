@@ -40,3 +40,25 @@
   .mtabs { margin: 0 0 12px; overflow-x: auto; flex-wrap: nowrap; }
   .mtabs a { white-space: nowrap; }
 }
+/* 2.43.2: nothing is lost at the sides of a phone screen (the wide-table part is in web-shim.js) */
+#m-bar { display: none; }
+@media (max-width: 820px) {
+  /* a solid strip behind the menu button and the phone's clock, so neither covers the page. Under the pop-ups (50) */
+  #m-bar { display: block; position: fixed; top: 0; inset-inline: 0; height: calc(58px + env(safe-area-inset-top)); z-index: 45; background: var(--bg, #f4f6fa); border-bottom: 1px solid var(--line); }
+  #m-menu { z-index: 46; }
+  .modal-bg { padding-top: calc(14px + env(safe-area-inset-top)); padding-inline: 2vw; }
+  nav { visibility: hidden; transition: transform .2s, visibility .2s; } body.nav-open nav { visibility: visible; }
+  main#main { padding-bottom: calc(140px + env(safe-area-inset-bottom)) !important; }   /* the last lines can be moved above the floating buttons */
+  .panels { grid-template-columns: minmax(0, 1fr); }
+  .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .grid2 > *, .panels > *, .form-grid > * { min-width: 0; }
+  #page [style*="grid-template-columns:1fr 1fr"], #page [style*="minmax(380px"], .modal [style*="grid-template-columns:1fr 1fr"] { grid-template-columns: minmax(0, 1fr) !important; }
+  .steps { min-width: 0; max-width: 100%; } .step { flex-shrink: 0; white-space: nowrap; }
+  #page div:has(> input[type=file]) { flex-wrap: wrap; } input[type=file] { max-width: 100%; }
+  .filters > *, .filters select, .filters input { max-width: 100%; }
+  #page select, .modal select { max-width: 100%; }
+  table.m-wide { display: block; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table.m-wide::before, .tbl-wrap.m-more::before { content: "↔ اسحب الجدول يمين وشمال"; display: block; position: sticky; inset-inline: 0; width: max-content; max-width: 100%; direction: rtl; padding: 3px 8px; font-size: 11.5px; color: var(--muted); }
+  html[dir=ltr] table.m-wide::before, html[dir=ltr] .tbl-wrap.m-more::before { content: "↔ Swipe the table sideways"; direction: ltr; }
+}
+@media print { #m-bar { display: none !important; } table.m-wide { display: table !important; overflow: visible !important; } table.m-wide::before, .tbl-wrap.m-more::before { content: none !important; } }
