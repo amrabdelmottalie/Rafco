@@ -18,6 +18,13 @@ const pdMm = m => Math.round(Number(m) * 10000) / 10;
 /** grid letters: A … Z, AA, AB … */
 const pdLetter = i => (i >= 26 ? pdLetter(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
 
+/** the attachments of the form (a table, or text with one row per ";") hold nothing but canopies */
+function pdCanopyOnly(v) {
+  const t = pdText(v && typeof v === 'object' ? JSON.stringify(v) : v); if (!t) return true;
+  let rows; try { rows = JSON.parse(t); } catch (e) { rows = t.split(';').map(x => x.trim()).filter(Boolean).map(x => ({ type: x.split(/\s+/)[0] })); }
+  return Array.isArray(rows) && rows.every(x => /^(canopy|canopies|مظلة|كانوبي)$/i.test(pdText(x?.type)));
+}
+
 /** what the drawing tool cannot take, seen from the form alone: { ar, en } per reason */
 function pdUnsupported(fields, options) {
   const f = fields || {}, o = options || {}, out = [], no = (ar, en) => out.push({ ar, en });
@@ -25,12 +32,11 @@ function pdUnsupported(fields, options) {
   if (o.mezz) no('ميزانين كمبنى لوحده', 'mezzanine as its own building');
   if ((o.buildings || []).length) no('أكتر من مبنى في نفس التصميم', 'several buildings in one design');
   if (o.optimize || o.alternatives) no('تشغيلة مقارنة بدائل', 'a comparison run');
-  if (pdText(f.attachments)) no('إضافات على الحيطان (كانوبي / باراپت / لين تو)', 'wall attachments (canopy / parapet / lean-to)');
+  if (!pdCanopyOnly(f.attachments)) no('إضافات على الحيطان غير الكانوبي (باراپت / فاشيا / لين تو)', 'wall attachments other than a canopy (parapet / fascia / lean-to)');
   if (pdText(f.jack_cols)) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
   if (/^portal/i.test(pdText(f.wall_bracing))) no('تربيط Portal في الحيطة', 'portal wall bracing');
   if (/^post/i.test(pdText(f.endwall))) no('واجهة Post and beam', 'post and beam end wall');
   if (/^cap/i.test(pdText(f.int_col_top)) && pdText(f.int_cols)) no('عمود داخلي بـ Cap plate', 'interior column with a cap plate');
-  if (/^hot/i.test(pdText(f.member_type))) no('قطاعات Hot rolled', 'hot rolled frame members');
   if (Number(pdText(f.col_struts)) > 0) no('استرات على ارتفاع العمدان', 'struts along the column height');
   if (pdYes(f.crane) && /^separate/i.test(pdText(f.crane_support))) no('أعمدة كرين منفصلة', 'separate crane columns');
   return out;
@@ -105,13 +111,13 @@ function pdDesign(job, info) {
   const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
   if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
-  const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !(mz.length && /^att\d+$/.test(k)));      // att: the frames that carry the floor
+  const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], att = [].concat(s.attachments?.items || (Array.isArray(s.attachments) ? s.attachments : [])), can = att.filter(a => a.type === 'canopy'), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !((mz.length || att.length) && /^att\d+$/.test(k)));      // att: the frames that carry the floor or a canopy
   // from 1.0.10 the engine writes a drawing data file for every design; when it is missing the engine could not write it, and our own reading would hide that
   if (Array.isArray(res.files) && pdFrom(res.version, [1, 0, 10]) && !res.files.some(x => x.kind === 'design_data')) no('RAFCO-Frame ما طلعش ملف بيانات الرسم للمبنى ده، فمفيش رسومات كاد ليه', 'RAFCO-Frame gave no drawing data file for this building, so there are no CAD drawings for it');
   if (odd.length || s.jack) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
-  if (s.attachments && [].concat(s.attachments.items || s.attachments).length) no('إضافات على الحيطان', 'wall attachments');
+  if (att.length > can.length) no('إضافات على الحيطان غير الكانوبي', 'wall attachments other than a canopy');
+  if (s.attachments?.warnings?.length) no('إضافة على الحيطة RAFCO-Frame ما اخدهاش زي ما هي', 'RAFCO-Frame did not take a wall attachment as given');
   if (s.wall_bracing && s.wall_bracing.system && s.wall_bracing.system !== 'x') no('تربيط Portal في الحيطة', 'portal wall bracing');
-  if (kinds.some(k => Object.values(S.frames[k]).some(m => m.hot_rolled))) no('قطاعات Hot rolled', 'hot rolled frame members');
   if (s.crane_support && s.crane_support.system === 'separate') no('أعمدة كرين منفصلة', 'separate crane columns');
   const ew = (S.ewc || (s.ewc || {}).label || '').split('/').map(pdPlate);
   if ((g.ewc || []).length && (ew.length !== 3 || ew.some(p => !p))) no('قطاع عمود الواجهة مش مقروء', 'the end wall column section cannot be read');
@@ -154,7 +160,7 @@ function pdDesign(job, info) {
       flange_braces: null, weight_kg: null };
   };
   const kindAt = i => (S.line_kinds || {})[String(i + 1)] || (i === 0 || i === nb ? 'end' : 'interior'), at = k => gl.filter((_, i) => kindAt(i) === k);
-  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ...kinds.filter(k => /^att\d+$/.test(k)).map(k => [k, 'RIGID FRAME CARRYING THE MEZZANINE']), ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
+  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ...kinds.filter(k => /^att\d+$/.test(k)).map(k => [k, 'RIGID FRAME']), ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
   if (frames.some(F => F.rafters.some(r => !r.segments.length)) || frames.some(F => [...F.columns, ...F.rafters].some(m => { const L = m.z_top ?? Math.hypot(m.end[0] - m.start[0], m.end[1] - m.start[1]), e = m.segments; return Math.abs((e.length > 1 ? e[e.length - 1].from_mm : 0) - L) < 50 || L <= 0; })))
     return { why: [{ ar: 'أطوال القطاعات مش راكبة على المبنى', en: 'the section lengths do not match the building' }] };
 
@@ -201,6 +207,7 @@ function pdDesign(job, info) {
 
   const floor = pdMezz(s, f, { mainX, y, gl, W, grids: xs.map(x => ({ name: gx(x), x })) });
   if (floor && floor.why) return { why: floor.why };
+  const canopy = can.length ? pdCanopy(s, can, { y, gl, W, sp: pdMm(pdNum(f, 'purlin_sp')), frames }) : null; if (canopy && canopy.why) return { why: canopy.why };
 
   const p = info.project || {}, clad = k => pdText(f[k]) || null, open = /^open/i.test(pdText(f.enclosure));
   const design = {
@@ -220,9 +227,47 @@ function pdDesign(job, info) {
     cranes, connections: [], bases: [], reactions: null, weights: null, issues: pdIssues(s),
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
+  frames.forEach(F => { F.kind_ = kindAt(gl.indexOf(F.grids[0])); });
   if (floor) { frames.forEach(F => { const c = F.grids.filter(n => floor.carried.includes(n)); if (c.length && !/MEZZANINE/.test(F.title)) F.title += c.length === F.grids.length ? ' CARRYING THE MEZZANINE' : `, MEZZANINE ON GL ${c.join(' AND ')}`; });
     Object.assign(design, { sections: floor.sections, columns: floor.columns, plans: floor.plans, elevations: floor.elevations, stairs: floor.stairs }); design.issues.push(...floor.issues); design.geometry.cross_grids.push(...floor.grids); design.geometry.cross_grids.sort((a, b) => a.x - b.x); }
+  if (canopy) { frames.forEach(F => { for (const c of canopy.carried) { const on = F.grids.filter(n => c.grids.includes(n)); if (on.length) F.title += on.length === F.grids.length ? `, WITH CANOPY ${c.tag}` : `, CANOPY ${c.tag} ON GL ${on.join(' AND ')}`; } });
+    design.sections = { ...design.sections, ...canopy.sections }; for (const k of ['columns', 'plans', 'elevations', 'stairs']) design[k] = [...(design[k] || []), ...(canopy[k] || [])]; design.missing.push(...canopy.missing); }
+  // hot rolled members are drawn with their real plates. Their names stand in brackets, which the client set leaves out with the other sizes
+  let hot = false; for (const F of frames) { const n = pdHotNames(S.frames[F.kind_]); delete F.kind_; if (n) { hot = true; F.title += ` (${n})`; } }
+  if (hot) pdHotGrade(design.materials, pdText(f.hr_grade) || 'A36');
   return { design };
+}
+
+/** every sheet prints the grade of the built up members as the grade of all members, so the hot rolled grade stands beside it */
+function pdHotGrade(m, grade) { m.hot_rolled = grade; if (!/HOT ROLLED/.test(m.built_up)) m.built_up = `${m.built_up || 'A572 Gr.50'}, HOT ROLLED ${grade}`; }
+
+/** "IPE360 / IPE300" (columns / rafters, as RAFCO-Frame writes it) for a frame with hot rolled members, else null; "BU" for a part that is built up */
+function pdHotNames(G) {
+  const all = Object.entries(G), part = re => { const m = all.filter(([k]) => re.test(k)).map(([, v]) => v.hot_rolled || 'BU'); return [...new Set(m)].join('+'); };
+  return all.some(([, m]) => m.hot_rolled) ? `${part(/^c/)} / ${part(/^r/)}` : null;
+}
+
+/** canopies on the side walls, as RAFCO-Frame lays them out (attach.py, attach_draw.py): one cantilever beam on the outer face of the wall column at every grid line, falling outwards, and purlins on it.
+    The numbers and lengths in its quantities prove the layout. The part of the building column is there to show where the beam stands. */
+function pdCanopy(s, items, g) {
+  const no = (ar, en) => ({ why: [{ ar: 'الكانوبي: ' + ar, en: 'canopy: ' + en }] }), near = (a, b, e) => Math.abs(a - b) <= e, o = { sections: {}, plans: [], elevations: [], carried: [], missing: [] };
+  for (const it of items) {
+    const T = it.tag, m = /^GL (\d+)-(\d+)$/.exec(it.lines || ''), B = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(it.section)), left = it.wall === 'left', w = pdMm(it.width), h = pdMm(it.height), sl = Number(it.slope), q = t => (s.quantities || []).find(v => String(v.item).startsWith(`Canopy ${T} ${t}`));
+    if (!m || !B || !['left', 'right'].includes(it.wall) || !(w > 0) || !(h > 0) || !(sl >= 0) || !g.gl[m[2] - 1] || !(g.sp > 0)) return no('بيانات النتيجة مش مقروءة', 'the result cannot be read');
+    const k0 = m[1] - 1, k1 = m[2] - 1, gl = g.gl.slice(k0, k1 + 1), ys = g.y.slice(k0, k1 + 1), len = ys[ys.length - 1] - ys[0], n = Math.floor(w / g.sp + 1e-9) + 1, u = Array.from({ length: n }, (_, i) => Math.round(Math.min(w - 100, 250 + i * g.sp) * 10) / 10);
+    const beams = /^(\d+) nos x ([\d.]+) m$/.exec((q('beams') || {}).qty || ''), pur = q('purlins'), pl = /^(\d+) lines x ([\d.]+) m$/.exec((pur || {}).qty || ''), z = /^[ZC]\d\S*/i.exec((pur || {}).section || '');
+    if (!beams || !pl || !z || +beams[1] !== gl.length || !near(beams[2] * 1000, w * Math.hypot(1, sl), 6) || +pl[1] !== n || !near(pl[2] * 1000, len, 60) || u.some((v, i) => i && v - u[i - 1] < 200)) return no('أماكن الكمرات والمدادات مش راكبة على الكميات', 'the beam and purlin positions do not match the quantities');
+    const X = v => (left ? -v : g.W + v), face = X(0), tip = X(w), z1 = Math.round((h - w * sl) * 10) / 10, id = `${T}-B`, ln = (n, section, from, to, role, x) => ({ id: n, section, from, to, role, ratio: null, ratio_source: null, ...x }), ur = { ratio: it.ur ?? null, ratio_source: it.ur != null ? 'RF' : null };
+    o.sections[id] = { kind: 'built_up', top: { b: +B[1], t: +B[2] }, bottom: { b: +B[1], t: +B[2] }, web_t: +B[4], depth: [+B[3]] };
+    o.plans.push({ id: T, title: `CANOPY ${T} FRAMING PLAN`, kind: 'roof', level: h, extent: [Math.min(face, tip), ys[0], Math.max(face, tip), ys[ys.length - 1]], members: ys.map((y, i) => ln('CB' + (i + 1), id, [face, y], [tip, y], 'main', ur)),
+      secondary: { section: z[0], along: 'y', at: u.map(X).sort((a, b) => a - b), sag_rod: null }, falls: [{ from: [X(w * 0.2), (ys[0] + ys[1]) / 2], to: [X(w * 0.8), (ys[0] + ys[1]) / 2] }] });
+    let e = 0; for (const F of g.frames) { const at = F.grids.filter(n => gl.includes(n)); if (!at.length) continue; const c = left ? F.columns[0] : F.columns[F.columns.length - 1]; e++;
+      const cols = c.segments.map((v, i) => { const k = `${T}-${F.id}-C${i + 1}`; o.sections[k] = { kind: 'built_up', top: { ...v.outer_flange }, bottom: { ...v.inner_flange }, web_t: v.web_t, depth: [v.depth_start, v.depth_end] };
+        return ln('C' + (i + 1), k, [face, v.from_mm], [face, v.to_mm], 'column', { line: left ? 'top' : 'bottom', ratio: v.ratio, ratio_source: v.ratio_source }); });
+      o.elevations.push({ id: `${T}-E${e}`, title: `CANOPY ${T} ELEVATION`, along: 'x', at, ground: 0, levels: [0, z1, h, c.z_top], members: [...cols, ln('CB', id, [face, h], [tip, z1], 'beam', { line: 'top', ...ur })] }); }
+    o.carried.push({ tag: T, grids: gl }); o.missing.push({ path: `plans.${T}`, why: 'the connection of the canopy beam to the column, its sheeting and its gutter are not in the data' });
+  }
+  return o;
 }
 
 /** hot rolled channels of the stairs, name in the result -> flange width, web, flange. Each one was checked against the weight that RAFCO-Frame has for it */
@@ -319,6 +364,8 @@ function pdFromFile(file, own, info) {
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }
     fill(d.secondary?.girts, { first_level: own.secondary?.girts?.first_level, lines_per_side: own.secondary?.girts?.lines_per_side });
   }
+  for (const F of d.frames) { const m = (own?.frames || []).find(q => q.grids.join() === F.grids.join()), n = m && /\([^()]* \/ [^()]*\)$/.exec(m.title); if (n && !F.title.includes(n[0])) F.title += ' ' + n[0]; }
+  if (own?.materials?.hot_rolled && d.materials) pdHotGrade(d.materials, d.materials.hot_rolled || own.materials.hot_rolled);
   // a mezzanine: the file must hold all of it. When it holds none, our own layout goes in, checked against the quantities
   if ((own?.plans || []).length) { const n = k => (d[k] || []).length;
     if (!n('plans') && !n('stairs') && !n('columns')) {
@@ -327,10 +374,10 @@ function pdFromFile(file, own, info) {
       Object.assign(d, { schema_version: '0.3', sections: { ...(d.sections || {}), ...own.sections }, columns: own.columns, plans: own.plans, stairs: own.stairs, elevations: [...(d.elevations || []), ...own.elevations.map(e => (e.along === 'y' ? { ...e, at: e.at.map(v => name[v] || v) } : e))] });
       const src = own.stairs[0]?.ratio_source; if (src && !d.ratio_sources.some(q => q.id === src)) d.ratio_sources.push(own.ratio_sources[0]);
       // the frames that carry the floor have a code for a name in the file, and its base plate of the floor columns names the columns of the frames
-      for (const F of d.frames) { const m = own.frames.find(q => q.grids.join() === F.grids.join()); if (m && /MEZZANINE/.test(m.title)) F.title = m.title; }
+      for (const F of d.frames) { const m = own.frames.find(q => q.grids.join() === F.grids.join()); if (m && /MEZZANINE|CANOPY/.test(m.title)) F.title = m.title; }
       for (const b of d.bases || []) { const T = /\b(MZ\d+) - MEZZANINE COLUMN BASE/i.exec(b.title || ''), S = T && own.sections[T[1] + '-MC']; if (!T) continue; const cs = d.columns.filter(c => c.section === T[1] + '-MC');
         if (!S || Math.abs(b.drawn_for?.d - S.depth[0]) > 1 || Math.abs(b.drawn_for?.bf - S.top.b) > 1) throw new Error('design_data: mezzanine base plate'); b.columns = cs.map(c => c.id); cs.forEach(c => { c.base = b.id; }); }
-    } else if (own.plans.some(p => !d.plans?.some(q => q.kind === 'floor' && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine');
+    } else if (own.plans.some(p => !d.plans?.some(q => q.kind === p.kind && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine or canopy');
   }
   const pu = d.secondary?.purlins; if (!pu || (pu.last_from_end == null && !pu.positions)) throw new Error('design_data: purlin positions');
   return d;
