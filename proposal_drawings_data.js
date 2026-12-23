@@ -85,6 +85,19 @@ function pdCraneSeat(f, levels) {
   return pdMm(seat);
 }
 
+/** what RAFCO-Frame's own result says is not right, as open points of the design. The drawing program lists them with its own check, so they also hold the client copy.
+    Needed because its results up to 1.0.9 bring no connections and bases that the drawing program could check itself. */
+function pdIssues(s) {
+  const t = (s.warnings || []).map(pdText).filter(Boolean), over = v => Number(v) > 1, has = n => t.some(x => x.includes(n));
+  for (const c of s.connections || []) if (over(c.ur) && !has(c.name)) t.push(`${c.name}: ratio ${Number(c.ur).toFixed(2)}, fails`);
+  if (over((s.ewc || {}).uc) && !has('nd wall column')) t.push(`end wall columns: ratio ${Number(s.ewc.uc).toFixed(2)}, fails`);
+  if (over((s.crane_support || {}).ur)) t.push(`crane support: ratio ${Number(s.crane_support.ur).toFixed(2)}, fails`);
+  for (const F of (s.foundations || {}).types || []) { const u = Math.max(Number(F.ur_soil) || 0, Number(F.ur_concrete) || 0); if (over(u)) t.push(`foundation ${F.mark}: ratio ${u.toFixed(2)}, fails`); }
+  for (const [k, v] of Object.entries(s.serviceability || {})) for (const [n, u] of Object.entries(v || {})) if (over(u)) t.push(`${k} frame, ${n}: ${Number(u).toFixed(2)} of its limit`);
+  if (s.ok === false && !t.length) t.push('the design needs the review of an engineer');
+  return t.map((text, i) => ({ id: 'RF-' + (i + 1), severity: 'blocking', ref: 'rafco-frame', text, found_by: 'source', resolved_by: null, resolved_at: null }));
+}
+
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
   const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
@@ -198,7 +211,7 @@ function pdDesign(job, info) {
     frames,
     bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod ? { type: 'X', section: wallRod, bays, cross_grids: sides, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: null },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
-    cranes, connections: [], bases: [], reactions: null, weights: null, issues: [],
+    cranes, connections: [], bases: [], reactions: null, weights: null, issues: pdIssues(s),
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
   return { design };
@@ -230,6 +243,7 @@ function pdFromFile(file, own, info) {
     // a file with its bracket at another level is not used
     if ((d.cranes || []).some(c => own.cranes.length && c.seat_level != null && Math.abs(c.seat_level - own.cranes[0].seat_level) > 6)) throw new Error('design_data: crane level');
     if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
+    d.issues = [...(d.issues || []), ...own.issues.filter(i => !(d.issues || []).some(q => q.text === i.text))];
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }

@@ -94,7 +94,7 @@ async function pdPanel(root, ctx, j, design) {
     pdBox(out, `${rows[0] || rows[1] ? `<table class="erows"><tbody>${rows.map((d, i) => `<tr><td><b>${esc(PD_SET[['client', 'full'][i]])}</b></td><td>${pdState(d, rows[1])}</td></tr>`).join('')}</tbody></table>${pdHeld(rows[0], ctx)}` : `<div class="muted">${L('لسه ما اتطلبتش رسومات للتصميم ده', 'No drawings were ordered for this design yet')}</div>`}
       ${queued && busy ? `<div class="msg wait">${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني، وممكن تاخد ساعة أو اتنين. هتترسم لوحدها بعده.', 'Waiting its turn: the drawing PC is busy with other work, which can take an hour or two. It is drawn by itself after that.')} <span class="muted">${esc(busy)}</span></div>` : ''}
       ${open && off && !busy ? `<div class="msg wait">${L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
-      ${rows.some(pdDone) ? `<div class="muted" style="margin-top:4px">${L('الملفات اتحفظت في فولدر المشروع (estimation).', 'The files are in the project folder (estimation).')} ${pdFree(rows[0]) ? L('نسخة العميل بتتعلّم لوحدها مع الكوتيشن.', 'The client copy is ticked for the quotation by itself.') : L('نسخة العميل بتاعة التصميم ده لسه مش في الفولدر: لو فيه نسخة عميل أقدم هناك، فهي مش للتصميم ده.', 'The client copy of this design is not in the folder yet: an older client copy there is not of this design.')}</div>` : ''}
+      ${rows.some(pdDone) ? `<div class="muted" style="margin-top:4px">${L('الملفات اتحفظت في فولدر المشروع (estimation).', 'The files are in the project folder (estimation).')} ${pdFree(rows[0]) ? L('نسخة العميل بتتعلّم لوحدها مع الكوتيشن.', 'The client copy is ticked for the quotation by itself.') : L('نسخة العميل بتاعة التصميم ده لسه مش في الفولدر: النسخة اللي اسمها OLD COPY لتصميم أقدم، ومش بتتعلّم مع الكوتيشن.', 'The client copy of this design is not in the folder yet. A file named OLD COPY is of an earlier design and is not ticked for the quotation.')}</div>` : ''}
       ${open ? (ctx.ed ? `<button class="btn ghost sm" id="pd-x" style="margin-top:6px">✕ ${L('إلغاء', 'Cancel')}</button>` : '') : pdAgainBtn(ctx, design, !rows[0] && !rows[1])}`);
     pdWire(root, ctx, j, design, rows);
     if (open) setTimeout(() => live() && show(), 4000);
@@ -122,14 +122,17 @@ const pdAgainBtn = (ctx, design, first) => ctx.ed && design ? `<button class="bt
 const PD_ERR = {
   invalid_design: L('بيانات التصميم فيها حاجة لازم تتراجع، فما اترسمش. إعادة الرسم من غير تعديل هتدي نفس النتيجة.', 'Something in the design data must be checked, so nothing was drawn. Drawing again without a change gives the same result.'),
   client_sizes: L('نسخة العميل كان هيظهر فيها قطاعات، فاتوقفت وما اترسمش منها حاجة. السطور دي داخلية، ما تتبعتش للعميل.', 'The client copy would have shown section sizes, so it was stopped and nothing was drawn. These lines are internal: do not send them to the client.'),
+  old_program: L('برنامج الرسم على الجهاز أقدم من بيانات التصميم ومش عارف حاجة فيها، فما اترسمش. لازم البرنامج يتحدّث وبعدها "ارسم تاني". بلّغ الأدمن.', 'The drawing program on the PC is older than the design data and does not know something in it, so nothing was drawn. Update the program, then "Draw again". Tell the admin.'),
   invalid_options: L('طلب الرسم فيه اختيار مش مظبوط. بلّغ الأدمن.', 'The drawing order has a wrong option. Tell the admin.'),
   timeout: L('الرسم خد وقت أطول من المسموح واتوقف. جرّب "ارسم تاني" لما الجهاز يفضى.', 'The drawing took longer than allowed and was stopped. Try "Draw again" when the PC is less busy.'),
   upload_failed: L('الرسومات اترسمت بس ما اترفعتش. جرّب "ارسم تاني".', 'The drawings were made but not uploaded. Try "Draw again".'),
   lost: L('جهاز الرسم وقف أثناء الشغل. جرّب "ارسم تاني".', 'The drawing PC stopped during the work. Try "Draw again".'),
 };
+const PD_UNKNOWN = /unknown field|not allowed|additional propert|unexpected/i;      // how the check says that it does not know a field
 function pdError(d) {
-  const sizes = d.error_code === 'invalid_design' && /client set/i.test(d.error || ''), items = d.error_items || [];
-  return `<span class="neg">⚠ ${L('ما اترسمش', 'not drawn')}</span> ${esc(PD_ERR[sizes ? 'client_sizes' : d.error_code] || L('برنامج الرسم وقف بخطأ. جرّب "ارسم تاني"، ولو اتكرر بلّغ الأدمن.', 'The drawing program stopped with an error. Try "Draw again"; if it comes back, tell the admin.'))}
+  const items = d.error_items || [], sizes = d.error_code === 'invalid_design' && /client set/i.test(d.error || '');
+  const old = d.error_code === 'invalid_design' && !sizes && items.some(x => PD_UNKNOWN.test(x));
+  return `<span class="neg">⚠ ${L('ما اترسمش', 'not drawn')}</span> ${esc(PD_ERR[sizes ? 'client_sizes' : old ? 'old_program' : d.error_code] || L('برنامج الرسم وقف بخطأ. جرّب "ارسم تاني"، ولو اتكرر بلّغ الأدمن.', 'The drawing program stopped with an error. Try "Draw again"; if it comes back, tell the admin.'))}
     <div class="ltr muted">${esc(String(d.error || d.error_code || '').slice(0, 400))}</div>${items.length ? `<ul class="ltr">${items.slice(0, 12).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${items.length > 12 ? `<div class="muted">+ ${items.length - 12}</div>` : ''}` : ''}`;
 }
 /** done, and by a drawing program that knows the two sets */
@@ -141,7 +144,7 @@ function pdHeld(d, ctx) {
   if (!pdDone(d) || !d.hold?.length) return '';
   const list = `<ul class="ltr">${d.hold.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
   if (d.released_at) return `<div class="msg warn" id="pd-held">⚠ ${L('نسخة العميل اتسمح بيها بعد مراجعة الملاحظات دي', 'The client copy was allowed after these points were reviewed')} (${esc(dtL(d.released_at))}):${list}${L('السبب', 'Reason')}: ${esc(d.release_reason || '')}</div>`;
-  const fails = d.hold.some(x => /ratio \d|fails/i.test(x));      // the server refuses these as well
+  const fails = d.hold.some(x => /ratio[ =:]*[1-9]|> *1\.0|not o\.?k|fail|exceed|overstress/i.test(x));      // the server refuses these as well
   return `<div class="msg err" id="pd-held"><b>⚠ ${L('نسخة العميل متوقفة. فحص الرسومات لقى:', 'The client copy is held. The check of the drawings found:')}</b>${list}
     ${fails ? L('فيه قطاع أو وصلة مش مستحملة (نسبة أكبر من 1.00)، فنسخة العميل مش هتطلع. عدّل التصميم وارسم تاني.', 'A member or a connection fails (ratio over 1.00), so the client copy cannot go out. Change the design and draw again.') : L('افتح النسخة الكاملة وراجع النقط دي. لو فيه غلط، عدّل التصميم وارسم تاني. لو سليمة، اكتب السبب.', 'Open the full set and look at these points. If something is wrong, change the design and draw again. If it is right, write the reason.')}
     ${L('السطور دي داخلية، ما تتبعتش للعميل.', 'These lines are internal: do not send them to the client.')}
@@ -156,7 +159,7 @@ function pdState(d, full) {
   if (!pdDone(d)) return `<span class="neg">⚠ ${L('برنامج الرسم على الجهاز نسخة قديمة، والملفات دي ما اتحفظتش. حدّثه وارسم تاني.', 'The drawing program on the PC is an old version, so these files were not saved. Update it and draw again.')}</span>`;
   if (d.options.set === 'client' && !pdFree(d)) return d.hold?.length ? `<span class="neg">⚠ ${L('اترسمت، ومستنية مراجعة المهندس', 'drawn, waiting for the engineer')}</span>`
     : pdOpen(full) ? `⏳ ${L('اترسمت، ومستنية فحص النسخة الكاملة', 'drawn, waiting for the check of the full set')}` : `<span class="neg">⚠ ${L('اترسمت، بس فحصها بييجي مع النسخة الكاملة اللي ما اترسمتش. ارسم تاني.', 'drawn, but its check comes with the full set, which was not drawn. Draw again.')}</span>`;
-  const n = (d.result.sheets || []).length; return `✅ ${n} ${L('لوحة', 'sheets')} ${(d.result.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-pdf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('')}`;
+  const names = d.result.sheets || [], n = names.length, bare = !names.some(x => /^(CONNECTIONS|BASES)/i.test(x)) ? ` · <span class="muted">${L('من غير لوحات الوصلات والقواعد', 'without connection and base sheets')}</span>` : ''; return `✅ ${n} ${L('لوحة', 'sheets')}${bare} ${(d.result.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-pdf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('')}`;
 }
 function pdWire(root, ctx, j, design, rows) {
   const b = $('#pd-box', root); if (!b) return;
