@@ -37,7 +37,7 @@ function permRefused(t) {
 }
 // who sees what the store paid (the server decides: mv_price_ok), and who sees the cost of a project
 const permAnyOf = mods => !permOn() || Object.entries(S.perm.pages || {}).some(([k, v]) => mods.includes(PAGES[k]?.g) && String(v).includes('v'));
-const mvPriceOk = () => permAnyOf(['store', 'proc', 'pm', 'acc', 'pc']);
+const mvPriceOk = () => permAnyOf(posIs('viewer') ? ['acc', 'pc'] : ['store', 'proc', 'pm', 'acc', 'pc']);   // a viewer has the Stores pages, but costs are closed to viewers
 { const base = openProject; openProject = async function (code, tab) { const shut = !permAnyOf(['pc']); const r = await base.call(this, code, shut && tab === 'cost' ? undefined : tab); if (shut) $('.stage-tabs [data-st="cost"]')?.remove(); return r; }; }
 function permWrapWrites() {
   if (S.sb._permWrap) return; S.sb._permWrap = true; const from = S.sb.from.bind(S.sb);
