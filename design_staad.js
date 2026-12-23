@@ -66,7 +66,7 @@ function stApply(sections, proposals, ids) {
 }
 
 async function stStation() {
-  const { data, error } = await S.sb.from('st_engines').select('name,last_seen,version,busy').order('last_seen', { ascending: false }).limit(1); if (error) throw error;
+  const { data, error } = await S.sb.from('st_engines').select('name,last_seen,version,busy,info').order('last_seen', { ascending: false }).limit(1); if (error) throw error;
   const e = (data || [])[0]; return e ? { ...e, on: Date.now() - new Date(e.last_seen).getTime() < ST_ALIVE } : null;
 }
 // the names come from the database, never from this file
@@ -93,14 +93,21 @@ async function stPut(pcode, name, blob) {
   if (error) throw new Error(name + ': ' + error.message); return path;
 }
 
+// RAFCO-Frame's 3D STAAD models. From 1.0.9 its design.json has the same kind, and it is not a model
+const stModels = j => (j.result?.files || []).filter(x => x.kind === 'staad' && x.view !== '2d' && x.format !== 'json' && !/\.json$/i.test(x.name || ''));
+// design.json of the one building that is sent. RAFCO-Frame returns a list with one entry for each building, and the station reads one entry
+const stDesignJson = j => { const d = j.result?.design_json; return (Array.isArray(d) ? (d.length === 1 ? d[0] : null) : d) || null; };
+
 async function stSend(ctx, j, kind, parent) {
-  const est = ctx.est(), f = (j.result?.files || []).find(x => x.kind === 'staad' && x.view !== '2d'), blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
+  const est = ctx.est(), [f, more] = stModels(j); if (!f || more) throw new Error(ST_ONE);
+  const blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
   const path = await stPut(ctx.r.pcode, f.name, blob);
   const { error } = await S.sb.from('st_jobs').insert({ model_id: est.id, kind, parent_id: parent || null, rf_job: String(j.id),
-    std_path: path, std_name: f.name, sections: j.result?.sections || null, design: j.result?.design_json || null, options: kind === 'verify' ? { propose: false } : {} });
+    std_path: path, std_name: f.name, sections: j.result?.sections || null, design: stDesignJson(j), options: kind === 'verify' ? { propose: false } : {} });
   if (error) throw new Error(/st_jobs_one_live|duplicate/.test(error.message) ? L('فيه طلب شغال للمبنى ده بالفعل', 'This building already has a running request') : error.message);
 }
 
+const ST_ONE = L('فحص STAAD بياخد مبنى واحد في كل طلب. اعمل كل مبنى لوحده من "مبنى جديد" فوق.', 'A STAAD check takes one building at a time. Make each building on its own with "New building" above.');
 const stPrev = (ctx, j, to) => ({ to, job: j.id, job_fields: { id: j.id, fields: stFields(ctx, j) } });   // the way back if RAFCO-Frame fails
 // approved sections → a new RAFCO-Frame job that checks them with its connections, base plates, weights and drawings
 async function stToFrame(root, ctx, j, row) {
@@ -156,7 +163,7 @@ function stResultHtml(row, can) {
   return `${r.demo ? `<div class="msg wait">${L('بيانات تجريبية: القطاعات المقترحة تقديرية وSTAAD ما فحصهاش. مش لتصميم حقيقي.', 'Sample data: the proposed sections are estimates that STAAD did not check. Not for a real design.')}</div>` : ''}
     <div class="msg ${verdict === 'failed' ? 'err' : !pass || must.length || !svc ? 'wait' : 'ok'}">${!ok ? `<b>${L('التحليل ما استقرش، والنتيجة مش صالحة للاعتماد', 'The analysis did not converge, so the result cannot be approved')}</b>`
       : `<b>${pass ? L('المبنى ناجح في فحص STAAD', 'The building passes the STAAD check') : verdict === 'open' || !stTold(r) ? L('مش مؤكد إن المبنى ناجح', 'It is not proven that the building passes') : L('المبنى لسه مش ناجح في فحص STAAD', 'The building does not pass the STAAD check yet')}</b><br>${over === 0 ? L('نسب الأعضاء كلها في الحدود', 'All member ratios are within the limit') : `${esc(s.over_limit)} ${L('عضو فوق الحد من', 'members over the limit, of')} ${esc(s.checked)}`} · ${L('أعلى نسبة', 'highest ratio')} <b class="ltr">${n3(s.max_ratio)}</b>
-      ${!stTold(r) ? `<br>${L('محطة STAAD دي نسخة قديمة وما بتقولش إذا كان المبنى ناجح. حدّثها وافحص تاني.', 'This STAAD station is an old version that does not say if the building passes. Update it and check again.')}` : ''}
+      ${!stTold(r) && !r.demo ? `<br>${L('محطة STAAD دي نسخة قديمة وما بتقولش إذا كان المبنى ناجح. حدّثها وافحص تاني.', 'This STAAD station is an old version that does not say if the building passes. Update it and check again.')}` : ''}
       ${verdict === 'failed' && stTold(r) && over === 0 && !bad.length && !points.length ? `<br>${L('السبب مكتوب في ملف notes.md تحت.', 'The reason is in the file notes.md below.')}` : ''}`}</div>
     ${stSvc(bad, L('الترخيم أو الحركة الجانبية فوق الحد', 'Deflection or side sway over the limit'))}${stSvc(stOver(r.proposal_check?.service), L('حتى بعد القطاعات المقترحة، الترخيم أو الحركة الجانبية فوق الحد', 'Even with the proposed sections, deflection or side sway is over the limit'))}
     ${ok && over > 0 ? `<div id="st-over" style="margin-top:8px"></div>` : ''}
@@ -173,7 +180,7 @@ function stResultHtml(row, can) {
 }
 
 async function stPanel(box, root, ctx, j) {
-  const std = (j.result?.files || []).find(x => x.kind === 'staad' && x.view !== '2d'), est = ctx.est(), can = !!ctx.ed;
+  const models = stModels(j), std = models.length === 1 ? models[0] : null, est = ctx.est(), can = !!ctx.ed;
   let row, st, ap, notes; try { [row, st, ap, notes] = await Promise.all([stLast(ctx), stStation(), stApproval(), st3Notes(est.id)]); } catch (e) { box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')}</h4><div class="msg err">${esc(e.message)}</div></div>`; return; }
   if (!document.body.contains(box)) return;
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
@@ -187,8 +194,9 @@ async function stPanel(box, root, ctx, j) {
   const ready = can && mine && !changed && ['approved', 'partial'].includes(row.decision) && (row.accepted || []).length && (!row.rf_applied_job || sent === 'error' || sent === 'gone');   // approved, and not sent back yet or RAFCO-Frame failed on it
   const late = ready && !row.editor && !row.editor_problem && Date.now() - new Date(row.decided_at).getTime() > 10 * 60000;
   let h = '';
-  if (!std) h += `<div class="msg wait">${ctx.est().inputs?._rframe?.mode === 'free' ? L('الموديل الحر (DXF) لسه مالوش ملف STAAD من RAFCO-Frame. التصميم شغال، وفحص STAAD هييجي بعد نسخة 1.0.9.', 'RAFCO-Frame makes no STAAD file for a free model (DXF) yet. Design works; the STAAD check comes after version 1.0.9.') : L('التصميم ده اتعمل من غير موديل STAAD. علّم على "اطلع موديل STAAD Pro" وصمّم تاني.', 'This design has no STAAD model. Tick "Make the STAAD.Pro model" and design again.')}</div>`;
+  if (!std) h += `<div class="msg wait">${models.length > 1 ? ST_ONE : ctx.est().inputs?._rframe?.mode === 'free' ? L('الموديل الحر (DXF) لسه مالوش ملف STAAD من RAFCO-Frame. التصميم شغال، وفحص STAAD هييجي بعد نسخة 1.0.9.', 'RAFCO-Frame makes no STAAD file for a free model (DXF) yet. Design works; the STAAD check comes after version 1.0.9.') : L('التصميم ده اتعمل من غير موديل STAAD. علّم على "اطلع موديل STAAD Pro" وصمّم تاني.', 'This design has no STAAD model. Tick "Make the STAAD.Pro model" and design again.')}</div>`;
   if (live) h += `<div class="msg in"><b>${row.status === 'queued' ? L('في الطابور', 'Waiting in the queue') : L('STAAD بيفحص الموديل', 'STAAD is checking the model')}</b>${(row.log || []).length ? `<pre class="ltr" style="max-height:120px;overflow:auto;font-size:11px;margin:6px 0 0">${esc(row.log.slice(-8).join('\n'))}</pre>` : ''}</div>`;
+  if (row?.status === 'queued' && st?.on && st.info?.waiting === 'memory') h += `<div class="msg wait">${L('جهاز المحطة الميموري الفاضية فيه مش مكفية، فالطلب مستني. اقفل البرامج التقيلة على الجهاز، والفحص هيبدأ لوحده.', 'The station PC is short of free memory, so the request is waiting. Close the heavy programs on it, and the check starts by itself.')}</div>`;
   if (old && row.status !== 'cancelled' && !applied) h += `<div class="msg wait">${changed ? L('بيانات المبنى اتغيرت بعد التصميم، فنتيجة STAAD قديمة. صمّم تاني الأول.', 'The building data changed after the design, so the STAAD result is out of date. Design again first.') : L('النتيجة دي لتصميم أقدم. ابعت التصميم الحالي للفحص.', 'This result belongs to an older design. Send the current one to be checked.')}</div>`;
   if (applied) h += `<div class="msg in">${L('RAFCO-Frame طبّق القطاعات المعتمدة. فاضل الفحص النهائي على STAAD.', 'RAFCO-Frame applied the approved sections. The final STAAD check is left.')}</div>`;
   if (row?.status === 'error') h += `<div class="msg err"><b>${L('STAAD ما كملش الفحص', 'STAAD did not finish the check')}</b><br>${stWhy(row.error)}</div>`;

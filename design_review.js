@@ -271,4 +271,4 @@ async function st3Checked(row, title, warn, notes) {
   return st3Open({ std, result: { ...R, demo: row.result?.demo }, title, warn, notes });
 }
 // the model of the current design before any check
-async function st3Design(j, title, notes) { const f = (j.result?.files || []).find(x => x.kind === 'staad' && x.view !== '2d'), b = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name); return st3Open({ std: await b.text(), result: null, title, notes }); }
+async function st3Design(j, title, notes) { const f = stModels(j)[0], b = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name); return st3Open({ std: await b.text(), result: null, title, notes }); }
