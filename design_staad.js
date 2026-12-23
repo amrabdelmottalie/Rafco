@@ -320,7 +320,7 @@ async function stSources(job) {
 // Read the model from the client's files (Design). It reuses the readers of r32.js but keeps the result in this building only:
 // it never touches rf_ai_models or estimations, which belong to Estimation. The designer checks the values before they go into the form.
 async function stFromFiles(ctx, box) {
-  const { job } = ctx, files = (await listFiles(job.project_no)).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name)).slice(0, 12);
+  const { job } = ctx, files = rfAiFiles(await listFiles(job.project_no));
   if (!files.length) return toast(L('مفيش ملفات عميل (PDF أو صور أو Excel أو Word) في فولدر الطلب', 'No client files (PDF, images, Excel or Word) in the RFQ folder'), true);
   const tk = toast(`${L('بيقرا الموديل من', 'Reading the model from')} ${files.length} ${L('ملف…', 'files…')}`), skipped = [];
   let m = null, err = '';

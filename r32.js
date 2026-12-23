@@ -90,11 +90,17 @@ async function rfAiCladToEst(r, m) {
   }
 }
 async function rfAiRow(rfqId) { const { data } = await S.sb.from('rf_ai_models').select('*').eq('rfq_id', rfqId).maybeSingle(); return data || null; }
+// the client files rafco ai reads: one copy of each file (same name and size = uploaded again; the list is newest first), 12 at most
+function rfAiFiles(all) {
+  const seen = new Set();
+  return all.filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name))
+    .filter(f => { if (!Number(f.size)) return true; const k = `${f.name}|${Number(f.size)}`; return !seen.has(k) && !!seen.add(k); }).slice(0, 12);
+}
 async function rfAiMake(r, o = {}) {
   if (!r?.id || !r.pcode) return;
   const old = await rfAiRow(r.id).catch(() => null);
   if (old?.status === 'edited' && !(await confirmBox(L('فيه موديل rafco ai اتعدل في المعاينة 3D. تستبدله بقراية جديدة من ملفات العميل؟', 'There is a rafco ai model that was edited in the 3D preview. Replace it with a new reading of the client files?')))) return;
-  const files = (await listFiles(r.pcode).catch(() => [])).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name)).slice(0, 12);
+  const files = rfAiFiles(await listFiles(r.pcode).catch(() => []));
   if (!files.length) { if (o.manual) toast(L('مفيش ملفات عميل (PDF / صور) في فولدر الطلب', 'No client files (PDF / images) in the RFQ folder'), true); return; }
   const tk = toast(`✨ rafco ai ${L('بيعمل موديل 3D من', 'is making a 3D model from')} ${files.length} ${L('ملف…', 'files…')}`);
   try {

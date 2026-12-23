@@ -218,7 +218,7 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-nr
     for (const x of items) { const type = /^text\//.test(x.blob.type || '') || /\.(txt|csv)$/i.test(x.name) ? 'text/plain' : mimeOf(x.name, x.blob.type); if (!/pdf|image\/|text\/plain/.test(type)) continue;
       files.push({ name: x.name, type, data: type === 'text/plain' ? btoa(unescape(encodeURIComponent(await x.blob.text()))) : await toB64(x.blob) }); }
     const { data, error } = await S.sb.functions.invoke('ai-read', { body: { kind, files, hint } });
-    if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
+    if (error) throw new Error(await aiErrText(error));
     if (data?.error) throw new Error(data.error); return data?.result || { found: false }; }; }
 // paint PR: pick a paint system → the coats fill in; litres from rate (or DFT + solids when there is no rate)
 
