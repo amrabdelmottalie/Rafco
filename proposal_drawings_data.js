@@ -25,8 +25,9 @@ function pdCanopyOnly(v) {
   return Array.isArray(rows) && rows.every(x => /^(canopy|canopies|مظلة|كانوبي)$/i.test(pdText(x?.type)));
 }
 
-/** what the drawing tool cannot take, seen from the form alone: { ar, en } per reason */
-function pdUnsupported(fields, options) {
+const PD_HOT = { ar: 'قطاعات Hot rolled (نسخة العميل بترسم العمدان مسلوبة، وهي مستقيمة)', en: 'hot rolled frame members (the client set draws tapered columns, and these are straight)' };
+/** what the drawing tool cannot take, seen from the form alone: { ar, en } per reason. design = drawings of the Design section, which have no client set */
+function pdUnsupported(fields, options, design) {
   const f = fields || {}, o = options || {}, out = [], no = (ar, en) => out.push({ ar, en });
   if (o.free) no('موديل حر', 'free model');
   if (o.mezz) no('ميزانين كمبنى لوحده', 'mezzanine as its own building');
@@ -37,6 +38,7 @@ function pdUnsupported(fields, options) {
   if (/^portal/i.test(pdText(f.wall_bracing))) no('تربيط Portal في الحيطة', 'portal wall bracing');
   if (/^post/i.test(pdText(f.endwall))) no('واجهة Post and beam', 'post and beam end wall');
   if (/^cap/i.test(pdText(f.int_col_top)) && pdText(f.int_cols)) no('عمود داخلي بـ Cap plate', 'interior column with a cap plate');
+  if (!design && /^hot/i.test(pdText(f.member_type))) out.push(PD_HOT);
   if (Number(pdText(f.col_struts)) > 0) no('استرات على ارتفاع العمدان', 'struts along the column height');
   if (pdYes(f.crane) && /^separate/i.test(pdText(f.crane_support))) no('أعمدة كرين منفصلة', 'separate crane columns');
   return out;
@@ -108,7 +110,7 @@ function pdIssues(s) {
 const pdFrom = (v, min) => { const n = String(v || '').split('.').map(x => parseInt(x, 10) || 0); for (let i = 0; i < min.length; i++) if ((n[i] || 0) !== min[i]) return (n[i] || 0) > min[i]; return true; };
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
-  const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
+  const why = pdUnsupported(f, job.options, info.design), no = (ar, en) => why.push({ ar, en });
   if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
   const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], att = [].concat(s.attachments?.items || (Array.isArray(s.attachments) ? s.attachments : [])), can = att.filter(a => a.type === 'canopy'), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !((mz.length || att.length) && /^att\d+$/.test(k)));      // att: the frames that carry the floor or a canopy
@@ -118,6 +120,7 @@ function pdDesign(job, info) {
   if (att.length > can.length) no('إضافات على الحيطان غير الكانوبي', 'wall attachments other than a canopy');
   if (s.attachments?.warnings?.length) no('إضافة على الحيطة RAFCO-Frame ما اخدهاش زي ما هي', 'RAFCO-Frame did not take a wall attachment as given');
   if (s.wall_bracing && s.wall_bracing.system && s.wall_bracing.system !== 'x') no('تربيط Portal في الحيطة', 'portal wall bracing');
+  if (!info.design && kinds.some(k => Object.values(S.frames[k]).some(m => m.hot_rolled))) why.push(PD_HOT);
   if (s.crane_support && s.crane_support.system === 'separate') no('أعمدة كرين منفصلة', 'separate crane columns');
   const ew = (S.ewc || (s.ewc || {}).label || '').split('/').map(pdPlate);
   if ((g.ewc || []).length && (ew.length !== 3 || ew.some(p => !p))) no('قطاع عمود الواجهة مش مقروء', 'the end wall column section cannot be read');

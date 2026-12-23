@@ -62,7 +62,7 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
-  const info = { fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+  const info = { design: !!ctx.design, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
       project: { job_no: r.pcode || r.job_no, name: r.project_name, building: e.building, client: client.name || r.client_name } };
   try {
     const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (!own.design || !file) return own;
