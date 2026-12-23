@@ -83,8 +83,33 @@ let RF_MODE = 'local', RF_OFF = null, RF_OFF_AT = 0, RF_CTX = null;
 async function rfOffice(force) {
   if (!force && RF_OFF && Date.now() - RF_OFF_AT < 60000) return RF_OFF;
   try { const { data, error } = await S.sb.from('rf_engines').select('name,last_seen,version,busy,info').order('last_seen', { ascending: false }).limit(5); if (error) throw error;
-    RF_OFF = (data || []).find(x => Date.now() - new Date(x.last_seen).getTime() < 3 * 60000) || null; } catch (e) { RF_OFF = null; }
+    RF_OFF = (data || []).find(x => rfMins(x.last_seen) < 3) || null;
+    // the engine does not report in while it designs: a request it took lately means it is at work, not off
+    if (!RF_OFF) { const run = (await rfRunning()).filter(j => rfNews(j) < RF_QUIET), e = run.length && (data || []).find(x => run.some(j => !j.engine || j.engine === x.name)); if (e) RF_OFF = { ...e, busy: true }; }
+  } catch (e) { RF_OFF = null; }
   RF_OFF_AT = Date.now(); return RF_OFF;
+}
+const RF_QUIET = 15;   // minutes without news from a running request before the screen says so
+const rfMins = t => (Date.now() - new Date(t || 0).getTime()) / 60000;
+const rfNews = j => rfMins(Math.max(new Date(j.started_at || 0), new Date(j.updated_at || 0)));
+let RF_RUN = [], RF_RUN_AT = 0;
+async function rfRunning() {   // the requests the office engine is on now (empty when this user may not see them)
+  if (Date.now() - RF_RUN_AT < 15000) return RF_RUN;
+  RF_RUN_AT = Date.now();
+  try { const { data, error } = await S.sb.from('rf_jobs').select('id,pcode,engine,started_at,updated_at').eq('status', 'running').order('id', { ascending: false }).limit(5); RF_RUN = error ? [] : data || []; } catch (e) { RF_RUN = []; }
+  return RF_RUN;
+}
+const rfQuietMsg = m => '⚠ ' + L(`مفيش أخبار من جهاز المكتب من ${m} دقيقة. لو المبنى مش كبير، اتأكد إن الجهاز شغال والنت واصل عليه`, `No news from the office PC for ${m} minutes. Unless the building is large, check that the PC is on and online`);
+// what the person who waits should read: before the design starts, and while it runs
+async function rfWaitMsg(d) {
+  if (d.status === 'running') { const m = Math.floor(rfNews(d)); return m >= RF_QUIET && m < 1e6 ? rfQuietMsg(m) : ''; }
+  const run = (await rfRunning()).find(j => j.id !== d.id), o = await rfOffice(), m = run ? Math.floor(rfNews(run)) : 0;
+  if (run && m >= RF_QUIET) return L(`في الطابور ورا طلب ${run.pcode || run.id}`, `Queued behind ${run.pcode || run.id}`) + '\n' + rfQuietMsg(m);
+  if (run) return L(`في الطابور: جهاز المكتب بيصمّم طلب ${run.pcode || run.id} دلوقتي، وطلبك بعده`, `Queued: the office PC is designing ${run.pcode || run.id} now, yours comes after it`);
+  if (!o) return '⚠ ' + L('محرك المكتب مش متصل دلوقتي — الطلب هيتعمل أول ما جهاز المكتب يشتغل', 'The office engine is offline — the request runs when the office PC is back');
+  if (o.busy) return L('في الطابور — مستني محرك المكتب', 'Queued — waiting for the office engine') + ` (${o.name}, ${L('بيصمّم طلب تاني دلوقتي', 'busy with another request')})`;
+  return rfMins(d.created_at) >= 3 && rfMins(d.created_at) < 1e6 ? '⚠ ' + L(`جهاز المكتب (${o.name}) متصل بس لسه ما بدأش الطلب. لو طوّل، شغّل محرك المكتب من جديد`, `The office PC (${o.name}) is online but has not started this request. If it takes longer, restart the office engine`)
+    : L('في الطابور — مستني محرك المكتب', 'Queued — waiting for the office engine') + ` (${o.name})`;
 }
 { const nativeFetch = window.fetch.bind(window);
   const J = (s, o) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json' } });
@@ -109,7 +134,7 @@ async function rfOffice(force) {
         const { data, error } = await S.sb.from('rf_jobs').select('*').eq('id', Number(off[1])).maybeSingle(); if (error) throw error;
         if (!data) return J(404, { error: L('طلب التصميم مش موجود', 'Design request not found') });
         const st = data.status === 'cancelled' ? 'error' : data.status, log = [...(data.log || [])];
-        if (st === 'queued') { const o = await rfOffice(); log.push(o ? L('في الطابور — مستني محرك المكتب', 'Queued — waiting for the office engine') + ` (${o.name}${o.busy ? ', ' + L('بيصمّم طلب تاني دلوقتي', 'busy with another request') : ''})` : '⚠ ' + L('محرك المكتب مش متصل دلوقتي — الطلب هيتعمل أول ما جهاز المكتب يشتغل', 'The office engine is offline — the request runs when the office PC is back')); }
+        if (st === 'queued' || st === 'running') { const m = await rfWaitMsg(data); if (m) log.push(...m.split('\n')); }
         return J(200, { id: 'off:' + data.id, status: st, log, result: data.result, error: data.error || (data.status === 'cancelled' ? L('اتلغى', 'Cancelled') : null), fields: data.fields });
       }
       if (p === '/fields') { const o = await rfOffice(); return J(200, (o && o.info && o.info.fields) || []); }
