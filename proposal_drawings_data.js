@@ -93,7 +93,7 @@ function pdIssues(s) {
   if (over((s.ewc || {}).uc) && !has('nd wall column')) t.push(`end wall columns: ratio ${Number(s.ewc.uc).toFixed(2)}, fails`);
   if (over((s.crane_support || {}).ur)) t.push(`crane support: ratio ${Number(s.crane_support.ur).toFixed(2)}, fails`);
   for (const F of (s.foundations || {}).types || []) { const u = Math.max(Number(F.ur_soil) || 0, Number(F.ur_concrete) || 0); if (over(u)) t.push(`foundation ${F.mark}: ratio ${u.toFixed(2)}, fails`); }
-  for (const [k, v] of Object.entries(s.serviceability || {})) for (const [n, u] of Object.entries(v || {})) if (over(u)) t.push(`${k} frame, ${n}: ${Number(u).toFixed(2)} of its limit`);
+  for (const [k, v] of Object.entries(s.serviceability || {})) for (const [n, u] of Object.entries(v || {})) if (over(u)) t.push(`${k} frame, ${n}: ratio ${Number(u).toFixed(2)} of its limit, fails`);
   if (s.ok === false && !t.length) t.push('the design needs the review of an engineer');
   return t.map((text, i) => ({ id: 'RF-' + (i + 1), severity: 'blocking', ref: 'rafco-frame', text, found_by: 'source', resolved_by: null, resolved_at: null }));
 }

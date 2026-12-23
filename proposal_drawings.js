@@ -53,6 +53,13 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
     const { data } = await S.sb.from('project_files').select('*').eq('pcode', pcode).eq('ref_table', 'draw_jobs').like('drive_id', 'sb:%').order('id', { ascending: false });
     return [...(data || []).map(x => ({ folder: x.folder, name: x.name, path: fileRef(x), size: x.size, at: x.created_at, by: x.uploaded_by_name })), ...fs]; }; }
 
+// The quotation keeps the picked files by their path, and a new drawing has a new path. So a picked drawing that was drawn again, or is of an earlier
+// design now, would drop out (or go out) without a word: say it whenever the list of client files is opened.
+{ const base = qcfAll; qcfAll = async function (r) { const all = await base(r);
+    try { const picked = (await qcfDoc(r))?.data?._client_files || [], gone = picked.filter(p => /\/drawings\/\d+\//.test(p)).some(p => { const f = all.find(x => x.path === p); return !f || / - OLD COPY/.test(f.name); });
+      if (gone) toast(L('⚠ رسومات البروبوزال اتغيرت بعد ما اخترت مرفقات الكوتيشن. راجع الملفات المتعلّم عليها.', '⚠ The proposal drawings changed after the quotation files were picked. Check which files are ticked.'), true); } catch (e) { console.warn('client files', e); }
+    return all; }; }
+
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
   const info = { fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
@@ -144,7 +151,7 @@ function pdHeld(d, ctx) {
   if (!pdDone(d) || !d.hold?.length) return '';
   const list = `<ul class="ltr">${d.hold.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
   if (d.released_at) return `<div class="msg warn" id="pd-held">⚠ ${L('نسخة العميل اتسمح بيها بعد مراجعة الملاحظات دي', 'The client copy was allowed after these points were reviewed')} (${esc(dtL(d.released_at))}):${list}${L('السبب', 'Reason')}: ${esc(d.release_reason || '')}</div>`;
-  const fails = d.hold.some(x => /ratio[ =:]*[1-9]|> *1\.0|not o\.?k|fail|exceed|overstress/i.test(x));      // the server refuses these as well
+  const fails = d.hold.some(x => /ratios?( of| about| is| up to)*[ =:]*[1-9]|> *1\.0|not o\.?k|not safe|(?<!not |no |without )(fail|exceed|overstress)/i.test(x));      // the server refuses these as well
   return `<div class="msg err" id="pd-held"><b>⚠ ${L('نسخة العميل متوقفة. فحص الرسومات لقى:', 'The client copy is held. The check of the drawings found:')}</b>${list}
     ${fails ? L('فيه قطاع أو وصلة مش مستحملة (نسبة أكبر من 1.00)، فنسخة العميل مش هتطلع. عدّل التصميم وارسم تاني.', 'A member or a connection fails (ratio over 1.00), so the client copy cannot go out. Change the design and draw again.') : L('افتح النسخة الكاملة وراجع النقط دي. لو فيه غلط، عدّل التصميم وارسم تاني. لو سليمة، اكتب السبب.', 'Open the full set and look at these points. If something is wrong, change the design and draw again. If it is right, write the reason.')}
     ${L('السطور دي داخلية، ما تتبعتش للعميل.', 'These lines are internal: do not send them to the client.')}
@@ -166,7 +173,7 @@ function pdWire(root, ctx, j, design, rows) {
   const go = $('#pd-go', b); if (go) go.onclick = async () => { go.disabled = true; try { await pdOrder(ctx, j, design); } catch (e) { fail(e); } pdPanel(root, ctx, j, design); };
   const x = $('#pd-x', b); if (x) x.onclick = async () => { x.disabled = true; for (const d of rows) if (pdOpen(d)) { const { error } = await S.sb.rpc('draw_cancel_proposal', { p_id: d.id }); if (error) fail(error); } pdPanel(root, ctx, j, design); };
   const why = $('#pd-why', b), free = $('#pd-free', b); if (why) why.oninput = () => { free.disabled = why.value.trim().length < 5; };
-  if (free) free.onclick = async () => { free.disabled = true; const { error } = await S.sb.rpc('draw_release_client', { p_id: rows[0].id, p_reason: why.value.trim() }); if (error) fail(error); pdPanel(root, ctx, j, design); };
+  if (free) free.onclick = async () => { free.disabled = true; const { error } = await S.sb.rpc('draw_release_client', { p_id: rows[0].id, p_reason: why.value.trim() }); if (error) fail(/newer drawings/.test(error.message) ? new Error(L('اتطلبت رسومات أحدث للمبنى ده، فالنسخة دي ما ينفعش تطلع. استخدم الأحدث، أو "ارسم تاني" من التصميم ده.', 'Newer drawings of this building were ordered, so this copy cannot go out. Use the newer ones, or "Draw again" from this design.')) : error); pdPanel(root, ctx, j, design); };
   $$('[data-pdf]', b).forEach(a => a.onclick = async () => { const [id, kind] = a.dataset.pdf.split('|'), d = rows.find(q => q && String(q.id) === id), f = d.result.files.find(q => q.kind === kind);
     // the project folder knows the file under its final name, also after it moved to Drive
     try { const { data } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', d.id), row = (data || []).find(q => q.name.endsWith('.' + kind)); await downloadPath(row ? fileRef(row) : f.path, row ? row.name : f.name); } catch (e) { fail(e); } });
