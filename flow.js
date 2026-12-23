@@ -78,32 +78,46 @@ async function listFiles(pcode) {
 }
 // N119: files come from the Drive in 4 MB parts, each with its own retries — a cut connection no longer fails the whole file.
 // Before the server update the answer has no x-total: it is the whole file in one piece, as before.
-async function driveBlob(id) {
-  const parts = []; let from = 0, total = null, name = 'file', type = '';
-  do {
-    let r = null, buf = null, last = '';
-    for (let t = 0; t < 4 && !buf; t++) {
-      if (t) await new Promise(res => setTimeout(res, 1200 * t));
-      try {
-        r = await fnFetch(`a=download&id=${encodeURIComponent(id)}&from=${from}`);
-        if (r.ok) { buf = await r.arrayBuffer(); if (total != null && !r.headers.get('x-total')) throw new Error('part'); }
-        else { let j = {}; try { j = await r.json(); } catch (e) { /* */ } last = j.error || ('Drive ' + r.status); if (r.status < 500) throw Object.assign(new Error(last), { stop: true }); }
-      } catch (e) { if (e.stop) throw e; buf = null; last = /[\u0600-\u06FF]/.test(e.message || '') ? e.message : L('النت قطع والملف بينزل — جرّب تاني', 'The connection dropped while the file was loading — try again'); }
-    }
-    if (!buf) throw new Error(last);
-    const tot = Number(r.headers.get('x-total') || 0);
-    if (total == null) { name = decodeURIComponent(r.headers.get('x-name') || 'file'); type = r.headers.get('content-type') || ''; }
-    parts.push(buf); from += buf.byteLength; total = tot || from;
-    if (!buf.byteLength) break;
-  } while (from < total);
-  if (from !== total) throw new Error(L('الملف وصل ناقص — جرّب تاني', 'The file arrived incomplete — try again'));
+// The first part tells the size; the other parts are asked for three at a time instead of one after the other.
+const DRIVE_PARALLEL = 3;
+async function drivePart(id, from, multi) {
+  let last = '';
+  for (let t = 0; t < 4; t++) {
+    if (t) await new Promise(res => setTimeout(res, 1200 * t));
+    try {
+      const r = await fnFetch(`a=download&id=${encodeURIComponent(id)}&from=${from}`);
+      if (r.ok) { const buf = await r.arrayBuffer(); if (multi && !r.headers.get('x-total')) throw new Error('part'); return { r, buf }; }
+      let j = {}; try { j = await r.json(); } catch (e) { /* */ } last = j.error || ('Drive ' + r.status); if (r.status < 500) throw Object.assign(new Error(last), { stop: true });
+    } catch (e) { if (e.stop) throw e; last = /[\u0600-\u06FF]/.test(e.message || '') ? e.message : L('النت قطع والملف بينزل — جرّب تاني', 'The connection dropped while the file was loading — try again'); }
+  }
+  throw new Error(last);
+}
+async function driveBlob(id, onProg) {
+  const short = () => new Error(L('الملف وصل ناقص — جرّب تاني', 'The file arrived incomplete — try again'));
+  const { r, buf } = await drivePart(id, 0, false), step = buf.byteLength, total = Number(r.headers.get('x-total') || 0) || step;
+  const name = decodeURIComponent(r.headers.get('x-name') || 'file'), type = r.headers.get('content-type') || '';
+  const parts = [buf]; let got = step; if (onProg) onProg(got, total);
+  if (got < total) {
+    if (!step) throw short();
+    const n = Math.ceil(total / step); let next = 1, bad = false;
+    const work = async () => { while (next < n && !bad) { const i = next++; try { const p = (await drivePart(id, i * step, true)).buf;
+      if (p.byteLength !== Math.min(step, total - i * step)) throw short(); parts[i] = p; got += p.byteLength; if (onProg) onProg(got, total); } catch (e) { bad = true; throw e; } } };
+    await Promise.all(Array.from({ length: Math.min(DRIVE_PARALLEL, n - 1) }, work));
+  }
+  if (got !== total) throw short();
   return { blob: new Blob(parts, { type }), name };
+}
+// a small line on the screen while files come down: how much arrived out of how much
+function dlBox(title) {
+  const el = document.createElement('div'); el.className = 'up-prog'; document.body.appendChild(el);
+  const mb = x => (x / 1048576).toFixed(1); const set = (got, total, more) => { el.textContent = `⬇ ${title}${more ? ' ' + more : ''}${total ? ` — ${mb(got)} / ${mb(total)} MB` : ''}`; };
+  set(0, 0); return { set, close: () => el.remove() };
 }
 async function downloadPath(path, name) {
   let blob;
   if (String(path).startsWith('gdrive:')) {
-    toast(L('جاري التحميل من جوجل درايف…', 'Downloading from Google Drive…'));
-    let f; try { f = await driveBlob(path.slice(7)); } catch (e) { return fail(e); }
+    const box = dlBox(name || L('جاري التحميل من جوجل درايف…', 'Downloading from Google Drive…'));
+    let f; try { f = await driveBlob(path.slice(7), (g, t) => box.set(g, t)); } catch (e) { return fail(e); } finally { box.close(); }
     blob = f.blob; name = name || f.name;
   } else {
     const { data, error } = await PF().download(path); if (error) return fail(error);

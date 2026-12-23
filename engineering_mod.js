@@ -642,15 +642,25 @@ async function lastNest(pno) { const { data } = await S.sb.from('nest_runs').sel
   }; }
 
 // ── from r12.js ──
-async function fileBlob(row) { const ref = row.path || fileRef(row);
-  if (String(ref).startsWith('gdrive:')) return (await driveBlob(ref.slice(7))).blob;
+async function fileBlob(row, onProg) { const ref = row.path || fileRef(row);
+  if (String(ref).startsWith('gdrive:')) return (await driveBlob(ref.slice(7), onProg)).blob;
   const { data, error } = await PF().download(ref); if (error) throw error; return data; }
+// what goes into a ZIP: a file uploaded several times (same name and size) once, its newest copy;
+// different files under one name all go in, as "name (2).pdf" — inside a ZIP the last one would silently replace the others
+function zipList(rows) {
+  const at = r => String(r.created_at || r.at || ''), one = new Map(), keep = [];
+  rows.forEach(r => { const k = r.size ? r.name + '|' + r.size : null, i = k ? one.get(k) : undefined;
+    if (i === undefined) { if (k) one.set(k, keep.length); keep.push(r); } else if (at(r) > at(keep[i])) keep[i] = r; });
+  const used = new Set(); return keep.map(r => { let n = r.name; for (let i = 2; used.has(n.toLowerCase()); i++) n = r.name.replace(/(\.[^./]*)?$/, (m, e) => ` (${i})${e || ''}`); used.add(n.toLowerCase()); return { ...r, name: n }; });
+}
 async function zipRows(rows, zipName) {
   if (!rows.length) return toast(L('مفيش ملفات', 'No files'), true);
-  toast(`${L('بيجهز', 'Preparing')} ${rows.length} ${L('ملف…', 'files…')}`);
-  try { const z = new PizZip(); for (const r of rows) z.file(r.name, new Uint8Array(await (await fileBlob(r)).arrayBuffer()));
+  const list = zipList(rows), all = list.every(r => Number(r.size)) ? list.reduce((a, r) => a + Number(r.size), 0) : 0; let done = 0;
+  const box = dlBox(L('بيجهز الملفات', 'Preparing files'));
+  try { const z = new PizZip(); for (const [i, r] of list.entries()) { const show = (g, t) => box.set(all ? done + g : g, all || t, `${i + 1} / ${list.length}`); show(0, 0);
+      const b = await fileBlob(r, show); done += b.size; z.file(r.name, new Uint8Array(await b.arrayBuffer())); }
     const b = z.generate({ type: 'blob', compression: 'STORE' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = zipName; document.body.appendChild(a); a.click(); a.remove(); }
-  catch (e) { fail(e); } }
+  catch (e) { fail(e); } finally { box.close(); } }
 async function needZip() { if (window.PizZip) return; await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'pizzip.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 function workSecs(from, to) {   // working seconds between two instants, Riyadh time (UTC+3)
   const a = new Date(from).getTime(), b = new Date(to).getTime(); if (!(b > a)) return 0;
