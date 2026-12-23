@@ -107,7 +107,8 @@ const stDesignJson = (j, f) => { const d = [j.result?.design_json || []].flat();
 
 async function stSend(ctx, j, kind, parent) {
   const est = ctx.est(), [f, more] = stModels(j); if (!f || more) throw new Error(ST_ONE);
-  const design = stDesignJson(j, f); if (stNeedsRail(design)) { const st = await stStation(); if (!st?.rail) throw new Error(stRailText(st)); }
+  const design = stDesignJson(j, f), st = await stStation(); if (stNeedsRail(design) && !st?.rail) throw new Error(stRailText(st));
+  if (!st) throw new Error(L('محطة STAAD لسه ما اتوصلتش، فما اتبعتش حاجة', 'No STAAD station is connected yet, so nothing was sent'));   // the first request a new station takes must be its trial building, not one that was left waiting
   const blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
   const path = await stPut(ctx.r.pcode, f.name, blob);
   const { error } = await S.sb.from('st_jobs').insert({ model_id: est.id, kind, parent_id: parent || null, rf_job: String(j.id),
@@ -229,7 +230,7 @@ async function stPanel(box, root, ctx, j) {
   if (decide) b.push(`<button class="btn" id="st-ok">${(r.proposals || []).length ? L('اعتمد المختار', 'Approve selected') : L('اعتمد النتيجة', 'Approve the result')}</button><button class="btn ghost" id="st-no">${L('رجّع التصميم بالسبب', 'Send back with the reason')}</button>`);
   if (ready && row.editor) b.push(`<button class="btn" id="st-rf">${sent ? L('ابعت القطاعات تاني لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame again') : L('ابعت القطاعات لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame')}</button>`);
   if (sent && !ready) b.push(`<button class="btn" id="st-op">${L('افتح التصميم بالقطاعات المعتمدة', 'Open the design with the approved sections')}</button>`);
-  if (can && std && !noRail && !live && !changed && !waits && !closed && !b.length) b.push(`<button class="btn" id="st-go">${applied || redo ? L('الفحص النهائي على STAAD', 'Final STAAD check') : mine ? L('افحص تاني على STAAD', 'Check again in STAAD') : L('افحص على STAAD', 'Check in STAAD')}</button>`);
+  if (can && std && st && !noRail && !live && !changed && !waits && !closed && !b.length) b.push(`<button class="btn" id="st-go">${applied || redo ? L('الفحص النهائي على STAAD', 'Final STAAD check') : mine ? L('افحص تاني على STAAD', 'Check again in STAAD') : L('افحص على STAAD', 'Check in STAAD')}</button>`);
   const see = row?.status === 'done' && row.files?.['corrected.std'] && row.files?.['result.json'], cur3 = std && (!see || !mine);   // 3D review (r43.js)
   if (see) b.push(`<button class="btn ghost" id="st-3d">🧊 ${L('راجع موديل STAAD 3D', 'Review the STAAD model in 3D')}</button>`);
   if (see || std) b.push(`<button class="btn ghost" id="st-nt">💬 ${L('الملاحظات', 'Notes')}${open ? ` (${open})` : ''}</button>`);
