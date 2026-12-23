@@ -46,13 +46,14 @@ function pdUnsupported(fields, options, design, tool) {
     for (const b of o.buildings) out.push(...pdUnsupported({ ...f, ...b }, null, design, tool).filter(w => !out.some(q => q.en === w.en)));
     if ([f, ...o.buildings].some(b => pdYes({ ...f, ...b }.crane))) no('كرين مع أعمدة مشتركة بين المباني', 'a crane with shared columns between buildings');
     if ([f, ...o.buildings].some(b => pdText({ ...f, ...b }.mezzanine))) no('ميزانين مع أعمدة مشتركة بين المباني', 'a mezzanine with shared columns between buildings');
+    if ([f, ...o.buildings].some(b => pdText({ ...f, ...b }.jack_cols))) no('عمود داخلي متشال (Jack) مع أعمدة مشتركة بين المباني', 'a removed interior column with shared columns between buildings');
     if ([f, ...o.buildings].some(b => pdText({ ...f, ...b }.attachments))) no('كانوبي مع أعمدة مشتركة بين المباني', 'a canopy with shared columns between buildings');
   }
   if (o.optimize || o.alternatives) no('تشغيلة مقارنة بدائل', 'a comparison run');
   const att = pdAttRows(f.attachments);
   if (!att || att.some(a => !a.type)) no('إضافة على الحيطة نوعها مش معروف', 'a wall attachment of an unknown type');
   else { if (att.some(a => a.end)) no('إضافات على حيطان الواجهة', 'attachments on an end wall'); if (att.some(a => a.type !== 'canopy')) newer('باراپت / فاشيا / لين تو', 'parapet / fascia / lean-to'); }
-  if (pdText(f.jack_cols)) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
+  if (pdText(f.jack_cols)) { if (/truss/i.test(pdText(f.jack_type))) no('جمالون مكان العمود المتشال (Jack truss)', 'a jack truss at a removed interior column'); else newer('عمود داخلي متشال (Jack)', 'removed interior column (jack)'); }
   if (/^portal/i.test(pdText(f.wall_bracing))) newer('تربيط Portal في الحيطة', 'portal wall bracing');
   if (/^post/i.test(pdText(f.endwall))) no('واجهة Post and beam', 'post and beam end wall');
   if (/^cap/i.test(pdText(f.int_col_top)) && pdText(f.int_cols)) no('عمود داخلي بـ Cap plate', 'interior column with a cap plate');
@@ -132,17 +133,19 @@ function pdDesign(job, info) {
   if (!info.design && Number(s.n_buildings) > 1) { const c = pdShared(job, info); return c.why ? { why: [...why, ...c.why].filter((w, i, a) => a.findIndex(x => x.en === w.en) === i) } : why.length ? { why } : c; }
   if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
-  const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], att = [].concat(s.attachments?.items || (Array.isArray(s.attachments) ? s.attachments : [])), can = att.filter(a => a.type === 'canopy'), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !((mz.length || att.length) && /^att\d+$/.test(k)));      // att: the frames that carry the floor or a canopy
+  const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], att = [].concat(s.attachments?.items || (Array.isArray(s.attachments) ? s.attachments : [])), can = att.filter(a => a.type === 'canopy'), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !(s.jack && /^jack(\d+|sup)$/.test(k)) && !((mz.length || att.length) && /^att\d+$/.test(k)));      // att: the frames that carry the floor or a canopy
   // from 1.0.10 the engine writes a drawing data file for every design; when it is missing the engine could not write it, and our own reading would hide that
   if (Array.isArray(res.files) && pdFrom(res.version, [1, 0, 10]) && !res.files.some(x => x.kind === 'design_data')) no('RAFCO-Frame ما طلعش ملف بيانات الرسم للمبنى ده، فمفيش رسومات كاد ليه', 'RAFCO-Frame gave no drawing data file for this building, so there are no CAD drawings for it');
-  if (odd.length || s.jack) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
+  if (odd.length || (s.jack && (s.jack.type !== 'beam' || !(s.jack.beams || []).length || (s.jack.warnings || []).length))) no('عمود داخلي متشال (Jack) مش مقروء من النتيجة', 'a removed interior column (jack) that cannot be read from the result');
+  else if (s.jack && !isNew) why.push(pdNewer('عمود داخلي متشال (Jack)', 'removed interior column (jack)'));
+  if (s.jack && (mz.length || att.length)) no('عمود داخلي متشال (Jack) مع ميزانين أو إضافات', 'a removed interior column together with a mezzanine or attachments');
   if (att.length > can.length && !isNew) why.push(pdNewer('باراپت / فاشيا / لين تو', 'parapet / fascia / lean-to'));
   if (att.some(a => !['canopy', 'parapet', 'fascia', 'leanto'].includes(a.type))) no('إضافة على الحيطة نوعها مش معروف', 'a wall attachment of an unknown type');
   if (s.attachments?.warnings?.length) no('إضافة على الحيطة RAFCO-Frame ما اخدهاش زي ما هي', 'RAFCO-Frame did not take a wall attachment as given');
   const wb = s.wall_bracing || {}, portal = !!wb.system && wb.system !== 'x';
   if (portal && !isNew) why.push(pdNewer('تربيط Portal في الحيطة', 'portal wall bracing'));
   // with the low side on the right RAFCO-Frame turns the whole building round, and the result does not say on which side these stand
-  if (/^r/i.test(pdText(f.low_side)) && /^m/i.test(pdText(f.roof_type)) && (att.length || mz.length || (portal && Object.values(wb.walls || {}).includes('x')))) no('ميل واحد ناحية اليمين مع إضافات أو ميزانين (الناحية مش مؤكدة في النتيجة)', 'a single slope to the right with attachments or a mezzanine (the side is not certain in the result)');
+  if (/^r/i.test(pdText(f.low_side)) && /^m/i.test(pdText(f.roof_type)) && (att.length || mz.length || s.jack || (portal && Object.values(wb.walls || {}).includes('x')))) no('ميل واحد ناحية اليمين مع إضافات أو ميزانين (الناحية مش مؤكدة في النتيجة)', 'a single slope to the right with attachments or a mezzanine (the side is not certain in the result)');
   if (!info.design && kinds.some(k => Object.values(S.frames[k]).some(m => m.hot_rolled))) why.push(PD_HOT);
   if (s.crane_support && s.crane_support.system === 'separate') no('أعمدة كرين منفصلة', 'separate crane columns');
   const ew = (S.ewc || (s.ewc || {}).label || '').split('/').map(pdPlate);
@@ -165,30 +168,35 @@ function pdDesign(job, info) {
   const xs = [...mainX, ...ewX].sort((a, b) => a - b), gx = x => pdLetter(xs.indexOf(x)), gl = y.map((_, i) => String(i + 1));
 
   // ---- frames
-  const src = 'RF', uc = pdRatios(s.members);
+  const src = 'RF', uc = pdRatios(s.members), jack = s.jack ? pdJack(s, { mainX, gx, gl, y, kinds: S.line_kinds || {} }) : null; if (jack && jack.why) return { why: jack.why };
   const segs = (m, L, r) => m.segs.map((q, i) => { const last = i === m.segs.length - 1;
     return { from_mm: pdMm(q[0]), to_mm: last ? L : pdMm(q[1]), outer_flange: { b: q[2], t: q[3] }, inner_flange: { b: q[2], t: q[4] }, web_t: q[5], depth_start: q[6], depth_end: q[7],
       ratio: r && r.length === m.segs.length ? r[i] : null, ratio_source: r && r.length === m.segs.length ? src : null }; });
   const frame = (kind, id, title, grids) => {
-    const G = S.frames[kind], U = uc[kind.toUpperCase()] || uc[kind === 'interior' ? 'MAIN' : ''] || [], keys = nc ? null : ['col', ...(mono ? ['colH'] : []), 'raf'];
-    const order = nc ? [...mainX.map((_, i) => 'c' + i), ...Object.keys(G).filter(k => /^r\d+$/.test(k)).sort((a, b) => a.slice(1) - b.slice(1))] : keys;
+    const gone = jack?.gone[grids[0]] || [], own = mainX.filter(x => !gone.includes(gx(x))), G = S.frames[kind], U = uc[kind.toUpperCase()] || uc[kind === 'interior' ? 'MAIN' : ''] || [], keys = nc ? null : ['col', ...(mono ? ['colH'] : []), 'raf'];
+    const order = nc ? [...own.map(x => 'c' + mainX.indexOf(x)), ...Object.keys(G).filter(k => /^r\d+$/.test(k)).sort((a, b) => a.slice(1) - b.slice(1))] : keys;
     const ratio = k => (U.length === order.length ? U[order.indexOf(k)] : null);
     const colKey = i => nc ? 'c' + i : !mono ? 'col' : ((i === 0) === !lowRight ? 'col' : 'colH');
-    const columns = mainX.map((x, i) => { const k = colKey(i), z = roof(x), out = i === 0 ? 'left' : 'right', side = i === 0 ? 'left' : i === mainX.length - 1 ? 'right' : 'center';
+    const columns = own.map(x => { const i = mainX.indexOf(x), k = colKey(i), z = roof(x), out = i === 0 ? 'left' : 'right', side = i === 0 ? 'left' : i === mainX.length - 1 ? 'right' : 'center';
       return { id: 'COL-' + gx(x), grid: gx(x), x, align: side, outer_side: out, z_base: 0, z_top: z, base: null, segments: segs(G[k], z, ratio(k)) }; });
     // rafters: straight pieces between columns and the ridge, each from its lower end
     const cut = [...new Set(mono ? mainX : [...mainX, W / 2])].sort((a, b) => a - b), pc = cut.slice(1).map((b, i) => [cut[i], b]);
     const rafters = pc.map(([a, b], i) => { const up = roof(a) <= roof(b) + 0.01, p = up ? a : b, q = up ? b : a, k = nc ? 'r' + i : 'raf', L = Math.round(Math.hypot(q - p, roof(q) - roof(p)) * 10) / 10;
-      return { id: 'R' + (i + 1), column: mainX.includes(p) ? 'COL-' + gx(p) : null, start: [p, roof(p)], end: [q, roof(q)], start_connection: null, end_connection: null, segments: segs(G[k], L, ratio(k)) }; });
+      return { id: 'R' + (i + 1), column: own.includes(p) ? 'COL-' + gx(p) : null, start: [p, roof(p)], end: [q, roof(q)], start_connection: null, end_connection: null, segments: segs(G[k], L, ratio(k)) }; });
     return { id, title, grids, base: /^fix/i.test(pdText(g.base)) ? 'fixed' : 'pinned', columns, rafters,
       end_wall_columns: kind !== 'end' ? [] : ewX.map(x => ({ id: 'EWC-' + gx(x), grid: gx(x), x, section: { outer_flange: ew[0], web: [ew[1].b, ew[1].t], web_basis: 'overall', inner_flange: ew[2] }, top: 'pinned', bottom: 'pinned',
         base: null, head_connection: null, ratio: (s.ewc || {}).uc ?? null, ratio_source: (s.ewc || {}).uc != null ? src : null })),
       flange_braces: null, weight_kg: null };
   };
   const kindAt = i => (S.line_kinds || {})[String(i + 1)] || (i === 0 || i === nb ? 'end' : 'interior'), at = k => gl.filter((_, i) => kindAt(i) === k);
-  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ...kinds.filter(k => /^att\d+$/.test(k)).map(k => [k, 'RIGID FRAME']), ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
+  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ['jacksup', 'RIGID FRAME CARRYING THE JACK BEAM'], ...kinds.filter(k => /^jack\d+$/.test(k)).map(k => [k, 'RIGID FRAME ON THE JACK BEAM']), ...kinds.filter(k => /^att\d+$/.test(k)).map(k => [k, 'RIGID FRAME']), ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
   if (frames.some(F => F.rafters.some(r => !r.segments.length)) || frames.some(F => [...F.columns, ...F.rafters].some(m => { const L = m.z_top ?? Math.hypot(m.end[0] - m.start[0], m.end[1] - m.start[1]), e = m.segments; return Math.abs((e.length > 1 ? e[e.length - 1].from_mm : 0) - L) < 50 || L <= 0; })))
     return { why: [{ ar: 'أطوال القطاعات مش راكبة على المبنى', en: 'the section lengths do not match the building' }] };
+
+  // the beam in place of a removed column: its top is the underside of the lowest rafter over it
+  if (jack) for (const b of jack.beams) { const x = mainX.find(v => gx(v) === b.cross_grid), under = frames.filter(F => F.grids.some(n => jack.gone[n]?.includes(b.cross_grid) && b.over.includes(n))).flatMap(F => F.rafters.flatMap(r => { const L = Math.hypot(r.end[0] - r.start[0], r.end[1] - r.start[1]), k = L / Math.abs(r.end[0] - r.start[0]);
+    return Math.abs(r.start[0] - x) < 1 ? [roof(x) - r.segments[0].depth_start * k] : Math.abs(r.end[0] - x) < 1 ? [roof(x) - r.segments[r.segments.length - 1].depth_end * k] : []; }));
+    if (!under.length) return { why: [{ ar: 'منسوب كمرة الـ Jack مش مقروء', en: 'the level of the jack beam cannot be read' }] }; b.top = Math.round(Math.min(...under) * 10) / 10; }
 
   // ---- bracing, purlins, girts
   const sec = s.secondary || {}, qty = t => (s.quantities || []).find(q => String(q.item).startsWith(t)), rod = t => { const m = /ROD\s*([\d.]+)/i.exec(t || ''); return m ? 'ROD ' + m[1] : null; };
@@ -253,6 +261,7 @@ function pdDesign(job, info) {
     frames,
     bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: strut?.struts || null, ...(pf ? { portals: pf.portals } : {}) },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
+    ...(jack ? { sections: jack.sections, jack_beams: jack.beams.map(({ over, ...b }) => b) } : {}),
     cranes, connections: [], bases: [], reactions: null, weights: null, issues: [...pdIssues(s), ...(strut?.issue ? [strut.issue] : [])],
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
@@ -461,6 +470,20 @@ function pdInterior(v, span, n) {
 }
 
 /** use ratios per frame title, one list per member in the order the engine writes them */
+/** the columns that are left out and the beams that carry the roof there. RAFCO-Frame designs the frames beside the opening with the reactions of the beam (jack.py, support) */
+function pdJack(s, g) {
+  const no = (ar, en) => ({ why: [{ ar, en }] }), gone = {}, beams = [], sections = {}, inner = g.mainX.slice(1, -1).map(g.gx);
+  for (const b of s.jack.beams) {
+    const m = /^GL (\d+)-(\d+)$/.exec(pdText(b.lines)), S = pdBu(b.section), a = m && g.gl.indexOf(m[1]), e = m && g.gl.indexOf(m[2]), over = m && a >= 0 && e > a + 1 ? g.gl.slice(a + 1, e) : null, q = (s.quantities || []).find(v => new RegExp(`^Jack Beam ${b.tag} on GL ${b.grid} `, 'i').test(v.item));
+    if (!over || !S || !inner.includes(b.grid) || !(Math.abs(g.y[e] - g.y[a] - Number(b.L) * 1000) < 6) || !q || pdText(q.section) !== pdText(b.section) || [...(b.removed || [])].sort().join() !== over.map(n => `${n}/${b.grid}`).sort().join()) return no('مكان أو قطاع كمرة الـ Jack مش مقروء', 'the place or the section of the jack beam cannot be read');
+    for (const n of over) (gone[n] = gone[n] || []).push(b.grid);
+    sections[b.tag + '-S'] = S; beams.push({ id: b.tag, cross_grid: b.grid, from_grid: m[1], to_grid: m[2], section: b.tag + '-S', top: null, ratio: b.ur ?? null, ratio_source: b.ur != null ? 'RF' : null, start_connection: null, end_connection: null, seat_connection: null, in_frame_design: true, over });
+  }
+  // every frame of a kind stands on the same columns, and the frames that carry a beam keep theirs
+  for (const n of g.gl) { const k = pdText(g.kinds[n]); if (/^jack\d+$/.test(k) !== !!gone[n] || (gone[n] && g.gl.some(v => g.kinds[v] === k && (gone[v] || []).slice().sort().join() !== gone[n].slice().sort().join()))) return no('الفريمات اللي على كمرة الـ Jack مش راكبة على النتيجة', 'the frames on the jack beam do not match the result'); }
+  if (beams.some(b => [b.from_grid, b.to_grid].some(n => gone[n]?.includes(b.cross_grid)))) return no('كمرة Jack من غير عمود يشيلها', 'a jack beam without a column that carries it');
+  return { gone, beams, sections };
+}
 /** pipe struts of their own beside the purlins and the eave purlins (RAFCO-Frame 1.0.10, only when the purlins are not enough). The result gives their number, not their places: a line at every bracing point between the walls, two at the ridge */
 function pdStruts(s, panels, profile) {
   const q = t => (s.quantities || []).find(v => String(v.item).startsWith(t)), R = q('Separate roof struts'), E = q('Separate eave struts'); if (!R && !E) return null;
@@ -474,6 +497,22 @@ function pdRatios(members) {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, [...v.values()]]));
 }
 
+/** RAFCO-Frame 1.0.10 writes the removed column, its base plate and its connection for the frame on the jack beam as well, and not the beam: the frame gets the columns of our own reading, checked against the result */
+function pdFileJack(d, own) {
+  if ((d.jack_beams || []).length) { if (d.jack_beams.length !== own.jack_beams.length) throw new Error('design_data: jack beams'); return; }
+  const at = (l, k, v) => l.find(q => Math.abs(q[k] - v) < 1)?.name, gx = n => at(d.geometry.cross_grids, 'x', own.geometry.cross_grids.find(q => q.name === n).x), gy = n => at(d.geometry.long_grids, 'y', own.geometry.long_grids.find(q => q.name === n).y);
+  const beams = own.jack_beams.map(b => ({ ...b, cross_grid: gx(b.cross_grid), from_grid: gy(b.from_grid), to_grid: gy(b.to_grid) })); if (beams.some(b => !b.cross_grid || !b.from_grid || !b.to_grid)) throw new Error('design_data: grid names');
+  for (const F of d.frames) { const m = own.frames.find(q => q.grids.join() === F.grids.join()); if (!m) throw new Error('design_data: frame types');
+    const gone = F.columns.filter(c => !m.columns.some(q => Math.abs(q.x - c.x) < 1)); if (F.columns.length - gone.length !== m.columns.length || gone.some(c => c.align !== 'center')) throw new Error('design_data: frame columns');
+    if (/JACK/.test(m.title)) F.title = m.title; if (!gone.length) continue;
+    F.columns = F.columns.filter(c => !gone.includes(c));
+    if ('weight_kg' in F) F.weight_kg = null; // it still counts the column that was removed
+    for (const r of F.rafters) { if (gone.some(c => c.id === r.column)) r.column = null;
+      for (const e of ['start', 'end']) if (gone.some(c => Math.abs(c.x - r[e][0]) < 1)) { const k = e + '_connection', id = r[k]; r[k] = null; const c = d.connections.find(q => q.id === id); if (!c) continue;
+        const here = l => l.frame === F.id && l.member === r.id; c.locations = c.locations.filter(l => !(here(l) && l.end === e)); if (c.ratios_by_location && !c.locations.some(here)) c.ratios_by_location = c.ratios_by_location.filter(l => !here(l)); } } }
+  d.connections = d.connections.filter(c => c.locations.length);
+  Object.assign(d, { schema_version: '0.3', jack_beams: beams, sections: { ...(d.sections || {}), ...own.sections } }); pdOwnSource(d, own);
+}
 const pdOwnSource = (d, own) => { const s = own.ratio_sources[0]; if (!d.ratio_sources.some(q => q.id === s.id)) d.ratio_sources.push(s); };
 
 /** the attachments of our own reading, put into the drawing data file. RAFCO-Frame 1.0.10 writes the steel of the main building only, and it puts the knee and the base plate of a lean-to
@@ -518,6 +557,7 @@ function pdFromFile(file, own, info) {
   for (const F of d.frames) { const m = (own?.frames || []).find(q => q.grids.join() === F.grids.join()), n = m && /\([^()]* \/ [^()]*\)$/.exec(m.title); if (n && !F.title.includes(n[0])) F.title += ' ' + n[0]; }
   if (own?.materials?.hot_rolled && d.materials) pdHotGrade(d.materials, d.materials.hot_rolled || own.materials.hot_rolled);
   if (own?.bracing?.struts && d.bracing && !d.bracing.struts) d.bracing.struts = own.bracing.struts;
+  if (own?.jack_beams) pdFileJack(d, own);
   if (own?.attachments) pdFileAttach(d, own);
   if (own?.bracing?.portals) { const have = d.bracing?.portals || [];
     if (have.length && have.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0) !== own.bracing.portals.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0)) throw new Error('design_data: portal frames');
