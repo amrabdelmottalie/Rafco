@@ -71,9 +71,11 @@ function snLimits(row, M) {
     if (l.item === 'eave_drift') { const h = Math.max(...js.map(j => M.J.get(j)[1])) - base; if (h > 0) out.push(['Eave sway', 'sway', '', snRuns(ls), over(h, mm)]); }
     if (l.item === 'rafter_deflection') {
       const on = new Set(js), gls = new Set([...M.map].filter(([id]) => { const e = M.E.get(id); return e && (on.has(e.a) || on.has(e.b)); }).map(([, g]) => g.gl)), by = new Map();
-      for (const gl of gls) { const ids = [...M.map].filter(([id, g]) => g.gl === gl && /^raf/i.test(g.group) && M.E.has(id)).map(([id]) => id), q = ids.flatMap(id => [M.E.get(id).pa, M.E.get(id).pb]); if (!q.length) continue;
-        const w = Math.hypot(Math.max(...q.map(v => v[0])) - Math.min(...q.map(v => v[0])), Math.max(...q.map(v => v[2])) - Math.min(...q.map(v => v[2]))), k = over(w, mm); if (w > 0.01) (by.get(k) || by.set(k, []).get(k)).push(snRuns(ids)); }
-      for (const [k, a] of by) out.push([`Rafter, vertical${l.frame ? ` (${String(l.frame).replace(/_/g, ' ')} frames)` : ''}`, 'vertical', a.join(' ; '), snRuns(ls), k]);
+      // RAFCO-Frame 1.0.10.1: one limit per bay, with the bay's ends. The rafter pieces of that bay are those whose middle is between them
+      const [x0, x1] = [l.span_from_m, l.span_to_m].map(v => (v == null || v === '' ? NaN : Number(v))), bay = x1 > x0, inBay = id => { const e = M.E.get(id), x = (e.pa[0] + e.pb[0]) / 2; return !bay || (x > x0 && x < x1); };
+      for (const gl of gls) { const ids = [...M.map].filter(([id, g]) => g.gl === gl && /^r(af|\d)/i.test(g.group) && M.E.has(id) && inBay(id)).map(([id]) => id), q = ids.flatMap(id => [M.E.get(id).pa, M.E.get(id).pb]); if (!q.length) continue;
+        const w = Math.hypot(Math.max(...q.map(v => v[0])) - Math.min(...q.map(v => v[0])), Math.max(...q.map(v => v[2])) - Math.min(...q.map(v => v[2]))), k = over(w, mm); if (w > 0.01 && !(bay && Math.abs(w - (x1 - x0)) > 0.1 * (x1 - x0))) (by.get(k) || by.set(k, []).get(k)).push(snRuns(ids)); }
+      for (const [k, a] of by) out.push([`Rafter, vertical${l.frame ? ` (${String(l.frame).replace(/_/g, ' ')} frames)` : ''}${bay ? `, bay ${+x0.toFixed(2)} to ${+x1.toFixed(2)} m` : ''}${l.case ? `, ${l.case}` : ''}`, 'vertical', a.join(' ; '), snRuns(ls), k]);
     }
   }
   return out;
