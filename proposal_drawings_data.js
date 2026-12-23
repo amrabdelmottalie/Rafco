@@ -262,7 +262,7 @@ function pdDesign(job, info) {
     bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: strut?.struts || null, ...(pf ? { portals: pf.portals } : {}) },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
     ...(jack ? { sections: jack.sections, jack_beams: jack.beams.map(({ over, ...b }) => b) } : {}),
-    cranes, connections: [], bases: [], reactions: null, weights: null, issues: [...pdIssues(s), ...(strut?.issue ? [strut.issue] : [])],
+    cranes, connections: [], bases: [], reactions: null, weights: null, issues: [...pdIssues(s), ...(strut?.issue ? [strut.issue] : []), ...pdHeavy(s, info.design)],
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
   frames.forEach(F => { F.kind_ = kindAt(gl.indexOf(F.grids[0])); });
@@ -289,7 +289,7 @@ function pdShared(job, info) {
   if (parts.length) return no(`مباني بأعمدة مشتركة ومعاها ${parts.join(' + ')}`, `buildings with shared columns and ${parts.join(' + ')}`);
   if ((b.member_choice || []).some(m => m.type === 'hot') || (b.quantities || []).some(q => /hot rolled/i.test(q.section))) return { why: [PD_HOT] };
   return { check: d => { const G = d.geometry || {}, near = (x, y) => Math.abs(x - y) < 2, F = d.frames.find(f => f.rafters.length), n = (G.long_grids || []).length;
-    return near(G.width, g.span * 1000) && near(G.length, g.bays.reduce((x, y) => x + Number(y), 0) * 1000) && near(G.eave, g.eave * 1000) && n === g.bays.length + 1 && d.frames.reduce((k, f) => k + f.grids.length, 0) === n && F.columns.length === (b.spans || []).reduce((k, q) => k + 1 + (q.cols || []).length, 1) && d.secondary?.purlins?.lines === lines && pdRafterL(F).reduce((k, L) => k + pdToolLines(L, d.secondary.purlins).length, 0) === lines; }, issues: [...pdIssues({ ...b, warnings: res.summary.warnings }), ...((b.quantities || []).some(q => /^Separate (roof|eave) struts/.test(q.item)) ? [PD_STRUTS] : [])] };
+    return near(G.width, g.span * 1000) && near(G.length, g.bays.reduce((x, y) => x + Number(y), 0) * 1000) && near(G.eave, g.eave * 1000) && n === g.bays.length + 1 && d.frames.reduce((k, f) => k + f.grids.length, 0) === n && F.columns.length === (b.spans || []).reduce((k, q) => k + 1 + (q.cols || []).length, 1) && d.secondary?.purlins?.lines === lines && pdRafterL(F).reduce((k, L) => k + pdToolLines(L, d.secondary.purlins).length, 0) === lines; }, issues: [...pdIssues({ ...b, warnings: res.summary.warnings }), ...((b.quantities || []).some(q => /^Separate (roof|eave) struts/.test(q.item)) ? [PD_STRUTS] : []), ...pdHeavy(b, info.design)] };
 }
 
 /** every sheet prints the grade of the built up members as the grade of all members, so the hot rolled grade stands beside it */
@@ -327,11 +327,23 @@ function pdCanopy(s, items, g) {
 const pdBu = v => { const m = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(v)); return m && { kind: 'built_up', top: { b: +m[1], t: +m[2] }, bottom: { b: +m[1], t: +m[2] }, web_t: +m[4], depth: [+m[3]] }; };
 /** the open points of the result on top of those of the file. RAFCO-Frame's file has a ratio over 1.0 only as a warning, which the drawing program does not list as a blocker: it would not hold the client copy */
 function pdAddIssues(d, issues) {
-  d.issues = (d.issues || []).map(q => (issues.some(i => i.text === q.text) ? { ...q, severity: 'blocking', resolved_by: null, resolved_at: null } : q));
+  d.issues = (d.issues || []).map(q => (issues.some(i => i.text === q.text && i.severity === 'blocking') ? { ...q, severity: 'blocking', resolved_by: null, resolved_at: null } : q));
   d.issues.push(...issues.filter(i => !d.issues.some(q => q.text === i.text)));
 }
 const pdIssue = (id, text) => ({ id, severity: 'blocking', ref: 'rafco-frame', text, found_by: 'source', resolved_by: null, resolved_at: null });
 const PD_STRUTS = pdIssue('ST-1', 'the separate roof and eave struts of the design are not on the drawings: their places are not certain');
+/** RAFCO-Frame gives some lines of purlins and girts a heavier section: on the roof strut lines, at the eaves, and where columns are held. The drawing data has one section for all purlins and one for all girts,
+    and that is what the sheets print. The lines are named here. On design drawings this is an open point, so they stay a draft. A proposal only tells the engineer: its client set shows no sections of purlins and girts. */
+const PD_HEAVY = 'PG-1';
+function pdHeavy(s, design) {
+  const all = (s.quantities || []).map(q => ({ item: pdText(q.item), section: pdText(q.section), qty: pdText(q.qty) })).filter(q => /purlin|girt/i.test(q.item) && /^[ZC]\d/i.test(q.section)), base = n => (all.find(q => q.item.startsWith(n)) || {}).section || null;
+  const pur = base('Roof purlins'), girt = base('Side wall girts'), pipes = (s.quantities || []).some(q => /^Separate (roof|eave) struts/.test(q.item));
+  // attachments are drawn with their own sections, and the sheets name the eave purlin when there are no separate struts
+  const odd = all.filter(q => !/^(canopy|parapet|fascia|lean-to)\b/i.test(q.item) && !(/^eave purlins/i.test(q.item) && !pipes) && q.section !== (/girt/i.test(q.item) ? girt : pur));
+  if (!odd.length) return [];
+  const text = `the sheets show one section for all purlins (${pur || 'none'}) and one for all girts (${girt || 'none'}), but the design has other sections here: ${odd.map(q => `${q.item.replace(/\s*\(extra thickness[^)]*\)/i, '')} = ${q.section}, ${q.qty}`).join('; ')}`;
+  return [{ ...pdIssue(PD_HEAVY, text), severity: design ? 'blocking' : 'warning' }];
+}
 const PD_ATT_NAME = { canopy: 'CANOPY', parapet: 'PARAPET', fascia: 'FASCIA', leanto: 'LEAN-TO' }, PD_ATT_AR = { canopy: 'الكانوبي', parapet: 'الباراپت', fascia: 'الفاشيا', leanto: 'اللين تو' };
 
 /** canopies, parapets, fascias and lean-tos on the side walls, as RAFCO-Frame lays them out (attach.py, cad3d.py att_3d): the same steel at every grid line of the attachment.
