@@ -227,13 +227,24 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-nr
 // ======================================================================
 const OPENABLE = /\.(pdf|png|jpe?g|gif|webp|svg|txt|csv|html?)$/i;
 async function openFileRow(row) {   // view in the app when the browser can show it, otherwise download (opens with the PC program)
-  try { const b = await fileBlob(row), nm = row.name.split('/').pop();
+  const nm = row.name.split('/').pop(), box = dlBox(nm);
+  try { const b = await fileBlob(row, (g, t) => box.set(g, t));
     if (OPENABLE.test(nm)) { const t = /\.pdf$/i.test(nm) ? 'application/pdf' : b.type; const u = URL.createObjectURL(new Blob([b], { type: t })); const w = window.open(u, '_blank'); if (!w) { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.click(); } setTimeout(() => URL.revokeObjectURL(u), 300000); }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = nm; document.body.appendChild(a); a.click(); a.remove(); }
-  } catch (e) { fail(e); } }
-// rows: [{name:'A/B/x.pdf', path|drive_id, created_at, uploaded_by_name, isNew}] ; opt: {title, zip, drive, newSince}
+  } catch (e) { fail(e); } finally { box.close(); } }
+// rows: [{name:'A/B/x.pdf', path|drive_id, created_at, uploaded_by_name, isNew}] ; opt: {title, zip, drive, fileLinks, newSince}
+// opt.drive: the Drive folder address, or a function that gets it from the server; opt.fileLinks: "Drive" beside every file
+const _drvFolder = {};
+function driveFolderUrl(pcode, folder) {   // asked once per folder; an error is not kept, so opening the folder again tries again
+  const k = pcode + '/' + folder; if (_drvFolder[k]) return _drvFolder[k];
+  return _drvFolder[k] = (async () => { const r = await fnFetch(`a=folder&pcode=${encodeURIComponent(pcode)}&folder=${encodeURIComponent(folder)}`); const j = await r.json().catch(() => ({}));
+    if (!r.ok || !/^https:\/\/drive\.google\.com\//.test(j.url || '')) throw new Error(j.error || 'Drive ' + r.status); return j.url; })().catch(e => { delete _drvFolder[k]; throw e; });
+}
 function folderViewer(el, rows, opt = {}) {
-  let cwd = opt.start || '';
+  el._fv = opt;
+  let cwd = opt.start || '', drv = typeof opt.drive === 'string' ? opt.drive : null, drvWhy = '';
+  const drvBtn = () => drv ? `<a class="btn ghost sm" data-fv="drive" href="${esc(drv)}" target="_blank" rel="noopener">🔗 Google Drive</a>`
+    : `<button class="btn ghost sm" data-fv="drive" disabled title="${esc(drvWhy || (opt.drive ? L('بيجيب لينك الفولدر…', 'Getting the folder link…') : L('الملفات دي على سيرفر البرنامج، مش على Google Drive', 'These files are on the ERP server, not on Google Drive')))}">🔗 Google Drive</button>`;
   const draw = () => {
     const pre = cwd ? cwd + '/' : '', inDir = rows.filter(r => r.name.startsWith(pre));
     const dirs = [...new Set(inDir.map(r => r.name.slice(pre.length)).filter(n => n.includes('/')).map(n => n.split('/')[0]))].sort();
@@ -242,19 +253,20 @@ function folderViewer(el, rows, opt = {}) {
     const crumbs = [''].concat(cwd ? cwd.split('/') : []);
     el.innerHTML = `<div class="fv"><div class="fv-h"><span class="fv-crumbs">${crumbs.map((c, i) => `<span class="link" data-cd="${esc(crumbs.slice(1, i + 1).join('/'))}">${i ? esc(c) : '📁 ' + esc(opt.title || L('الملفات', 'Files'))}</span>`).join(' / ')}</span><div class="grow"></div>
         <button class="btn ghost sm" data-fv="zip">⬇ Download${cwd ? ` (${esc(cwd.split('/').pop())})` : ''}</button>
-        <button class="btn ghost sm" data-fv="drive" ${opt.drive ? '' : 'disabled title="' + L('Google Drive لسه مش مربوط — الملفات على سيرفر البرنامج', 'Google Drive is not linked yet — the files are on the ERP server') + '"'}>🔗 Google Drive</button></div>
+        ${drvBtn()}</div>
       <div class="fv-list">${!dirs.length && !files.length ? `<div class="muted" style="padding:10px">${L('فاضي', 'Empty')}</div>` : ''}
         ${dirs.map(d => { const n = rows.filter(r => r.name.startsWith(pre + d + '/')); return `<div class="fv-i dir" data-dir="${esc(d)}">📁 <b>${esc(d)}</b> <span class="muted">${n.length}</span>${n.some(isNew) ? ' <span class="pill ret">New</span>' : ''}</div>`; }).join('')}
         ${files.map(r => `<div class="fv-i file" data-f="${rows.indexOf(r)}" title="${L('دبل كليك يفتح الملف', 'Double-click to open')}">${/\.pdf$/i.test(r.name) ? '📕' : /\.(xlsx?|csv)$/i.test(r.name) ? '📗' : /\.(docx?)$/i.test(r.name) ? '📘' : /\.(dwg|dxf|ifc|db1)$/i.test(r.name) ? '📐' : /\.(png|jpe?g|gif|webp)$/i.test(r.name) ? '🖼' : '📄'} <span class="ltr">${esc(r.name.slice(pre.length))}</span>
-          ${isNew(r) ? '<span class="pill ret">New</span>' : ''} <span class="muted">${esc(r.uploaded_by_name || r.by || '')} ${esc(String(r.created_at || r.at || '').slice(0, 10))}</span><span class="grow"></span><span class="link" data-dl="${rows.indexOf(r)}">⬇</span></div>`).join('')}</div></div>`;
+          ${isNew(r) ? '<span class="pill ret">New</span>' : ''} <span class="muted">${esc(r.uploaded_by_name || r.by || '')} ${esc(String(r.created_at || r.at || '').slice(0, 10))}</span><span class="grow"></span>${opt.fileLinks && driveUrl(r.path || fileRef(r)) ? `<a class="link" data-drv href="${esc(driveUrl(r.path || fileRef(r)))}" target="_blank" rel="noopener" title="${L('افتح الملف في Google Drive من غير تنزيل', 'Open the file in Google Drive without downloading')}">🔗 Drive</a> &nbsp; ` : ''}<span class="link" data-dl="${rows.indexOf(r)}">⬇</span></div>`).join('')}</div></div>`;
     $$('[data-cd]', el).forEach(a => a.onclick = () => { cwd = a.dataset.cd; draw(); });
     $$('[data-dir]', el).forEach(a => { a.ondblclick = a.onclick = () => { cwd = pre + a.dataset.dir; draw(); }; });
     $$('[data-f]', el).forEach(a => a.ondblclick = () => openFileRow(rows[Number(a.dataset.f)]));
     $$('[data-dl]', el).forEach(a => a.onclick = e => { e.stopPropagation(); const r = rows[Number(a.dataset.dl)]; downloadPath(r.path || fileRef(r), r.name.split('/').pop()); });
     $('[data-fv="zip"]', el).onclick = async () => { await needZip(); zipRows(inDir.map(r => ({ ...r, name: r.name.slice(pre.length) })), `${(opt.zip || 'files')}${cwd ? '_' + cwd.replace(/\//g, '_') : ''}.zip`); };
-    const dv = $('[data-fv="drive"]', el); if (dv && opt.drive) dv.onclick = () => window.open(opt.drive, '_blank');
+    $$('[data-drv]', el).forEach(a => a.ondblclick = e => e.stopPropagation());
   };
   draw();
+  if (typeof opt.drive === 'function') opt.drive().then(u => { drv = u; }, e => { drvWhy = e.message; }).then(() => { const b = $('[data-fv="drive"]', el); if (b && el._fv === opt) b.outerHTML = drvBtn(); });
 }
 // a file input that takes a whole folder (sub-folders kept) — plus the usual single-file picker
 const folderInput = (attrs = '') => `<input type="file" webkitdirectory directory multiple ${attrs}>`;
@@ -371,12 +383,14 @@ async function rfqFolders(B, r, canUp) {
   const conRows = rows('contract').concat(cons.filter(c => c.file_path && !seen.has(c.file_path)).map(c => ({ name: c.file_path.split('/').pop().replace(/^[a-z0-9]+_/, ''), path: c.file_path, created_at: c.created_at })));
   const client = rows('rfq'), lastSeen = S._fvSeen?.[r.pcode] || null;
   const F = [['client', '📂 Client Files', client], ['quote', '📄 Quotation', quoteRows], ['contract', '📑 Contract', conRows]];
-  const drive = r.drive_link || null;
+  // the folder the program made on the company Drive; if the files are not there, the link the salesman typed on the order
+  const DF = { client: 'rfq', quote: 'quotation', contract: 'contract' };
+  const drive = (k, rs) => rs.some(x => String(x.path).startsWith('gdrive:')) ? () => driveFolderUrl(r.pcode, DF[k]) : k === 'client' && /^https?:\/\//i.test(r.drive_link || '') ? r.drive_link : null;
   B.innerHTML = `<div class="fv-tiles">${F.map(([k, t, rs]) => `<div class="card fv-tile" data-fk="${k}"><b>${t}</b><div class="muted">${rs.length} ${L('ملف', 'files')}${k === 'client' && rs.some(x => /^Rev\d+\//.test(x.name)) ? ' · Rev' : ''}</div></div>`).join('')}</div>
     ${canUp ? `<div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap"><label class="btn ghost sm">⬆ ${L('رفع ملفات للعميل', 'Upload client files')}<input type="file" id="fv-up" multiple hidden></label><label class="btn ghost sm">📁 Attach folder<input type="file" id="fv-upd" webkitdirectory directory multiple hidden></label></div>` : ''}<div id="fv-b"></div>`;
   const open = k => { const [, t, rs] = F.find(x => x[0] === k); $$('.fv-tile', B).forEach(x => x.classList.toggle('active', x.dataset.fk === k));
     const lastRev = Math.max(0, ...client.map(x => Number((x.name.match(/^Rev(\d+)\//) || [])[1]) || 0));
-    folderViewer($('#fv-b', B), rs, { title: t.replace(/^\S+\s/, ''), zip: `${r.pcode}_${k}`, drive, isNew: k === 'client' && lastRev ? x => x.name.startsWith('Rev' + String(lastRev).padStart(2, '0') + '/') : null }); };
+    folderViewer($('#fv-b', B), rs, { title: t.replace(/^\S+\s/, ''), zip: `${r.pcode}_${k}`, drive: drive(k, rs), fileLinks: true, isNew: k === 'client' && lastRev ? x => x.name.startsWith('Rev' + String(lastRev).padStart(2, '0') + '/') : null }); };
   $$('.fv-tile', B).forEach(x => { x.onclick = () => open(x.dataset.fk); x.ondblclick = () => open(x.dataset.fk); });
   open('client');
   const up = async fs => { if (!fs.length) return; toast(L('جاري الرفع…', 'Uploading…')); try { await attachFiles(r.pcode, 'rfq', fs, { kind: 'client' }); toast('✔'); rfqFolders(B, r, canUp); } catch (e) { fail(e); } };
