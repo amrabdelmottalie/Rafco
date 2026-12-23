@@ -22,7 +22,7 @@ Object.assign(EN, { 'المشاريع': 'Projects' });
 // ---------- Note 14 — equipment: requested by the installation manager only; the PM sees estimated / actual time and the daily log ----------
 { const base = equipTab; equipTab = async function (el, pno, month) {
     await base(el, pno, month);
-    try { const instOk = isCEO() || ME().role === 'installation' || isHead('installation');
+    try { const instOk = isCEO() || hasR(['installation']) || isHead('installation');
       if (!instOk) { const b = $('#eq-add', el); if (b) b.remove(); $$('[data-ed]', el).forEach(c => { c.disabled = true; }); }
       const { eq, days } = await equipData(pno); if (!eq.length) return;
       const wd = (a, b) => { if (!a) return null; let n = 0; const d = new Date(a), e = new Date(b || today()); while (d <= e) { if (d.getDay() !== 5) n++; d.setDate(d.getDate() + 1); } return n; };

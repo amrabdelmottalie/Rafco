@@ -86,7 +86,7 @@ async function pagePRs2() {
   const [prs, lines] = await Promise.all([fetchAll(() => S.sb.from('purchase_requests').select('*').order('id', { ascending: false })),
     fetchAll(() => S.sb.from('pr_lines').select('pr_id,ordered,unit_wt').not('pr_id', 'is', null))]);
   const agg = {}; lines.forEach(l => { const a = agg[l.pr_id] = agg[l.pr_id] || { n: 0, w: 0 }; a.n++; a.w += nz(l.ordered) * nz(l.unit_wt); });
-  const proc = can.proc ? can.proc() : ['procurement', 'admin'].includes(ME().role);
+  const proc = can.proc ? can.proc() : hasR(['procurement', 'admin']);
   $('#page').innerHTML = `<div class="page-head"><h1>${L('طلبات الشراء من الأقسام', 'Purchase requests from departments')}</h1><div class="grow"></div><button class="btn ghost" id="pq-new">+ ${L('طلب شراء', 'Purchase request')}</button></div>
     <div class="filters"><div><label>${L('الحالة', 'Status')}</label><select id="pq-st"><option value="submitted">${PR_ST.submitted}</option><option value="po">${PR_ST.po}</option><option value="">${L('الكل', 'All')}</option></select></div>
       <div><label>${L('النوع', 'Type')}</label><select id="pq-c"><option value="">${L('الكل', 'All')}</option>${Object.entries(PRC).map(([k, c]) => `<option value="${k}">${c.en}</option>`).join('')}</select></div>

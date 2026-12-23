@@ -105,8 +105,8 @@ const NOTICE_OPEN = {
   variation: async n => openProject(n.project_no, 'var'),
   chat_m: async n => chatJump(n.ref),
 };
-const isProcU = () => isCEO() || ME().role === 'procurement' || (typeof isHead === 'function' && isHead('procurement'));
-const SR_PAGE = () => { const r = ME().role; return r === 'storekeeper' ? 'store_sitereq' : r === 'procurement' ? 'proc_sitereq' : r === 'installation' ? 'inst_sitereq' : r === 'pm' ? 'pm_sitereq' : (PAGES[S.page]?.g === 'inst' ? 'inst_sitereq' : 'pm_sitereq'); };
+const isProcU = () => isCEO() || hasR(['procurement']) || (typeof isHead === 'function' && isHead('procurement'));
+const SR_PAGE = () => { const r = ME().role; return hasR(['storekeeper']) ? 'store_sitereq' : hasR(['procurement']) ? 'proc_sitereq' : hasR(['installation']) ? 'inst_sitereq' : hasR(['pm']) ? 'pm_sitereq' : (PAGES[S.page]?.g === 'inst' ? 'inst_sitereq' : 'pm_sitereq'); };
 async function chatPeople() { if (!S._cppl || Date.now() - (S._cpplAt || 0) > 300000) { const { data } = await S.sb.rpc('chat_people'); S._cppl = (data || []).filter(p => p.id !== S.user?.id); S._cpplAt = Date.now(); } return S._cppl; }
 const CHAT_OPENERS = {
   po: id => openPo(Number(id)), subcon: async id => { const { data } = await S.sb.from('subcon_requests').select('*').eq('id', Number(id)).maybeSingle(); if (data) openSubcon(data); },

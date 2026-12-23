@@ -96,7 +96,7 @@ function permBanner() {
 }
 function permAsStart(prof, eff) {
   S._permAs = { name: prof.full_name || prof.email, real: S.profile, realPerm: S.perm };
-  S.profile = { ...S.profile, role: prof.role, dept: prof.dept }; S.perm = { ...(eff.has ? eff : { has: false }), enforced: true };
+  S.profile = { ...S.profile, role: prof.role, dept: prof.dept, pos: prof.pos || null, depts: prof.depts || [], view_depts: prof.view_depts || [] }; S.perm = { ...(eff.has ? eff : { has: false }), enforced: true };
   permApplyModules(); go('home');
 }
 function permAsEnd() { if (!S._permAs) return; S.profile = S._permAs.real; S.perm = S._permAs.realPerm; S._permAs = null; permApplyModules(); go('perms'); }
@@ -109,7 +109,7 @@ async function pagePerms(tab) {
   // keep the server's page list in step with this version
   const pl = permPages(); S.sb.from('perm_pages').upsert(pl.map(p => ({ page: p.k, module: p.g, title: p.t, updated_at: new Date().toISOString() })), { onConflict: 'page' }).then(({ error }) => error && console.warn(error));
   const [{ data: profs }, { data: tpls }, { data: ups }, { data: st }] = await Promise.all([
-    S.sb.from('profiles').select('id,full_name,email,role,dept,active').order('full_name'), S.sb.from('perm_templates').select('*').order('name'),
+    S.sb.from('profiles').select('id,full_name,email,role,dept,active,pos,depts,view_depts').order('full_name'), S.sb.from('perm_templates').select('*').order('name'),
     S.sb.from('user_perms').select('*'), S.sb.from('app_settings').select('value').eq('key', 'perm_enforce').maybeSingle()]);
   const enforced = !(st && (st.value === false || st.value === 'false'));
   S._permData = { profs: profs || [], tpls: tpls || [], ups: ups || [] };

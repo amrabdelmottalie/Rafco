@@ -7,7 +7,7 @@
 async function pcData(month) {
   const from = month + '-01', to = new Date(new Date(from).getFullYear(), new Date(from).getMonth() + 1, 1).toYMD();
   const [hrs, emps] = await Promise.all([fetchAll(() => S.sb.from('work_hours').select('*').gte('work_date', from).lt('work_date', to).order('work_date')),
-    can.hr() || S.profile.role === 'accountant' ? fetchAll(() => S.sb.from('employees').select('id,name,salary,profile_id,work_place')).catch(() => []) : Promise.resolve([])]);
+    can.hr() || hasR(['accountant']) ? fetchAll(() => S.sb.from('employees').select('id,name,salary,profile_id,work_place')).catch(() => []) : Promise.resolve([])]);
   const rateOf = h => { const e = emps.find(x => (h.employee_id && x.id === h.employee_id) || (h.person_id && x.profile_id === h.person_id)); return e && e.salary ? nz(e.salary) / HOURS_MONTH : null; };
   hrs.forEach(h => { h.rate = rateOf(h); h.cost = h.rate === null ? null : h.rate * nz(h.hours); });
   return { hrs, emps, showCost: emps.length > 0 };
@@ -70,7 +70,7 @@ async function pagePcBudget() {
 }
 async function pcBudgetProject(code, el) {
   const [bud, A] = await Promise.all([fetchAll(() => S.sb.from('project_budgets').select('*').eq('project_no', code)).catch(() => []), pcActuals(code)]);
-  const ed = ['admin', 'pm', 'accountant'].includes(ME().role) || (ME().role === 'dept_head' && !ME().dept);
+  const ed = hasR(['admin', 'pm', 'accountant']) || (ME().role === 'dept_head' && !ME().dept);
   const val = (d, i) => nz(bud.find(b => b.dept === d && b.item === i)?.amount);
   let gB = 0, gA = 0;
   el.innerHTML = `<div class="card"><table class="grid bud"><thead><tr><th>${L('القسم', 'Department')}</th><th>${L('البند', 'Item')}</th><th>${L('البادجت SAR', 'Budget SAR')}</th><th>${L('يعادل ساعات', '≈ hours')}</th><th>${L('الفعلي SAR', 'Actual SAR')}</th><th>${L('ساعات فعلية', 'Actual h')}</th><th>${L('المتبقي', 'Remaining')}</th><th></th></tr></thead><tbody>

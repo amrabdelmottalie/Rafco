@@ -7,7 +7,7 @@
 // ======================================================================
 PO_LIM = null;
 poLimit = async function () { if (PO_LIM == null) { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'po_limits').maybeSingle(); PO_LIM = Number(data?.value?.ceo) || 5000; } return PO_LIM; };
-const procMgrOnly = () => ME().role === 'dept_head' && ME().dept === 'procurement';
+const procMgrOnly = () => headOf('procurement');
 // categories that never wait for the PM to open procurement (store, maintenance, tools, RAFCO 1001, rentals)
 // the gate is the PM's "Procurement" stage order of the project (Start this stage = open procurement)
 // the step a draft is waiting for: gate → substitution → procurement manager → CEO
@@ -182,7 +182,7 @@ poNotifyApprover = async function (po, need, net) {
 };
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base();
-    try { if (ME().role === 'pm' || isAdm()) { const ls = await fetchAll(() => S.sb.from('po_lines').select('po_id,descr,sub_from,purchase_orders!inner(po_no,project_no)').eq('sub_status', 'pending')).catch(() => []);
+    try { if (hasR(['pm']) || isAdm()) { const ls = await fetchAll(() => S.sb.from('po_lines').select('po_id,descr,sub_from,purchase_orders!inner(po_no,project_no)').eq('sub_status', 'pending')).catch(() => []);
         const seen = new Set(); ls.forEach(l => { if (seen.has(l.po_id)) return; seen.add(l.po_id); out.items.push(['pm', l.purchase_orders?.project_no, `⇄ ${l.purchase_orders?.po_no}: ${L('تبديل صنف مستني موافقتك', 'item substitution waiting for you')} — ${l.sub_from} → ${l.descr}`, 'po_sub', l.po_id]); });
         out.pm = out.items.filter(i => i[0] === 'pm').length; } } catch (e) { console.warn(e); }
     return out; };

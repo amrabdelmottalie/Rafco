@@ -78,7 +78,7 @@ async function equipData(pno) {
 }
 async function equipTab(el, pno, month) {
   month = month || today().slice(0, 7); const { eq, days, cost } = await equipData(pno);
-  const canE = ['installation', 'pm', 'admin', 'dept_head'].includes(ME().role);
+  const canE = hasR(['installation', 'pm', 'admin', 'dept_head']);
   const n = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate(), dl = Array.from({ length: n }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
   const has = (e, d) => days.find(x => x.equipment_id === e.id && x.day === d);
   el.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>🏗 ${L('معدات المشروع', 'Project equipment')}</b><input type="month" id="eqm" value="${month}"><div class="grow"></div>
@@ -106,7 +106,7 @@ addProjTab('equip', () => '🏗 ' + L('المعدات', 'Equipment'), (el, code)
 var workerDays;   // replaced later — see the newer version
 async function pageDues() {
   const ds = await fetchAll(() => S.sb.from('labour_dues').select('*').order('id', { ascending: false })).catch(() => []);
-  const canR = ['installation', 'admin', 'dept_head', 'pm'].includes(ME().role);
+  const canR = hasR(['installation', 'admin', 'dept_head', 'pm']);
   const LD = { hr_review: [L('عند HR للمراجعة', 'HR review'), 'ret'], returned: [L('HR رجّعه للتركيبات', 'Returned by HR'), 'out'], requested: [L('عند الحسابات', 'With accounts'), 'ret'], acc_ok: [L('في البيمنت شيت', 'In a payment sheet'), 'ret'], approved: [L('معتمد', 'Approved'), 'in'], paid: [L('اتصرف', 'Paid'), 'in'], rejected: [L('مرفوض', 'Rejected'), 'out'] };
   $('#page').innerHTML = `<div class="page-head"><h1>💵 ${L('صرف مستحقات العمالة اليومية', 'Daily labour dues')}</h1><div class="grow"></div>${canR ? `<button class="btn green" id="ld-new">+ ${L('طلب صرف', 'New request')}</button>` : ''}</div>
     <p class="muted">${L('الأيام الفعلية = الأيام اللي العامل اتسجل له فيها شغل (مرحلة واحدة على الأقل) في التصنيع أو التركيب. تقدر تقلل الأيام بس مش تزوّد، والأيام اللي اتصرفت مبتتصرفش تاني.', 'Actual days = days with at least one recorded task in fabrication or installation. You can reduce the days but not add any, and paid days are never paid twice.')}</p><div id="ld-g"></div>`;
@@ -182,26 +182,26 @@ addProjTab('trans', () => '🚚 ' + L('النقل', 'Transport'), (el, code) => 
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } }; const role = ME().role, adm = isCEO();
     const trs = await q(() => fetchAll(() => S.sb.from('transport_requests').select('id,tr_no,project_no,status,eta').in('status', ['requested', 'prod_ok', 'store_ok', 'fleet', 'scheduled', 'departed'])));
-    trs.forEach(t => { const who = { requested: ['fab', role === 'fabrication' || isHead('fabrication')], prod_ok: ['store', role === 'storekeeper'], store_ok: ['fleet', role === 'fleet'], fleet: ['fleet', role === 'fleet'], scheduled: ['fleet', role === 'fleet'], departed: ['inst', role === 'installation'] }[t.status];
+    trs.forEach(t => { const who = { requested: ['fab', hasR(['fabrication']) || isHead('fabrication')], prod_ok: ['store', hasR(['storekeeper'])], store_ok: ['fleet', hasR(['fleet'])], fleet: ['fleet', hasR(['fleet'])], scheduled: ['fleet', hasR(['fleet'])], departed: ['inst', hasR(['installation'])] }[t.status];
       if (who && (adm || who[1])) out.items.push([who[0], t.project_no, `🚚 ${t.tr_no}: ${TR_ST[t.status][0]}${t.eta && ['scheduled', 'departed'].includes(t.status) ? ' — ETA ' + dt16(t.eta) : ''}`, 'trip', t.id]); });
-    if (adm || role === 'fleet') { const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,category,status,received_at').eq('category', 'vehicle_rent').in('status', ['approved', 'sent'])));
+    if (adm || hasR(['fleet'])) { const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,category,status,received_at').eq('category', 'vehicle_rent').in('status', ['approved', 'sent'])));
       pos.filter(p => !p.received_at).forEach(p => out.items.push(['fleet', p.project_no, `🚛 ${p.po_no}: ${L('عربية إيجار — علّم الاستلام لما توصل', 'rented vehicle — mark received when it arrives')}`, 'po', p.id]));
       const vs = await q(() => fetchAll(() => S.sb.from('vehicles').select('id,plate,reg_expiry,insurance_expiry,inspection_expiry').eq('active', true)));
       vs.forEach(v => ['reg_expiry', 'insurance_expiry', 'inspection_expiry'].forEach(k => { if (v[k] && daysTo(v[k]) <= 30) out.items.push(['fleet', v.plate, `📄 ${v.plate}: ${{ reg_expiry: L('الاستمارة', 'registration'), insurance_expiry: L('التأمين', 'insurance'), inspection_expiry: L('الفحص الدوري', 'inspection') }[k]} ${L('بينتهي', 'expires')} ${v[k]}`, 'fleetv', v.id]); })); }
-    if (adm || ['installation', 'pm'].includes(role)) { const eq = await q(() => fetchAll(() => S.sb.from('site_equipment').select('*').eq('active', true).eq('own', false)));
+    if (adm || hasR(['installation', 'pm'])) { const eq = await q(() => fetchAll(() => S.sb.from('site_equipment').select('*').eq('active', true).eq('own', false)));
       if (eq.length) { const ds = await q(() => fetchAll(() => S.sb.from('equipment_days').select('equipment_id,day,worked').in('equipment_id', eq.map(e => e.id)).eq('worked', true)));
         eq.forEach(e => { const last = ds.filter(d => d.equipment_id === e.id).map(d => d.day).sort().pop() || e.from_date; if (last && -daysTo(last) >= 3) out.items.push(['inst', e.project_no, `🏗 ${e.name}: ${L('إيجار وقاعدة من غير شغل من', 'rented and idle since')} ${last} — ${L('رجّعها أو شغّلها', 'release it or use it')}`, 'equip', e.project_no]); }); } }
-    if (adm || role === 'storekeeper' || role === 'installation') { const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,category,status,received_at').eq('category', 'apartment').in('status', ['approved', 'sent'])));
-      pos.filter(p => !p.received_at && (adm || role === 'installation')).forEach(p => out.items.push(['inst', p.project_no, `🏠 ${p.po_no}: ${L('الشقة اتأجرت — علّم الاستلام', 'apartment rented — mark it received')}`, 'po', p.id])); }
+    if (adm || hasR(['storekeeper']) || hasR(['installation'])) { const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,category,status,received_at').eq('category', 'apartment').in('status', ['approved', 'sent'])));
+      pos.filter(p => !p.received_at && (adm || hasR(['installation']))).forEach(p => out.items.push(['inst', p.project_no, `🏠 ${p.po_no}: ${L('الشقة اتأجرت — علّم الاستلام', 'apartment rented — mark it received')}`, 'po', p.id])); }
     for (const k of Object.keys(MODULES).concat(['admin'])) out[k] = out.items.filter(i => i[0] === k).length; return out; };
   const ob = openByCode; openByCode = async function (it) { const [, , , kind, x] = it;
-    if (kind === 'trip') { await go(ME().role === 'installation' ? 'inst_trips' : 'fleet_trips'); return openTrip(x); }
+    if (kind === 'trip') { await go(hasR(['installation']) ? 'inst_trips' : 'fleet_trips'); return openTrip(x); }
     if (kind === 'fleetv') return go('fleet_vehicles');
     if (kind === 'equip') return openProject(x, 'equip');
     return ob(it); };
 }
 // fleet head can receive rented vehicles; installation receives apartments
 { const _op = openPo; openPo = async function (id) { await _op(id); const { data: p } = await S.sb.from('v_pos').select('*').eq('id', id).maybeSingle(); if (!p) return; const h = $('#page .page-head'); if (!h || $('#pw-rec') || $('#pw-rec2') || p.received_at || !['approved', 'sent'].includes(p.status)) return;
-    if ((p.category === 'vehicle_rent' && ['fleet', 'admin'].includes(ME().role)) || (p.category === 'apartment' && ['installation', 'admin'].includes(ME().role))) {
+    if ((p.category === 'vehicle_rent' && hasR(['fleet', 'admin'])) || (p.category === 'apartment' && hasR(['installation', 'admin']))) {
       h.insertAdjacentHTML('beforeend', `<button class="btn green" id="pw-rec3">✔ ${L('استلام', 'Receive')}</button>`); $('#pw-rec3').onclick = () => receivePo(p, []); } }; }
 if (!MODULES.proc.roles.includes('fleet')) MODULES.proc.roles.push('fleet');

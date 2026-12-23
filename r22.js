@@ -18,7 +18,7 @@ async function secLoadLibrary(rows) {
   return add.length;
 }
 pageSections = async function () {
-  let rows = await secReload(); const canEd = ['admin', 'storekeeper'].includes(ME().role) || isAdm();
+  let rows = await secReload(); const canEd = hasR(['admin', 'storekeeper']) || isAdm();
   if (canEd && (window.SECTIONS_LIB || []).length && !rows.some(r => r.std && r.std !== 'custom')) { try { const n = await secLoadLibrary(rows); rows = await secReload(); if (n) toast(`✔ ${n} ${L('قطاع اتضاف من المكتبة', 'sections added from the library')}`); } catch (e) { console.warn(e); } }
   let std = S._secStd || 'EN', fam = '';
   $('#page').innerHTML = `<div class="page-head"><h1>${L('أوزان القطاعات (kg/m)', 'Section weights (kg/m)')}</h1><div class="grow"></div>${canEd ? `<button class="btn green" id="sc-new">+ ${L('قطاع', 'Section')}</button>` : ''}</div>
@@ -70,8 +70,8 @@ if (PAGES.sections) PAGES.sections.r = () => pageSections();
 const PD_FOLDERS = [['rfq', '01 Client Files'], ['quotation', '02 Contract & Quotation'], ['contract', '02 Contract & Quotation'], ['estimation', '03 Estimation'], ['design', '04 Design'], ['detailing', '05 Detailing'],
   ['qa', '06 QA-QC'], ['procurement', '07 Procurement'], ['fabrication', '08 Fabrication'], ['delivery', '09 Installation'], ['installation', '09 Installation'], ['accounts', '10 Accounts'], ['store', '11 Store'], ['project', '00 Project']];
 function pdMyFolders() {
-  if (isAdm() || isCEO() || pmRole() || ME().role === 'accountant' || ME().dept === 'accounts') return null;   // everything
-  const r = ME().role, d = ME().dept || '', has = x => r === x || d === x;
+  if (isAdm() || isCEO() || pmRole() || hasR(['accountant']) || ME().dept === 'accounts') return null;   // everything
+  const r = ME().role, d = ME().dept || '', has = x => r === x || d === x || headOf(x);
   const f = new Set();
   if (has('storekeeper') || has('store')) ['store', 'procurement'].forEach(x => f.add(x));
   if (has('qa')) f.add('qa'); if (has('design')) f.add('design'); if (has('detailing')) f.add('detailing');

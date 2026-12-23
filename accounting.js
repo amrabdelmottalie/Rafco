@@ -381,7 +381,7 @@ pagePartners = async function (tab = 'customer') {
   const [cl, sp] = await Promise.all([fetchAll(() => S.sb.from('clients').select('*').order('name')).catch(() => []), fetchAll(() => S.sb.from('suppliers').select('*').order('name')).catch(() => [])]);
   try { await accLoad(); const have = new Set(ACC.partners.map(p => String(p.name).toLowerCase()));   // keep the ledger partners in step (silent)
     const add = cl.filter(c => !have.has(String(c.name).toLowerCase())).map(c => ({ name: c.name, kind: 'customer', client_id: c.id })).concat(sp.filter(s => !have.has(String(s.name).toLowerCase())).map(s => ({ name: s.name, kind: 'vendor', supplier_id: s.id, vat_no: s.vat_no || null })));
-    if (add.length && ['admin', 'accountant'].includes(ME().role)) await S.sb.from('acc_partners').insert(add); } catch (e) { console.warn(e); }
+    if (add.length && hasR(['admin', 'accountant'])) await S.sb.from('acc_partners').insert(add); } catch (e) { console.warn(e); }
   $('#page').innerHTML = `<div class="page-head"><h1>${L('العملاء والموردين', 'Customers & Vendors')}</h1></div>
     <div class="tabs"><a data-pt="customer" class="${tab === 'customer' ? 'active' : ''}">👤 Customers (${cl.length})</a><a data-pt="vendor" class="${tab === 'vendor' ? 'active' : ''}">🏭 Vendors (${sp.length})</a></div>
     <p class="muted">${L('للاطلاع بس — العملاء بيتضافوا ويتعدلوا من السيلز، والموردين ومقاولين الباطن من المشتريات.', 'View only — customers are added and edited by Sales, vendors and sub-contractors by Procurement.')}</p><div id="pa-g"></div>`;
@@ -539,4 +539,4 @@ async function duesReview(d) {
 // ── from r12.js ──
 async function loadDue(force) { if (force || !S._dueAt || Date.now() - S._dueAt > 60000) { const ps = await fetchAll(() => S.sb.from('pay_schedule').select('project_no,seq,status').eq('status', 'due')).catch(() => []);
     S._due = {}; ps.forEach(p => { (S._due[p.project_no] = S._due[p.project_no] || []).push(p.seq); }); S._dueAt = Date.now(); } return S._due; }
-const chiefAcc = () => isAdm() || (ME().role === 'dept_head' && ME().dept === 'accounts');
+const chiefAcc = () => isAdm() || headOf('accounts');

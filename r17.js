@@ -143,8 +143,8 @@ Object.assign(FOLDER_AR, { design: L('التصميم', 'Design'), detailing: L('
 // ======================================================================
 NOTICE_MOD.vinv = 'acc';
 NOTICE_OPEN.vinv = async n => { if (S.page !== 'acc_vendors') await go('acc_vendors'); return payableFile(Number(n.ref)); };
-const canInvReview = () => isCEO() || ['accountant'].includes(ME().role) || isHead('accounts');
-const canInvFinal = () => isCEO() || (ME().role === 'dept_head' && ME().dept === 'accounts');
+const canInvReview = () => isCEO() || hasR(['accountant']) || isHead('accounts');
+const canInvFinal = () => isCEO() || headOf('accounts');
 const PI2 = { pending: [L('مستنية مراجعة المحاسب', 'Waiting for the accountant review'), 'ret'], reviewed: [L('اتراجعت — مستنية اعتماد رئيس الحسابات', 'Reviewed — waiting for the head of accounts'), 'ret'],
   approved: [L('معتمدة نهائي — اتسجلت', 'Final approval — posted'), 'in'], rejected: [L('مرفوضة', 'Rejected'), 'out'] };
 Object.assign(PI_ST, { reviewed: PI2.reviewed });
@@ -294,7 +294,7 @@ poInvSync = async function (poId) { const iv = await fetchAll(() => S.sb.from('p
     const pend = await fetchAll(() => S.sb.from('po_invoices').select('*').in('status', ['pending', 'reviewed']).order('id')).catch(() => []); if (!pend.length) return;
     const pos = await fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,supplier_name,total').in('id', [...new Set(pend.map(v => v.po_id))])).catch(() => []);
     const rows = pend.map(v => ({ ...v, ...(pos.find(p => p.id === v.po_id) || {}), id: v.id, st: v.status }));
-    const mineFirst = canInvFinal() && !['accountant'].includes(ME().role) ? 'reviewed' : 'pending';
+    const mineFirst = canInvFinal() && !hasR(['accountant']) ? 'reviewed' : 'pending';
     $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="card"><h3 class="sec" style="margin-top:0">🧾 ${L('فواتير موردين وصلت', 'Supplier invoices received')}</h3>
       <div class="chips" style="margin-bottom:6px"><button class="chip" data-vt="pending">${L('مستنية مراجعة المحاسب', 'Waiting for the accountant')} (${rows.filter(r => r.st === 'pending').length})</button><button class="chip" data-vt="reviewed">${L('مستنية اعتماد رئيس الحسابات', 'Waiting for the head of accounts')} (${rows.filter(r => r.st === 'reviewed').length})</button></div><div id="vi-g3"></div></div>`);
     const show = st => { $$('[data-vt]').forEach(c => c.classList.toggle('on', c.dataset.vt === st));

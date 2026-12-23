@@ -13,8 +13,8 @@ const CC_CATS = {
 const ccCat = k => L((CC_CATS[k] || [k, k])[0], (CC_CATS[k] || [k, k])[1]);
 const CC_ALERT = 0.9;
 const ccBar = (pct, w = 90) => { const c = pct > 100 ? '#b91c1c' : pct >= CC_ALERT * 100 ? '#d97706' : '#15803d'; return `<span class="pbar" style="width:${w}px"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%;background:${c}"></i></span> <b class="num" style="color:${c}">${fmt(pct || 0, 0)}%</b>`; };
-const ccEditor = () => ['admin', 'accountant', 'pm'].includes(ME().role);
-const ccAcc = () => ['admin', 'accountant'].includes(ME().role);
+const ccEditor = () => hasR(['admin', 'accountant', 'pm']);
+const ccAcc = () => hasR(['admin', 'accountant']);
 
 // ---------- what kind of steel is it (for the hours-per-ton target) ----------
 function ccKindOfLabel(label) {

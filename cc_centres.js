@@ -22,7 +22,7 @@ async function pageCcIndirect() {
   const ls = await fetchAll(() => S.sb.from('acc_lines').select('account_id,debit,credit,cost_center,line_date').not('cost_center', 'is', null)).catch(() => []);
   const T = id => ACC.accs.find(a => a.id === id)?.type || '';
   const sum = (code, f) => ls.filter(l => ccOfLine(l.cost_center) === code && String(T(l.account_id)).startsWith('expense') && f(String(l.line_date || ''))).reduce((a, l) => a + nz(l.debit) - nz(l.credit), 0);
-  const ceo = isCEO(), acc = S.profile?.role === 'accountant';
+  const ceo = isCEO(), acc = hasR(['accountant']);
   $('#page').innerHTML = `<div class="page-head"><h1>${L('مراكز التكلفة', 'Cost centres')}</h1><div class="grow"></div>${ceo || acc ? `<button class="btn green" id="cci-new">+ ${ceo ? L('مركز تكلفة غير مباشر', 'Indirect cost centre') : L('طلب فتح مركز تكلفة', 'Request a cost centre')}</button>` : ''}</div>${ccTabs('ind')}
     ${Object.entries(CC_TYPES).map(([k, [ar, en]]) => `<h3 class="sec">${L(ar, en)}</h3><div id="cci-${k}"></div>`).join('')}
     <p class="muted">${L('المشاريع هي مراكز التكلفة المباشرة وبتتفتح لوحدها من المبيعات/العقد — المحاسب ما يفتحش مركز تكلفة مشروع. المراكز غير المباشرة المحاسب يطلبها والمدير يوافق.', 'Projects are the direct cost centres and open by themselves from Sales / the contract — the accountant cannot open a project centre. Indirect centres: the accountant asks, the CEO approves.')}</p>`;

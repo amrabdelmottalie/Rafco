@@ -337,7 +337,7 @@ async function pageStoreFab() {
 }
 async function storeProject(pno, el) {
   const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').eq('location', 'store').order('mark').order('piece_no'));
-  const canDo = ['storekeeper', 'admin', 'dept_head', 'pm'].includes(ME().role);
+  const canDo = hasR(['storekeeper', 'admin', 'dept_head', 'pm']);
   el.innerHTML = `${canDo ? `<div class="bulk"><label class="chk"><input type="checkbox" id="fw-all"> ${L('تحديد الكل', 'Select all')}</label><input type="search" id="fw-q" placeholder="${L('بحث بالمارك', 'Search mark')}"><div class="grow"></div>
       <button class="btn green sm" id="sf-dn">🚚 ${L('طلوع للموقع + إشعار تسليم', 'Dispatch to site + delivery note')}</button></div>` : ''}
     <div class="tbl-wrap"><table class="grid"><thead><tr><th></th><th>Mark</th><th>${L('الوصف', 'Name')}</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')}</th><th>${L('الوزن kg', 'Weight kg')}</th><th>${L('دخل المخزن', 'In store since')}</th></tr></thead><tbody>
@@ -454,7 +454,7 @@ async function receivePo(p, lines) {
 async function pageStoreIncoming() {
   const [pos, rs] = await Promise.all([fetchAll(() => S.sb.from('v_pos').select('*').in('status', ['approved', 'sent']).order('id', { ascending: false })), fetchAll(() => S.sb.from('stock_reservations').select('*').eq('status', 'pending').order('id')).catch(() => [])]);
   const transit = pos.filter(p => p.delivery_status !== 'received' && p.deliver_to !== 'site');
-  const canR = ['storekeeper', 'admin', 'installation'].includes(ME().role);
+  const canR = hasR(['storekeeper', 'admin', 'installation']);
   $('#page').innerHTML = `<div class="page-head"><h1>📦 ${L('أوامر شراء في الطريق', 'Purchase orders on the way')}</h1></div>
     <p class="muted">${L('أول ما المشتريات تصدر أمر شراء بيظهر هنا. لما الماتيريال توصل دوس عليه وسجّل الاستلام وارفع إشعار تسليم المورد.', 'Every issued PO shows here. When the material arrives, open it, record the receipt and attach the supplier delivery note.')}</p><div id="si-g"></div>
     ${rs.length ? `<h3 class="sec">🏬 ${L('تحويلات من ستوك رافكو للمشاريع', 'Transfers from RAFCO stock to projects')} (${rs.length})</h3><div id="si-r"></div>` : ''}`;
@@ -478,7 +478,7 @@ const CUS_CAT = { tool: L('عِدد وأدوات', 'Tools'), equipment: L('مع�
 const CUS_COND = { good: L('سليمة', 'Good'), needs_repair: L('محتاجة صيانة', 'Needs repair'), damaged: L('تالفة', 'Damaged'), lost: L('مفقودة', 'Lost') };
 async function pageCustody(view = 'items') {
   const [items, ppl] = await Promise.all([fetchAll(() => S.sb.from('custody_items').select('*').eq('active', true).order('id', { ascending: false })), peopleList()]);
-  const canE = ['storekeeper', 'admin', 'installation', 'hr'].includes(ME().role);
+  const canE = hasR(['storekeeper', 'admin', 'installation', 'hr']);
   const F = S._cf = S._cf || { h: '', q: '' };
   const byP = {}; items.filter(i => i.holder_type === 'person').forEach(i => { const k = i.holder_name || '—'; (byP[k] = byP[k] || []).push(i); });
   $('#page').innerHTML = `<div class="page-head"><h1>🧰 ${L('العُهد', 'Custody')}</h1><div class="grow"></div>${canE ? `<button class="btn green" id="cu-new">+ ${L('عهدة جديدة', 'New item')}</button>` : ''}<button class="btn ghost" id="cu-dec">🖨 ${L('إقرار عهدة لشخص', 'Custody form for a person')}</button></div>
@@ -551,7 +551,7 @@ pageCustody = async function (view) {
     fetchAll(() => S.sb.from('custody_forms').select('*').order('id', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('housings').select('id,name')).catch(() => [])]);
   // round 8: vehicles belong to fleet, housing to HR — not shown in the store custody; machines are read-only here (held by the maintenance manager)
   const items = items0.filter(i => i.category !== 'vehicle' && !i.housing_id && i.category !== 'housing');
-  const canE = ['storekeeper', 'admin'].includes(ME().role);
+  const canE = hasR(['storekeeper', 'admin']);
   const holders = {}; items.filter(i => i.holder_type === 'person' && i.employee_id).forEach(i => { const k = 'emp:' + i.employee_id; (holders[k] = holders[k] || { key: k, employee_id: i.employee_id, name: i.holder_name || personName(ppl, i.employee_id), items: [] }).items.push(i); });
   const lastCheck = k => forms.filter(f => f.holder_key === k && f.kind === 'monthly' && f.status === 'signed').sort((a, b) => b.id - a.id)[0];
   const overdue = Object.values(holders).filter(h => { const c = lastCheck(h.key); return !c || daysTo(String(c.signed_at || c.created_at).slice(0, 10)) < -31; });
@@ -862,7 +862,7 @@ async function sparePlace(p, lines) {
 }
 { const base = pageCustody; pageCustody = async function (view) {
     await loadOLock(); await base(view);
-    const canE = ['storekeeper', 'admin'].includes(ME().role), lockAll = OLOCK.tools && OLOCK.devices;
+    const canE = hasR(['storekeeper', 'admin']), lockAll = OLOCK.tools && OLOCK.devices;
     if (lockAll) $('#cu-new')?.remove();
     if (canE && !lockAll) $('#page .page-head')?.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="cu-xl">📥 ${L('استيراد Excel', 'Import Excel')}</button>`);
     if (OLOCK.tools || OLOCK.devices) $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="msg wait">🔒 ${L('الرصيد الافتتاحي مقفول لـ', 'Opening stock locked for')}: ${[OLOCK.tools && L('العِدد', 'tools'), OLOCK.devices && L('الأجهزة', 'devices')].filter(Boolean).join('، ')} — ${L('الإضافة من استلام أوامر الشراء بس', 'additions only from PO receipts')}</div>`);
@@ -912,7 +912,7 @@ function prStockHint(cat, l, c) {
   return '';
 }
 const PO_RECV_CTX = ['store_incoming', 'inst_incoming'];
-const poMayReceive = from => ['storekeeper', 'installation', 'fleet'].includes(ME().role) || (isAdm() && PO_RECV_CTX.includes(from));
+const poMayReceive = from => hasR(['storekeeper', 'installation', 'fleet']) || (isAdm() && PO_RECV_CTX.includes(from));
 
 // ── from r12.js ──
 { const base = prStockHint; prStockHint = function (cat, l, c) {

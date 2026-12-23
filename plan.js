@@ -52,7 +52,7 @@ async function allocHours(r, stage, after) {
 const LOG_ST = { fabrication: [['cut', 'قص (بارت)', 'Cutting (part)'], ...FAB_ST.map(([k, en, ar]) => [k, ar, en])], installation: INST_ST.map(([k, en, ar]) => [k, ar, en]) };
 function earned(it, stage, hasParts) { if (stage === 'cut') return nz(it.weight_kg) * nz(it.qty || 1) * 0.10; if (FAB_ST.some(([k]) => k === stage)) return nz(it.weight_kg) * (hasParts ? 0.9 : 1) / 5; return nz(it.weight_kg) / 3; }
 async function pageDaily(dept) {
-  const canLog = isAdm() || ME().role === dept || isHead(dept);
+  const canLog = isAdm() || hasR([dept]) || isHead(dept);
   $('#page').innerHTML = `<div class="page-head"><h1>${dept === 'fabrication' ? L('التسجيل اليومي للتصنيع', 'Daily fabrication log') : L('التسجيل اليومي للتركيب', 'Daily installation log')}</h1></div>
     <div class="filters"><div><label>${L('اليوم', 'Day')}</label><input type="date" id="dl-d" value="${S._dld || today()}"></div><div><label>${L('المشروع', 'Project')}</label><select id="dl-p"><option value=""></option></select></div></div><div id="dl-b"></div>`;
   const its0 = await fetchAll(() => S.sb.from('fab_items').select('project_no').eq('approved', true).eq('kind', 'assembly').in('location', dept === 'fabrication' ? ['factory'] : ['site'])).catch(() => []);

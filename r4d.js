@@ -53,7 +53,7 @@ async function buildPayroll(mon, ex) {
 }
 async function openPayroll(id) {
   const [{ data: p }, ls] = await Promise.all([S.sb.from('payrolls').select('*').eq('id', id).single(), fetchAll(() => S.sb.from('payroll_lines').select('*').eq('payroll_id', id).order('name'))]);
-  const hr = can.hr(), acc = can.acc() && ME().role !== 'admin' || ME().role === 'accountant', ceo = isCEO();
+  const hr = can.hr(), acc = can.acc() && ME().role !== 'admin' || hasR(['accountant']), ceo = isCEO();
   const T = k => ls.reduce((a, l) => a + nz(l[k]), 0);
   const m = modal({ wide: true, title: `💵 ${L('مسير رواتب', 'Payroll')} ${p.month} — ${PY_ST[p.status][0]}`, body: `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الاسم', 'Name')}</th><th>${L('النوع', 'Type')}</th><th>${L('الأساسي', 'Basic')}</th><th>${L('البدلات', 'Allowances')}</th><th>${L('أوفر تايم', 'Overtime')}</th><th>${L('الخصومات', 'Deductions')}</th><th>${L('غياب', 'Absent')}</th><th>${L('الصافي', 'Net')}</th></tr></thead><tbody>
       ${ls.map(l => `<tr><td>${esc(l.name)}</td><td>${esc(EMP_TYPE_S[l.emp_type] || '')}</td><td class="num">${money(l.basic)}</td><td class="num">${money(l.allowances)}</td><td class="num">${money(l.overtime)}</td><td class="num neg">${nz(l.deductions) ? money(l.deductions) : ''}</td><td class="num">${l.absent_days || ''}</td><td class="num"><b>${money(l.net)}</b></td></tr>`).join('')}</tbody>
@@ -98,13 +98,13 @@ MODULES.acc.roles = [...new Set([...(MODULES.acc.roles || []), 'accountant'])];
 PAGES.acc_payroll = { t: 'مسير الرواتب', ico: '💵', r: () => pagePayroll(), g: 'acc' };
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } }; const role = ME().role, adm = isCEO();
-    if (adm || ['hr', 'accountant'].includes(role)) { const ps = await q(() => fetchAll(() => S.sb.from('payrolls').select('id,month,status').in('status', ['draft', 'hr_ok', 'acc_ok', 'approved'])));
-      ps.filter(p => (role === 'hr' && p.status === 'draft') || (role === 'accountant' && ['hr_ok', 'approved'].includes(p.status)) || (adm && p.status === 'acc_ok')).forEach(p => out.items.push([role === 'accountant' ? 'acc' : 'hr', '—', `💵 ${L('مسير رواتب', 'Payroll')} ${p.month}: ${PY_ST[p.status][0]}`, 'payroll', p.id])); }
-    if (adm || role === 'hr') { const es = await q(() => fetchAll(() => S.sb.from('employees').select('id,name,drives,licence_expiry,active,terminated_at,contract_status').eq('active', true)));
+    if (adm || hasR(['hr', 'accountant'])) { const ps = await q(() => fetchAll(() => S.sb.from('payrolls').select('id,month,status').in('status', ['draft', 'hr_ok', 'acc_ok', 'approved'])));
+      ps.filter(p => (hasR(['hr']) && p.status === 'draft') || (hasR(['accountant']) && ['hr_ok', 'approved'].includes(p.status)) || (adm && p.status === 'acc_ok')).forEach(p => out.items.push([hasR(['accountant']) ? 'acc' : 'hr', '—', `💵 ${L('مسير رواتب', 'Payroll')} ${p.month}: ${PY_ST[p.status][0]}`, 'payroll', p.id])); }
+    if (adm || hasR(['hr'])) { const es = await q(() => fetchAll(() => S.sb.from('employees').select('id,name,drives,licence_expiry,active,terminated_at,contract_status').eq('active', true)));
       es.filter(e => e.drives && e.licence_expiry && daysTo(e.licence_expiry) <= 30).forEach(e => out.items.push(['hr', '—', `🚗 ${e.name}: ${L('رخصة السواقة بتنتهي', 'driving licence expires')} ${e.licence_expiry}`, 'hrpage', 'hr_alerts']));
       (await q(() => fetchAll(() => S.sb.from('absence_cases').select('id,employee_id,days,from_date').eq('status', 'open')))).forEach(c => out.items.push(['hr', '—', `🚫 ${es.find(e => e.id === c.employee_id)?.name || ''}: ${c.days} ${L('أيام غياب من', 'days absent from')} ${c.from_date}`, 'hrpage', 'hr_alerts']));
       const hs = await q(() => fetchAll(() => S.sb.from('housings').select('id,name,lease_end').not('lease_end', 'is', null)));
       hs.filter(h => daysTo(h.lease_end) <= 30).forEach(h => out.items.push(['hr', '—', `📅 ${h.name}: ${L('عقد الإيجار بينتهي', 'lease ends')} ${h.lease_end} — ${L('جدد', 'renew')}`, 'hrpage', 'hr_housing'])); }
     for (const k of Object.keys(MODULES).concat(['admin'])) out[k] = out.items.filter(i => i[0] === k).length; return out; };
-  const ob = openByCode; openByCode = async function (it) { if (it[3] === 'payroll') { await go(ME().role === 'accountant' ? 'acc_payroll' : 'hr_payroll'); return openPayroll(it[4]); } if (it[3] === 'hrpage') return go(it[4]); return ob(it); };
+  const ob = openByCode; openByCode = async function (it) { if (it[3] === 'payroll') { await go(hasR(['accountant']) ? 'acc_payroll' : 'hr_payroll'); return openPayroll(it[4]); } if (it[3] === 'hrpage') return go(it[4]); return ob(it); };
 }

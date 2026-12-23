@@ -4,7 +4,7 @@ const ITEM_CAT = { material: ['خامات (حديد)', 'Material (steel)'], shee
   service: ['خدمة (تصميم، تصنيع، تركيب…)', 'Service (design, fabrication, erection…)'], asset: ['أصل', 'Asset'], other: ['أخرى', 'Other'] };
 let ITEMS = null;
 async function itemsLoad(force) { if (!ITEMS || force) ITEMS = await fetchAll(() => S.sb.from('items').select('*').order('code')).catch(() => []); return ITEMS; }
-const canItems = () => isCEO() || ['admin', 'accountant', 'storekeeper', 'procurement'].includes(ME().role);
+const canItems = () => isCEO() || hasR(['admin', 'accountant', 'storekeeper', 'procurement']);
 
 async function pageItems() {
   if (!ACC.accs.length) await accLoad().catch(() => {});

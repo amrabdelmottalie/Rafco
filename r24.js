@@ -67,7 +67,7 @@ function nestBarsDP(pieces, stocks, o) {
 
 // ---------- plate splicing rules (detailing) ----------
 async function nestRules(pno) { const { data } = await S.sb.from('nest_rules').select('*').eq('project_no', pno).maybeSingle().then(x => x, () => ({ data: null })); return data || { project_no: pno, plate_splice: false, min_seg: 1000, end_clear: 500, stagger: 300, max_splices: 1 }; }
-const canNestRules = () => isAdm() || ME().role === 'detailing' || ME().dept === 'detailing' || isHead?.('engineering');
+const canNestRules = () => isAdm() || hasR(['detailing']) || ME().dept === 'detailing' || isHead?.('engineering');
 { const base = nestZipUI; nestZipUI = async function (el) { await base(el);
     const sel = $('#nz-p', el), use = $('#nz-use', el); if (!sel || !use) return;
     use.insertAdjacentHTML('afterend', `<details class="card" id="nz-spl"><summary><b>🔗 ${L('توصيل البلتات', 'Plate splicing')}</b> <span class="muted" id="nz-spl-s"></span></summary><div id="nz-spl-b"></div></details>`);

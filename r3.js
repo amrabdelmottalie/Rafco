@@ -164,7 +164,7 @@ fabProject = async function (pno, el, kind = 'assembly') {
   const phases = [...new Set(items0.map(i => i.phase || 1))].sort((a, b) => a - b), fph = ((S._fph = S._fph || {})[pno]) || 'all';
   const items = fph === 'all' ? items0 : items0.filter(i => (i.phase || 1) === Number(fph));
   const ord = (fph === 'all' ? ords.find(o => ['started', 'issued'].includes(o.status)) || ords[0] : ords.find(o => (o.phase || 1) === Number(fph))) || null;
-  const f = fabProgress(items), head = isHead('fabrication') || ME().role === 'fabrication';
+  const f = fabProgress(items), head = isHead('fabrication') || hasR(['fabrication']);
   const started = ord && ['started', 'issued'].includes(ord.status);
   const asm = items.filter(i => i.kind === 'assembly').sort((a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0)), parts = items.filter(i => i.kind === 'part');   // 2.36 (N103): priority pieces first
   const hTot = work.filter(w => items.some(i => i.id === w.item_id)).reduce((a, w) => a + nz(w.hours), 0);
@@ -251,7 +251,7 @@ async function projectFiles(el, pno, stages = ['detailing', 'design']) {
 instProject = async function (pno, el, tab = 'assembly') {
   const [items, work] = await Promise.all([fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).in('kind', ['assembly', 'sheet']).order('mark').order('piece_no')),
     fetchAll(() => S.sb.from('stage_work').select('*').eq('project_no', pno).eq('dept', 'installation')).catch(() => [])]);
-  const wm = workMap(work), t = instProgress(items), can2 = ['installation', 'admin', 'dept_head'].includes(ME().role);
+  const wm = workMap(work), t = instProgress(items), can2 = hasR(['installation', 'admin', 'dept_head']);
   const subs = [...new Set(items.filter(i => i.kind === 'sheet').map(i => i.sheet_sub || 'sheeting'))];
   const TABS = [['assembly', L('الأسمبلي', 'Assemblies')], ...subs.map(s => [s, SHEET_SUB[s]?.[0] || 'Sheeting'])];
   if (!TABS.some(x => x[0] === tab)) tab = 'assembly';
@@ -293,8 +293,8 @@ const INV_ST = { none: [L('مفيش فاتورة', 'No invoice'), 'gray'], pendi
 { const _op = openPo; openPo = async function (id) { await _op(id);
     const { data: p } = await S.sb.from('v_pos').select('*').eq('id', id).single(); if (!p) return;
     const head = $('#page .page-head'); if (!head) return;
-    const proc = ['procurement', 'admin'].includes(ME().role), site = p.deliver_to === 'site';
-    if (!$('#pw-rec') && site && ['installation'].includes(ME().role) && ['approved', 'sent'].includes(p.status) && p.delivery_status !== 'received') {
+    const proc = hasR(['procurement', 'admin']), site = p.deliver_to === 'site';
+    if (!$('#pw-rec') && site && hasR(['installation']) && ['approved', 'sent'].includes(p.status) && p.delivery_status !== 'received') {
       head.insertAdjacentHTML('beforeend', `<button class="btn green" id="pw-rec2">${L('استلام في الموقع', 'Receive at site')}</button>`);
       const lines = await fetchAll(() => S.sb.from('v_po_lines').select('*').eq('po_id', id).order('sort')); $('#pw-rec2').onclick = () => receivePo(p, lines); }
     if ($('#pw-rec')) $('#pw-rec').textContent = site ? L('استلام في الموقع', 'Receive at site') : L('استلام في المخزن', 'Receive in store');
@@ -449,20 +449,20 @@ MODULES.store.roles = [...new Set([...MODULES.store.roles, 'installation'])];
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } };
     const role = ME().role, adm = isAdm();
-    if (adm || ['storekeeper', 'installation'].includes(role)) {
+    if (adm || hasR(['storekeeper', 'installation'])) {
       const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,deliver_to,delivery_status,status,eta').in('status', ['approved', 'sent'])));
       pos.filter(p => p.delivery_status !== 'received' && (role !== 'installation' || p.deliver_to === 'site')).forEach(p => out.items.push(['store', p.project_no || p.po_no, `${p.po_no} — ${p.deliver_to === 'site' ? L('في الطريق للموقع', 'on the way to site') : L('في الطريق للمخزن', 'on the way to the store')}${p.eta ? ' — ' + p.eta : ''}`, 'po', p.id]));
       (await q(() => fetchAll(() => S.sb.from('stock_reservations').select('id,project_no,descr,qty').eq('status', 'pending')))).forEach(r => out.items.push(['store', r.project_no, `${L('حوّل من ستوك رافكو', 'Transfer from RAFCO stock')}: ${fmt(r.qty)} × ${r.descr || ''}`, 'resv', r.id])); }
-    if (adm || role === 'procurement') {
+    if (adm || hasR(['procurement'])) {
       const pos = await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,received_at,invoice_status,invoice_note').not('received_at', 'is', null)));
       pos.filter(p => !p.invoice_status || p.invoice_status === 'none' || p.invoice_status === 'rejected').forEach(p => out.items.push(['proc', p.project_no || p.po_no, `${p.po_no} — ${p.invoice_status === 'rejected' ? L('الحسابات رفضت فاتورة المورد', 'accounts rejected the supplier invoice') + (p.invoice_note ? ': ' + p.invoice_note : '') : L('وصلت — ارفع فاتورة المورد', 'received — attach the supplier invoice')}`, 'po', p.id])); }
-    if (adm || role === 'accountant') {
+    if (adm || hasR(['accountant'])) {
       (await q(() => fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,supplier_name,invoice_no').eq('invoice_status', 'pending')))).forEach(p => out.items.push(['acc', p.project_no || p.po_no, `${L('فاتورة مورد للمراجعة', 'Supplier invoice to check')}: ${p.supplier_name || ''} ${p.invoice_no || ''} (${p.po_no})`, 'vinv', p.id]));
       (await q(() => fetchAll(() => S.sb.from('invoice_requests').select('id,project_no,milestone,amount').eq('status', 'requested')))).forEach(r => out.items.push(['acc', r.project_no, `${L('طلب فاتورة', 'Invoice request')}: ${MILESTONES[r.milestone] || ''} — ${money(r.amount)}`, 'invreq', r.id]));
       const cs = await q(() => fetchAll(() => S.sb.from('collections').select('id,inv_no,project_no,status,owner,due_date').neq('status', 'collected')));
       cs.filter(c => c.status === 'claimed').forEach(c => out.items.push(['acc', c.project_no, `${c.inv_no}: ${L('السيلز حصّل — أكّد', 'sales collected — confirm')}`, 'coll', 'acc']));
       cs.filter(c => c.status === 'open' && (c.owner === 'accounts' || c.due_date < today())).forEach(c => out.items.push(['acc', c.project_no, `${c.inv_no}: ${L('عدّت 30 يوم — الحسابات تحصّلها', 'past 30 days — accounts to collect')}`, 'coll', 'acc'])); }
-    if (role === 'sales' || adm) {
+    if (hasR(['sales']) || adm) {
       const cs = await q(() => fetchAll(() => S.sb.from('collections').select('*').eq('owner', 'sales').eq('status', 'open')));
       cs.filter(c => (adm || c.sales_id === S.user.id) && c.due_date >= today()).forEach(c => out.items.push(['sales', c.project_no, `${c.inv_no} — ${money(c.amount)}: ${L('لازم تتحصل — فاضل', 'to collect — days left:')} ${daysLeft(c)} ${L('يوم', '')}`, 'coll', 'sales'])); }
     if (isHead('detailing') || isHead('design')) (await q(() => fetchAll(() => S.sb.from('purchase_requests').select('id,pr_no,project_no,dept,source_file').eq('status', 'draft')))).filter(r => isHead(r.dept)).forEach(r => out.items.push(['eng', r.project_no, `${r.pr_no} — ${L('مسودة طلب شراء — راجعها واعمل Release', 'draft purchase request — review and release')}${r.source_file ? ' (' + r.source_file + ')' : ''}`, 'prdraft', r.id]));
@@ -470,7 +470,7 @@ MODULES.store.roles = [...new Set([...MODULES.store.roles, 'installation'])];
     return out; };
   const ob = openByCode;
   openByCode = async function (it) { const [, , , kind, x] = it;
-    if (kind === 'po') { await go(['storekeeper', 'installation'].includes(ME().role) ? 'store_incoming' : 'pdash'); return openPo(x); }
+    if (kind === 'po') { await go(hasR(['storekeeper', 'installation']) ? 'store_incoming' : 'pdash'); return openPo(x); }
     if (kind === 'resv') return go('store_incoming');
     if (kind === 'vinv') { await go('acc_vendors'); return reviewVendorInvoice(x); }
     if (kind === 'invreq') { await go('acc_invreq'); const { data } = await S.sb.from('invoice_requests').select('*').eq('id', x).single(); return data && openInvReq(data); }

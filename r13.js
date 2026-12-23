@@ -35,7 +35,7 @@ Object.assign(SR_ST, { sent: [L('اتبعت للموقع', 'Sent to site'), 'in'
 const srPurchase = r => r.kind === 'purchase' || r.kind === 'sheeting';
 const srTargets = r => srPurchase(r) ? ['procurement', 'dept:procurement', 'pm'] : ['storekeeper', 'pm'];
 const srOpen = r => !['closed', 'cancelled'].includes(r.status);
-const isInstU = () => isCEO() || ME().role === 'installation' || (typeof isHead === 'function' && isHead('installation'));
+const isInstU = () => isCEO() || hasR(['installation']) || (typeof isHead === 'function' && isHead('installation'));
 const srWhat = r => srPurchase(r) ? `⚠ ${L('مشتريات ناقصة', 'Purchase shortage')} — ${esc(SR_CAT[r.cat || (r.kind === 'sheeting' ? 'sheeting' : 'other')] || '')}` : `📦 ${L('ناقص من المخزن', 'Store shortage')}`;
 pageSiteReqs = async function (side) {
   side = side || 'inst';

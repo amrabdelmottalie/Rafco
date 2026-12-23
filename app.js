@@ -48,17 +48,21 @@ const VOUCHERS = ['اضافه', 'صرف', 'ارتجاع', 'دليفرى', 'رص�
 
 const S = { sb: null, user: null, profile: null, projects: [], projMap: {}, sections: {}, lookups: {}, page: 'home' };
 // N111: head of Estimation & Design (dept_head + dept estimation) = full estimator / design-engineer rights
-const estHead = () => S.profile?.role === 'dept_head' && S.profile?.dept === 'estimation';
+// the four positions: a department head passes the checks written for the old roles of their departments (POS_DEPTS is in positions.js)
+const posIs = p => S.profile?.pos === p;
+const headOf = d => posIs('head') ? (S.profile.depts || []).includes(d) : S.profile?.role === 'dept_head' && S.profile?.dept === d;
+const hasR = list => list.includes(S.profile?.role) || (posIs('head') && (S.profile.depts || []).some(d => (POS_DEPTS[d]?.roles || []).some(r => list.includes(r))));
+const estHead = () => headOf('estimation');
 const estRole = () => estHead() ? 'engineering' : S.profile?.role;
 const can = {
-  edit: () => ['storekeeper', 'admin'].includes(S.profile?.role),
+  edit: () => hasR(['storekeeper', 'admin']),
   admin: () => S.profile?.role === 'admin',
-  sales: () => ['sales', 'admin'].includes(S.profile?.role) || (estHead() && !!S._estNew),
+  sales: () => hasR(['sales', 'admin']) || (estHead() && !!S._estNew),
   seeSales: () => ['sales', 'admin', 'viewer', 'engineering'].includes(estRole()),
-  seeStore: () => ['storekeeper', 'procurement', 'admin', 'viewer'].includes(S.profile?.role),
-  proc: () => ['procurement', 'admin'].includes(S.profile?.role),
-  receive: () => ['storekeeper', 'admin'].includes(S.profile?.role),
-  editPR: () => ['storekeeper', 'procurement', 'admin'].includes(S.profile?.role)
+  seeStore: () => hasR(['storekeeper', 'procurement', 'admin', 'viewer']),
+  proc: () => hasR(['procurement', 'admin']),
+  receive: () => hasR(['storekeeper', 'admin']),
+  editPR: () => hasR(['storekeeper', 'procurement', 'admin'])
 };
 
 function toast(msg, err = false) {

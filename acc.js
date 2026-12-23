@@ -1,7 +1,7 @@
 /* RAFCO ERP — Accounting (note 18), Odoo-style: chart of accounts, journals, customer invoices, vendor bills, payments,
    journal entries, VAT 15%, analytic (cost centre) per project, reports. Starting point — to be adapted later. */
 'use strict';
-can.acc = () => ['admin', 'accountant'].includes(S.profile?.role);
+can.acc = () => hasR(['admin', 'accountant']);
 MODULES.acc.roles = ['accountant']; MODULES.acc.soon = [];
 const ACC = { accs: [], jrn: [], partners: [] };
 async function accLoad() {

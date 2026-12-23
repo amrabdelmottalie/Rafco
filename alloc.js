@@ -221,7 +221,7 @@ async function pageFuel() {
   const byV = veh.map(v => { const ls = fl.filter(l => l.vehicle_id === v.id).sort((a, b) => String(a.tx_at).localeCompare(String(b.tx_at))); const L_ = ls.reduce((a, l) => a + nz(l.liters), 0), A_ = ls.reduce((a, l) => a + nz(l.amount), 0);
     const od = ls.map(l => nz(l.odometer)).filter(x => x > 0); const km = od.length > 1 ? od[od.length - 1] - od[0] : 0;
     return { ...v, liters: L_, amount: A_, km, l100: km > 0 ? L_ / km * 100 : null }; }).filter(v => v.liters);
-  $('#page').innerHTML = `<div class="page-head"><h1>⛽ ${L('وقود الدريس', 'Aldrees fuel')}</h1><div class="grow"></div>${ccAcc() || ME().role === 'fleet' ? `<label class="btn green">⇩ ${L('استورد كشف Excel', 'Import Excel statement')}<input type="file" id="fu-f" accept=".xlsx,.xls,.csv" hidden></label>` : ''}</div>
+  $('#page').innerHTML = `<div class="page-head"><h1>⛽ ${L('وقود الدريس', 'Aldrees fuel')}</h1><div class="grow"></div>${ccAcc() || hasR(['fleet']) ? `<label class="btn green">⇩ ${L('استورد كشف Excel', 'Import Excel statement')}<input type="file" id="fu-f" accept=".xlsx,.xls,.csv" hidden></label>` : ''}</div>
     <h3 class="sec">${L('الاستهلاك لكل عربية — آخر 3 شهور', 'Consumption per vehicle — last 3 months')}</h3><div id="fu-v"></div>
     <h3 class="sec">${L('الكشوف اللي اتسحبت', 'Imported statements')}</h3><div id="fu-i"></div>
     <p class="muted">${L('الربط باللوحة أو برقم الكرت (اكتب رقم الكرت في بيانات العربية). نفس الكشف أو نفس العملية مش بتتسحب مرتين. الكيلومترات من عداد الكشف، والـ GPS بيبان في التحركات.', 'Matched by plate or card number (put the card number on the vehicle). The same statement or transaction is never imported twice. Km from the statement odometer; GPS shows in Fleet.')}</p>`;
@@ -239,7 +239,7 @@ PAGES.pc_alloc = { t: 'المصروفات غير المباشرة وتوزيعه
 PAGES.pc_ceo = { t: 'ملخص التكاليف للإدارة', ico: '📈', r: () => pageCcSummary(), g: 'pc' };
 PAGES.pc_fuel = { t: 'وقود الدريس', ico: '⛽', r: () => pageFuel(), g: 'pc' };
 PAGES.fleet_fuel = { t: 'وقود الدريس', ico: '⛽', r: () => pageFuel(), g: 'fleet' };
-Object.assign(NOTICE_GO, { cc_new: 'acc_cc', cc_sum: 'pc_ceo', cc_alloc: 'pc_alloc', cust: n => String(n.target || '').startsWith('user:') || !['accountant', 'admin'].includes(S.profile?.role) ? 'cust_my' : 'cust_all' });
+Object.assign(NOTICE_GO, { cc_new: 'acc_cc', cc_sum: 'pc_ceo', cc_alloc: 'pc_alloc', cust: n => String(n.target || '').startsWith('user:') || !hasR(['accountant', 'admin']) ? 'cust_my' : 'cust_all' });
 MOD_ALERT_HOOKS.push(async (g, out, q) => {
   if (g !== 'pc') return;
   if (ccAcc()) { const n = await q(() => fetchAll(() => S.sb.from('expense_items').select('id').eq('status', 'proposed'))); if ((n || []).length) out.push({ txt: `🔀 <b>${n.length}</b> ${L('مصروف غير مباشر توزيعه مستني اعتمادك', 'non-project expenses with an allocation awaiting your approval')}`, btn: L('افتح', 'Open'), fn: () => go('pc_alloc') }); }
