@@ -10,7 +10,7 @@ async function getBlob(path) {
 const toB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
 const mimeOf = (name, t) => t && t !== 'application/octet-stream' ? t : /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : /\.jpe?g$/i.test(name) ? 'image/jpeg' : t || '';
 // the real reason: our function answers { error }; when the server itself stops the function it answers { code, message } + a status
-async function aiErrText(error) {
+async function aiReadErr(error) {
   const st = error.context?.status || 0; let j = null; try { j = await error.context.json(); } catch (e) { /* not JSON */ }
   if (j?.error && typeof j.error === 'string') return j.error;
   const why = st === 546 ? L('السيرفر وقّف القراية: الملفات أكبر من طاقته', 'The server stopped the reading: over its resource limit') : st === 504 ? L('القراية خدت وقت أطول من المسموح', 'The reading took longer than allowed') : st === 413 ? L('حجم الملفات أكبر من المسموح', 'The files are larger than allowed') : error.message;
@@ -20,7 +20,7 @@ async function aiRead(kind, items, hint) {   // items: [{blob,name}]
   const files = []; for (const x of items) { const type = mimeOf(x.name, x.blob.type); if (!/pdf|image\//.test(type)) continue; files.push({ name: x.name, type, data: await toB64(x.blob) }); }
   if (!files.length) return { found: false, notes: 'unsupported' };
   const { data, error } = await S.sb.functions.invoke('ai-read', { body: { kind, files, hint } });
-  if (error) throw new Error(await aiErrText(error));
+  if (error) throw new Error(await aiReadErr(error));
   if (data?.error) throw new Error(data.error); return data?.result || { found: false };
 }
 
