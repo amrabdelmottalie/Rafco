@@ -93,17 +93,17 @@ async function stPut(pcode, name, blob) {
   if (error) throw new Error(name + ': ' + error.message); return path;
 }
 
-// RAFCO-Frame's 3D STAAD models. From 1.0.9 its design.json has the same kind, and it is not a model
-const stModels = j => (j.result?.files || []).filter(x => x.kind === 'staad' && x.view !== '2d' && x.format !== 'json' && !/\.json$/i.test(x.name || ''));
+// RAFCO-Frame's 3D STAAD models. Its 2D frames, and from 1.0.9 its design.json, have the same kind. The office engine keeps no view or format, so the name decides too
+const stModels = j => (j.result?.files || []).filter(x => x.kind === 'staad' && x.view !== '2d' && x.format !== 'json' && !/\.json$|STAAD 2D FRAMES(?!.*STAAD 3D)/i.test(x.name || ''));
 // design.json of the one building that is sent. RAFCO-Frame returns a list with one entry for each building, and the station reads one entry
-const stDesignJson = j => { const d = j.result?.design_json; return (Array.isArray(d) ? (d.length === 1 ? d[0] : null) : d) || null; };
+const stDesignJson = (j, f) => { const d = [j.result?.design_json || []].flat(); return d.length === 1 && (!d[0].std_file || d[0].std_file === f.name) ? d[0] : null; };
 
 async function stSend(ctx, j, kind, parent) {
   const est = ctx.est(), [f, more] = stModels(j); if (!f || more) throw new Error(ST_ONE);
   const blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
   const path = await stPut(ctx.r.pcode, f.name, blob);
   const { error } = await S.sb.from('st_jobs').insert({ model_id: est.id, kind, parent_id: parent || null, rf_job: String(j.id),
-    std_path: path, std_name: f.name, sections: j.result?.sections || null, design: stDesignJson(j), options: kind === 'verify' ? { propose: false } : {} });
+    std_path: path, std_name: f.name, sections: j.result?.sections || null, design: stDesignJson(j, f), options: kind === 'verify' ? { propose: false } : {} });
   if (error) throw new Error(/st_jobs_one_live|duplicate/.test(error.message) ? L('فيه طلب شغال للمبنى ده بالفعل', 'This building already has a running request') : error.message);
 }
 
