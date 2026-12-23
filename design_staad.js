@@ -189,7 +189,7 @@ async function stPanel(box, root, ctx, j) {
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
   const sent = row?.rf_applied_job && String(row.rf_job) === String(j.id) ? await stFrameState(row.rf_applied_job) : ''; if (!document.body.contains(box)) return;
   const live = row && ['queued', 'running'].includes(row.status), mine = row && String(row.rf_job) === String(j.id), applied = row && String(row.rf_applied_job) === String(j.id);
-  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), stFields(ctx, j)), old = row && !live && (!mine || changed);
+  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), crSeat(stFields(ctx, j))), old = row && !live && (!mine || changed);
   const r = row?.result, clean = stClean(r), closed = mine && row.status === 'done' && clean && row.decision === 'approved' && !(row.accepted || []).length;
   const waits = mine && !changed && !r?.demo && row.status === 'done' && row.decision === 'pending' && r?.status === 'ok' && ((r.proposals || []).length > 0 || clean), decide = waits && ap.me;
   const redo = mine && row.kind === 'verify' && ['error', 'cancelled'].includes(row.status);   // the final check did not run: send it again as a final check
@@ -320,7 +320,7 @@ async function stSources(job) {
 // Read the model from the client's files (Design). It reuses the readers of r32.js but keeps the result in this building only:
 // it never touches rf_ai_models or estimations, which belong to Estimation. The designer checks the values before they go into the form.
 async function stFromFiles(ctx, box) {
-  const { job } = ctx, files = (await listFiles(job.project_no)).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name)).slice(0, 12);
+  const { job } = ctx, files = rfAiFiles(await listFiles(job.project_no));
   if (!files.length) return toast(L('مفيش ملفات عميل (PDF أو صور أو Excel أو Word) في فولدر الطلب', 'No client files (PDF, images, Excel or Word) in the RFQ folder'), true);
   const tk = toast(`${L('بيقرا الموديل من', 'Reading the model from')} ${files.length} ${L('ملف…', 'files…')}`), skipped = [];
   let m = null, err = '';

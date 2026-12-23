@@ -74,6 +74,17 @@ function pdWallTiers(crosses, heights, first, step, every) {
   return [all, all.filter(z => z < Math.max(...heights) - 1000)].find(lv => count(lv) === crosses) || null;
 }
 
+/** the level of the crane bracket (the seat of the runway beam), mm, or null when it is not certain. Up to RAFCO-Frame 1.0.9 cr_level is that seat.
+    From 1.0.10 cr_level_ref can make it the rail level, and the result gives both levels (crane_levels, m, one entry for a building). */
+function pdCraneSeat(f, levels) {
+  const typed = pdNum(f, 'cr_level'), near = (a, b) => a != null && a !== '' && Math.abs(Number(a) - b) < 0.006, list = [].concat(levels || []), ref = pdText(f.cr_level_ref).toLowerCase();
+  if (!list.length) return ref === '' || ref === 'seat' ? pdMm(typed) : null;
+  const c = list[0], by = pdText(c.ref).toLowerCase() || ref || 'seat', seat = Number(c.seat);
+  // the level that was typed must stand in the result too: a result of another form, or in another unit, is not used
+  if (list.length > 1 || !['rail', 'seat'].includes(by) || (ref && ref !== by) || !near(c[by], typed) || !(seat > 0) || (by === 'rail' && seat >= Number(c.rail))) return null;
+  return pdMm(seat);
+}
+
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
   const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
@@ -164,7 +175,8 @@ function pdDesign(job, info) {
   const cranes = [], cs = s.crane_support || {}, rw = /T\s*([\d.]+X[\d.]+)\s*\/\s*W\s*([\d.]+)X([\d.]+)\s*\/\s*B\s*([\d.]+X[\d.]+)/i.exec(sec['Runway beam'] || '');
   if (g.crane) {
     if (!rw) return { why: [{ ar: 'قطاع كمرة الكرين مش مقروء', en: 'the runway beam section cannot be read' }] };
-    const top = pdPlate(rw[1]), bot = pdPlate(rw[4]), seat = pdMm(pdNum(f, 'cr_level')), depth = +rw[2] + top.t + bot.t, d = /bracket\s*([\d.]+)x([\d.]+)\s*\/\s*([\d.]+)x([\d.]+)/i.exec(cs.desc || ''), step = /\+(\d+)\s*mm/.exec(cs.desc || '');
+    const top = pdPlate(rw[1]), bot = pdPlate(rw[4]), seat = pdCraneSeat(f, res.crane_levels), depth = +rw[2] + top.t + bot.t, d = /bracket\s*([\d.]+)x([\d.]+)\s*\/\s*([\d.]+)x([\d.]+)/i.exec(cs.desc || ''), step = /\+(\d+)\s*mm/.exec(cs.desc || '');
+    if (seat == null) return { why: [{ ar: 'منسوب براكيت الكرين مش مؤكد في نتيجة التصميم', en: 'the level of the crane bracket is not certain in the result' }] };
     const al = pdText(f.cr_aisles), pick = al && !/^all$/i.test(al) ? al.split(/[,\s]+/).map(Number) : null;
     mainX.slice(1).forEach((x, i) => { if (pick && !pick.includes(i + 1)) return;
       cranes.push({ cross_grids: [gx(mainX[i]), gx(x)], capacity_t: Number(g.crane), cranes: pdNum(f, 'cr_count'), runway_top_level: seat + depth, seat_level: seat, offset: step ? +step[1] : pdMm(pdNum(f, 'cr_eout')),
@@ -215,6 +227,8 @@ function pdFromFile(file, own, info) {
   d.approval = { status: 'not_approved', by: null, role: null, at: null, scope: null, record: null, content_sha256: null };
   if (own) {
     fill(d.bracing?.roof, { panel_x: own.bracing?.roof?.panel_x }); if (d.bracing?.roof?.type) d.bracing.roof.type = 'X';
+    // a file with its bracket at another level is not used
+    if ((d.cranes || []).some(c => own.cranes.length && c.seat_level != null && Math.abs(c.seat_level - own.cranes[0].seat_level) > 6)) throw new Error('design_data: crane level');
     if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
