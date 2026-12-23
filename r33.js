@@ -41,7 +41,7 @@ function permMerge(row, tpls) {
 
 // ---------- applying the permissions in this session ----------
 const permOn = () => !!(S.perm?.has && S.perm.enforced !== false && (S.profile?.role !== 'admin' || S._permAs));
-const permCan = (page, act = 'v') => { if (!permOn()) return true; if (['home', 'inbox'].includes(page)) return true; return String(S.perm.pages?.[page] || '').includes(act); };
+const permCan = (page, act = 'v') => { if (!permOn()) return true; if (['home', 'inbox'].includes(page)) return true; return String((S.perm.pages?.[page] ?? S.perm.pages?.[PAGES[page]?.permAs]) || '').includes(act); };   // permAs: a screen inside another page, with that page's permissions unless it has its own
 window.permCan = permCan;
 let PERM_ROLES0 = null;
 function permApplyModules() {

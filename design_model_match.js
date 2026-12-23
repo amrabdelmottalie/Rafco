@@ -68,7 +68,7 @@ async function smLook(row, j) {
 }
 const SM_HOLD = L('الرسومات والنوتة واقفين: موديل STAAD اللي نجح مش مطابق لحساب RAFCO-Frame على القطاعات النهائية. التفاصيل في خانة STAAD.', 'The drawings and the note are on hold: the model that STAAD passed does not match RAFCO-Frame’s run on the final sections. The details are in the STAAD box.');
 const SM_UNREAD = L('الرسومات والنوتة واقفين: لسه ما اتقارنش موديل STAAD بحساب RAFCO-Frame الأخير.', 'The drawings and the note are on hold: STAAD’s model has not been compared with RAFCO-Frame’s last run yet.');
-const smStop = (row, j) => { if (!smMine(row, j)) return ''; const v = SM_SEEN.get(smKey(row, j)); return !v || v.error ? SM_UNREAD : v.hold.length ? SM_HOLD : ''; };
+const smStop = (row, j) => { if (stAgain(row)) return SF_HOLD; if (!smMine(row, j)) return ''; const v = SM_SEEN.get(smKey(row, j)); return !v || v.error ? SM_UNREAD : v.hold.length ? SM_HOLD : ''; };
 { const base = ddSource; ddSource = function (ctx, j, row) { const t = smStop(row, j); return t ? { hold: esc(t) } : base(ctx, j, row); }; }
 { const base = snPanel; snPanel = async function (box, root, ctx, j, row) { const t = smStop(row, j); if (t) { box.innerHTML = `<div class="msg wait" id="sm-note">${esc(t)}</div>`; return; } return base(box, root, ctx, j, row); }; }
 
