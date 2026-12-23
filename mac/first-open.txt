@@ -1,0 +1,8 @@
+تثبيت RAFCO ERP على الماك
+
+1. اسحب RAFCO ERP على فولدر Applications.
+2. افتح البرنامج من Applications. الماك هيقول إنه مش قادر يتأكد من البرنامج. دوس Done.
+3. افتح System Settings، وبعدها Privacy & Security، وانزل تحت لحد Security.
+4. دوس Open Anyway جنب اسم RAFCO ERP، واكتب باسورد الماك.
+
+الخطوات دي أول مرة بس. زرار Open Anyway بيفضل ظاهر حوالي ساعة بعد ما تحاول تفتح البرنامج.

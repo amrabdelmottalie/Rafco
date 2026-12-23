@@ -1,0 +1,11 @@
+{
+  "name": "rafco-erp-mac-build",
+  "private": true,
+  "description": "Builds the macOS version (.dmg) of RAFCO ERP",
+  "scripts": { "build": "node build.js", "test": "node test/smoke.js" },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2",
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "rafco-erp",
+  "productName": "RAFCO ERP",
+  "version": "1.6.0",
+  "description": "RAFCO ERP",
+  "author": "RAFCO",
+  "main": "main.js"
+}

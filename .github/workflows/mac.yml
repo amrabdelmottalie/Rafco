@@ -1,0 +1,56 @@
+name: Mac version
+on:
+  push:
+    branches: [claude/project-thread-fqzger]
+    paths: ['mac/**', '.github/workflows/mac.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: mac
+      - run: node build.js
+        working-directory: mac
+      - run: |
+          APP="work/out/RAFCO ERP-darwin-universal/RAFCO ERP.app"
+          lipo -archs "$APP/Contents/MacOS/RAFCO ERP"
+          plutil -p "$APP/Contents/Info.plist" | grep -E 'LSMinimumSystemVersion|CFBundleIdentifier|CFBundleShortVersion'
+          ls -l dist; shasum -a 256 dist/*.dmg
+          spctl --assess --type execute -v "$APP" || true
+        working-directory: mac
+      - uses: actions/upload-artifact@v4
+        with: { name: dmg, path: mac/dist/*.dmg, compression-level: 0, retention-days: 14 }
+      - uses: actions/upload-artifact@v4
+        with: { name: app-source, path: mac/work/app, retention-days: 1 }
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: mac
+      - uses: actions/download-artifact@v4
+        with: { name: dmg, path: mac/dist }
+      - uses: actions/download-artifact@v4
+        with: { name: app-source, path: mac/work/app }
+      - run: |
+          hdiutil attach dist/RAFCO-ERP-Mac.dmg -mountpoint /tmp/dmg -nobrowse
+          ls -la /tmp/dmg
+          ditto "/tmp/dmg/RAFCO ERP.app" "/Applications/RAFCO ERP.app"
+          node test/smoke.js "/Applications/RAFCO ERP.app"
+        working-directory: mac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'shots-${{ matrix.os }}', path: mac/shots, retention-days: 7 }
