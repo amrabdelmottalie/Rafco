@@ -7,7 +7,7 @@ const ST_ROUND_WARN = 2;
 async function stRounds(model) {
   const { data, error } = await S.sb.from('st_jobs').select('id,kind,status').eq('model_id', model).order('id', { ascending: false }); if (error) throw error;
   const rows = data || [];
-  return { n: rows.filter(x => x.kind === 'check' && ['queued', 'running', 'done'].includes(x.status)).length, last: rows[0] || null };
+  return { n: rows.filter(x => x.kind !== 'verify' && ['queued', 'running', 'done'].includes(x.status)).length, last: rows[0] || null };
 }
 const stRoundText = n => `${L('جولات STAAD اللي اتعملت للمبنى ده', 'STAAD rounds made for this building')}: ${n}. ${L('قبل جولة جديدة راجع الموديل نفسه: الأحمال والتثبيت والأبعاد.', 'Before another one, review the model itself: loads, restraints and dimensions.')}`;
 { const base = stPanel; stPanel = async function (box, root, ctx, j) {

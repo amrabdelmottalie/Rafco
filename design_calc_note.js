@@ -155,7 +155,7 @@ async function snPanel(box, root, ctx, j, row) {
   if (n?.status === 'done') { const { data: x, error: e } = await S.sb.rpc('st_note_superseded', { p_st_job: row.id }); if (e) throw e; old = x; }
   const st = ctx.ed && !live && !old ? await stStation() : null, makes = st?.info?.notes === true;      // the station says itself that it makes notes: an older one would leave the request in the queue
   if (!box.isConnected) return;
-  const ready = row.files?.['final.std'] && row.files?.['final.ANL'], frame = (j.result?.files || []).find(f => f.kind === 'calcnote_secondary'), office = /^off:\d+$/.test(row.rf_job), F = stFields(ctx, j) || {}, last = n?.project;
+  const ready = row.files?.['final.std'] && row.files?.['final.ANL'], frame = (j.result?.files || []).find(f => f.kind === 'calcnote_secondary'), office = /^off:\d+$/.test(stPartsJob(row)), F = stFields(ctx, j) || {}, last = n?.project;
   let M = null; if (ctx.ed && ready && !live && !old) { M = st3Read(await (await snGet(row.files['final.std'])).text()); if (!box.isConnected) return; }
   const start = last ? snFromNote(last, F) : snFromFrame(F), lims = M && !last ? snLimits(row, M) : []; if (lims.length) start.rows.defl = lims;
   if (last) start.limitations = start.limitations.split('\n').filter(x => !snMust(row).includes(x)).join('\n');
@@ -207,6 +207,6 @@ async function snPanel(box, root, ctx, j, row) {
 }
 { const base = stPanel; stPanel = async function (box, root, ctx, j) {
     await base(box, root, ctx, j); if (!box.isConnected || $('#sn-box', box)) return;
-    try { const row = await stLast(ctx); if (!snClosed(row) || String(row.rf_job) !== String(j.id) || !box.isConnected || $('#sn-box', box)) return;
+    try { const row = await stLast(ctx); if (!snClosed(row) || String(stPartsJob(row)) !== String(j.id) || !box.isConnected || $('#sn-box', box)) return;
       box.insertAdjacentHTML('beforeend', '<div id="sn-box"></div>'); await snPanel($('#sn-box', box), root, ctx, j, row); } catch (e) { fail(e); }
   }; }

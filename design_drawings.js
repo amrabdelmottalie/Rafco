@@ -9,7 +9,7 @@ const DD_OK = 'no valid engineering approval';                 // the one open p
 async function ddFlag() { try { const { data, error } = await S.sb.from('app_settings').select('value').eq('key', 'design_drawings').maybeSingle(); if (error) throw error; return data?.value === true || data?.value === 'true'; } catch (e) { return false; } }
 
 /** the same rule as draw_st_closed() in the database, for the design that is on the screen */
-const ddClosed = (row, j) => !!row && row.status === 'done' && row.decision === 'approved' && !(row.accepted || []).length && !row.result?.demo && stClean(row.result) && String(row.rf_job) === String(j.id);
+const ddClosed = (row, j) => !!row && row.status === 'done' && row.decision === 'approved' && !(row.accepted || []).length && !row.result?.demo && stClean(row.result) && String(stPartsJob(row)) === String(j.id);
 
 /** the plates of the frames, each combination once: [flange, flange, web] */
 const ddPlates = d => [...new Set(d.frames.flatMap(f => [...f.columns, ...f.rafters]).flatMap(m => m.segments).map(s => [[s.outer_flange.b, s.outer_flange.t].join('x'), [s.inner_flange.b, s.inner_flange.t].join('x')].sort().join(' ') + ' ' + s.web_t))].sort().join('|');

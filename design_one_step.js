@@ -36,7 +36,7 @@ function soDraw(root) {
     ${stop ? `<div class="msg wait" id="so-stop">${esc(stop)}${!st && stop !== SO_NONE ? `<br>${esc(SO_NONE)}` : ''}</div>` : ''}
     ${!go && ctx.ed ? `<div class="msg wait" id="so-stop">${L('فحص STAAD محتاج موديل من RAFCO-Frame الأول، والمحرك مش متصل دلوقتي.', 'The STAAD check needs a model from RAFCO-Frame first, and its engine is not connected now.')}</div>` : ''}
     ${!stop && st && !st.on ? `<div class="msg wait">${L('تقدر تبعت دلوقتي. الطلب هيستنى لحد ما محطة STAAD تشتغل.', 'You can send now. The request waits until the STAAD station is on.')}</div>` : ''}
-    <div>${L('راجع بيانات المبنى تحت ودوس الزرار مرة واحدة: RAFCO-Frame بيعمل الموديل، وبعدها STAAD بيفحصه ويقترح القطاعات. النتيجة بتظهر تحت الفورم.', 'Check the building data below and press once: RAFCO-Frame makes the model, then STAAD checks it and proposes the sections. The result shows below the form.')}${names.length ? ` ${L('اعتماد القطاعات', 'Sections are approved by')}: <b>${names.map(esc).join(L(' أو ', ' or '))}</b>.` : ''}</div>
+    <div><span data-so-text>${L('راجع بيانات المبنى تحت ودوس الزرار مرة واحدة: RAFCO-Frame بيعمل الموديل، وبعدها STAAD بيفحصه ويقترح القطاعات. النتيجة بتظهر تحت الفورم.', 'Check the building data below and press once: RAFCO-Frame makes the model, then STAAD checks it and proposes the sections. The result shows below the form.')}</span>${names.length ? ` ${L('اعتماد القطاعات', 'Sections are approved by')}: <b>${names.map(esc).join(L(' أو ', ' or '))}</b>.` : ''}</div>
     ${root._soSay ? `<div id="so-say" role="status" style="margin-top:8px">${root._soSay}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${go ? `<button class="btn" data-so ${stop || busy ? 'disabled' : ''}>▶ ${SO_GO}</button>` : ''}${$('#st-box h4', root) ? `<button class="btn ghost" id="so-see">${L('شوف نتيجة STAAD', 'See the STAAD result')}</button>` : ''}</div>`;
   const low = $('#so-low', root); if (low) { low.disabled = !!stop || busy; low.title = stop; }
@@ -75,11 +75,12 @@ async function soSend(root, ctx, j, a) {
   const n = stModels(j).length, form = $('#rf-form', root), by = L('افحص على STAAD', 'Check in STAAD');
   if (n > 1) return ST_ONE;
   if (!n) return L('RAFCO-Frame ما طلعش موديل STAAD للتصميم ده، فما اتبعتش حاجة.', 'RAFCO-Frame made no STAAD model for this design, so nothing was sent.');
-  if (!j.result?.summary?.ok) return L(`تصميم RAFCO-Frame محتاج مراجعة، فما اتبعتش لـ STAAD لوحده. راجع التحذيرات تحت. لو عايز تفحصه زي ما هو، دوس "${by}".`, `The RAFCO-Frame design needs a review, so it was not sent to STAAD by itself. See the warnings below. To check it as it is, press "${by}".`);
+  const st = await stStation();
+  if (!stDesigns(st) && !j.result?.summary?.ok) return L(`تصميم RAFCO-Frame محتاج مراجعة، فما اتبعتش لـ STAAD لوحده. راجع التحذيرات تحت. لو عايز تفحصه زي ما هو، دوس "${by}".`, `The RAFCO-Frame design needs a review, so it was not sent to STAAD by itself. See the warnings below. To check it as it is, press "${by}".`);
   if (form && $('[data-rf]', form) && (a.shape !== soShape(root, ctx) || stChanged(rfFields(form), crSeat(stFields(ctx, j))))) return L('بيانات المبنى اتغيرت وRAFCO-Frame بيصمّم، فما اتبعتش التصميم القديم. صمّم تاني.', 'The building data changed while RAFCO-Frame was designing, so the old design was not sent. Design again.');
   const row = await stLast(ctx); if (row && String(row.rf_job) === String(j.id)) return '';                           // sent already, from another screen
   if (row && ['queued', 'running'].includes(row.status)) return L('فيه فحص STAAD شغال لتصميم أقدم للمبنى ده، فالتصميم الجديد ما اتبعتش.', 'A STAAD check of an older design of this building is under way, so the new design was not sent.');
-  await stSend(ctx, j, 'check', null); return '';
+  await stSend(ctx, j, stKindNow(st), null); return '';
 }
 { const base = stPanel; stPanel = async function (box, root, ctx, j) {
     const a = ctx.ed && soWish(ctx), id = String(j.id);
