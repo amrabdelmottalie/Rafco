@@ -149,10 +149,13 @@ async function pageAccReports() {
       B.innerHTML = '<div id="g"></div>'; grid($('#g', B), { rows: L2, footer: true, cols: [{ key: 'line_date', label: L('التاريخ', 'Date') }, { key: 'mv', label: L('المستند', 'Document') }, { key: 'acc', label: L('الحساب', 'Account') },
         { key: 'label', label: L('البيان', 'Label') }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'debit', label: L('مدين', 'Debit'), num: true, sum: true }, { key: 'credit', label: L('دائن', 'Credit'), num: true, sum: true }] }); }
     if (rep === 'vat') { const o = accBy('201300'), i = accBy('104400'), one = o && i && o.id === i.id, ov = one ? bb(o.id).c : o ? bb(o.id).c - bb(o.id).d : 0, iv = one ? bb(i.id).d : i ? bb(i.id).d - bb(i.id).c : 0;
-      const inc = rows.filter(r => isIncome(r.type)).reduce((a, r) => a + r.c - r.d, 0), pur = rows.filter(r => isExpense(r.type) || r.type === 'asset_fixed').reduce((a, r) => a + r.d - r.c, 0);
+      // on the single VAT account a purchase return (or a cancelled purchase) is a credit, but it reduces the input VAT; it is not output VAT
+      const purCr = one ? (await accLedgerQ([o.id], S._af, S._at, pj, pt)).rows.filter(l => l.move_type === 'in_refund' || (l.move_type === 'entry' && /^(عكس|Reversal of) BILL\//.test(l.ref || ''))).reduce((t, l) => t + nz(l.credit), 0) : 0;
+      const isPur = r => r.type === 'income_other' && /مكتسب|مردود.*مشتريات/.test(ACC.accs.find(a => a.code === r.code)?.name_ar || '');   // they reduce the purchases, they are not sales
+      const inc = rows.filter(r => isIncome(r.type) && !isPur(r)).reduce((a, r) => a + r.c - r.d, 0), pur = rows.filter(r => isExpense(r.type) || r.type === 'asset_fixed' || isPur(r)).reduce((a, r) => a + r.d - r.c, 0);
       B.innerHTML = `<table class="grid rep"><tr class="hd"><td colspan="3"><b>${L('إقرار ضريبة القيمة المضافة', 'VAT return')} (${S._af} → ${S._at})</b></td></tr>
-        <tr><td>${L('المبيعات الخاضعة للنسبة الأساسية 15%', 'Standard rated sales 15%')}</td><td class="num">${money(inc)}</td><td class="num">${money(ov)}</td></tr>
-        <tr><td>${L('المشتريات الخاضعة للنسبة الأساسية 15%', 'Standard rated purchases 15%')}</td><td class="num">${money(pur)}</td><td class="num">${money(iv)}</td></tr>
+        <tr><td>${L('المبيعات الخاضعة للنسبة الأساسية 15%', 'Standard rated sales 15%')}</td><td class="num">${money(inc)}</td><td class="num">${money(ov - purCr)}</td></tr>
+        <tr><td>${L('المشتريات الخاضعة للنسبة الأساسية 15%', 'Standard rated purchases 15%')}</td><td class="num">${money(pur)}</td><td class="num">${money(iv - purCr)}</td></tr>
         <tr class="tot"><td><b>${L('صافي الضريبة المستحقة', 'Net VAT due')}</b></td><td></td><td class="num"><b>${money(ov - iv)}</b></td></tr></table>
         <p class="muted">${L('الربط المباشر مع فاتورة (زاتكا) هيتعمل في مرحلة جاية.', 'Direct ZATCA (Fatoora) integration comes in a later phase.')}</p>`; }
     if (rep === 'age') { const mvs = (await fetchAll(() => S.sb.from('acc_moves').select('*').eq('state', 'posted').in('move_type', ['out_invoice', 'in_invoice']))).filter(m => resid(m) > 0.01);

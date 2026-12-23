@@ -54,7 +54,7 @@ async function editMove(mv, type) {
       ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && type !== 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-coll">💰 ${L('التحصيل (السيلز يبلّغ والحسابات تأكد)', 'Collection (Sales report, Accounts confirm)')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' ? `<button class="btn ghost" id="mv-print">🖨 ${L('طباعة الفاتورة الضريبية', 'Print tax invoice')}</button>` : ''}
-      ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv?.id && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
+      ${mv && D.state === 'posted' && isCEO() ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv?.id && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
   if (D.attachment) $('#mv-att', m.el).onclick = () => downloadPath(D.attachment);
   const tb = $('#mv-l tbody', m.el);
   const totals = () => { if (!inv) { const d = D.lines.reduce((a, l) => a + nz(l.debit), 0), c = D.lines.reduce((a, l) => a + nz(l.credit), 0); return { d, c }; }
@@ -147,11 +147,8 @@ async function editMove(mv, type) {
   if ($('#mv-post', m.el)) $('#mv-post', m.el).onclick = () => save(true);
   if ($('#mv-del', m.el)) $('#mv-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف المسودة؟', 'Delete the draft?')))) return; await S.sb.from('acc_moves').delete().eq('id', mv.id); m.close(); go(S.page); };
   if ($('#mv-cancel', m.el)) $('#mv-cancel', m.el).onclick = async () => { if (!(await confirmBox(L('إلغاء المستند وعكس القيد؟', 'Cancel and reverse the entry?')))) return;
-    const ls = await fetchAll(() => S.sb.from('acc_lines').select('*').eq('move_id', mv.id));
-    try { await accPost({ move_type: 'entry', name: (await S.sb.rpc('next_move_name', { p_type: 'entry' })).data, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: today(),
-      project_no: mv.project_no, ref: L('عكس ', 'Reversal of ') + (mv.name || ''), state: 'posted', amount_total: mv.amount_total },
-      ls.map(l => ({ account_id: l.account_id, label: 'Reversal: ' + (l.label || ''), partner_id: l.partner_id, project_no: l.project_no, cost_center: l.cost_center || null, debit: l.credit, credit: l.debit, line_date: today() }))); } catch (e) { return fail(e); }
-    await S.sb.from('acc_moves').update({ state: 'cancelled' }).eq('id', mv.id); m.close(); go(S.page); };
+    // the server cancels and reverses in one step: a refused cancel leaves no reversing entry behind
+    const { error } = await S.sb.rpc('acc_cancel', { p_id: mv.id }); if (error) return fail(error); m.close(); toast(L('اتلغى ✔', 'Cancelled ✔')); go(S.page); };
   if ($('#mv-pay', m.el)) $('#mv-pay', m.el).onclick = () => { m.close(); registerPayment(mv); };
   // 2.16: a customer's payment goes one way only — Sales report it, Accounts confirm it in Collections
   if ($('#mv-coll', m.el)) $('#mv-coll', m.el).onclick = () => { m.close(); go('acc_collect'); };
