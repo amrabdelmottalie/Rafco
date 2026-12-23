@@ -10,7 +10,9 @@ const soWish = ctx => ctx.est().inputs?._rframe?.st_auto;
 const soSet = (ctx, v) => { const cur = ctx.est(), { st_auto: _a, ...R } = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: v ? { ...R, st_auto: v } : R }; ctx.markDirty(); };
 // the parts of the model that stChanged does not see: the kind of model, the buildings beside the first one, shared columns, and openings from the 3D preview
 const soShape = (root, ctx) => { const form = $('#rf-form', root), b = {}; $$('[data-rfb]', form).forEach(i => { const k = i.dataset.rfb; (b[i.closest('.rf-bld').dataset.bi] ||= {})[k] = i.value.trim() || String(rfDef(k)?.default ?? ''); });
-  return stKey({ mode: root.dataset.mode, b, shared: $('#rf-shc', form)?.checked !== false, openings: ctx.est().inputs?._rframe?.openings || [] }); };
+  return stKey({ mode: form?.closest('.rf')?.dataset.mode || ctx.est().inputs?._rframe?.mode || 'frame', b, shared: $('#rf-shc', form)?.checked !== false, openings: ctx.est().inputs?._rframe?.openings || [] }); };
+// the building on the screen is no longer the one of design j (a design from before this check has no st_shape, and is judged by its fields alone)
+const soMoved = (root, ctx, j) => { const s = ctx.est().inputs?._rframe?.st_shape; return !!s && String(s.job) === String(j.id) && s.shape !== soShape(root, ctx); };
 const SO_GO = L('صمّم على STAAD', 'Design in STAAD');
 
 const SO_NONE = L('محطة STAAD لسه ما اتوصلتش بالبرنامج، فمفيش فحص STAAD دلوقتي. لحد ما تتوصل، تقدر تصمّم بزرار "صمّم بـ RAFCO-Frame" اللي تحت الفورم.', 'The STAAD station is not connected to the program yet, so there is no STAAD check now. Until then you can use "Design with RAFCO-Frame" below the form.');
@@ -51,7 +53,7 @@ async function soStart(root, ctx) {
     if (!why && row && ['queued', 'running'].includes(row.status)) why = L('فيه فحص STAAD شغال للمبنى ده. استناه يخلص، أو الغيه لو لسه في الطابور.', 'A STAAD check of this building is already under way. Wait for it, or cancel it while it is still queued.');
     if (!why) {
       const std = $('#rf-std', root); if (std && !std.checked) { std.checked = true; std.dispatchEvent(new Event('change')); }   // STAAD needs its model
-      RF75_ONCE = null; root._soShape = soShape(root, ctx); $('#rf-run', root).innerHTML = ''; await go.onclick();                                        // the same design as the RAFCO-Frame button; rfPoll below takes over when it has started
+      RF75_ONCE = null; $('#rf-run', root).innerHTML = ''; await go.onclick();                                        // the same design as the RAFCO-Frame button; rfPoll below takes over when it has started
       if (root._soArmed) why = L('RAFCO-Frame ما بدأش التصميم، فما اتبعتش حاجة لـ STAAD. السبب مكتوب تحت الفورم. صلّح القيم ودوس تاني.', 'RAFCO-Frame did not start the design, so nothing was sent to STAAD. The reason is below the form. Correct the values and press again.');
     }
   } catch (e) { why = e.message; }
@@ -61,6 +63,7 @@ async function soStart(root, ctx) {
 const SO_RUN = () => `<div class="msg in">${L('RAFCO-Frame بيعمل الموديل. أول ما يخلص هيتبعت لـ STAAD لوحده. لو قفلت الشاشة قبلها، هيتبعت لما تفتح المبنى ده تاني.', 'RAFCO-Frame is making the model. It goes to STAAD by itself when it is ready. If you leave the screen before that, it is sent when you open this building again.')}</div>`;
 const SO_ERR = () => `<div class="msg err">${L('RAFCO-Frame وقف قبل ما يكمّل الموديل، فما اتبعتش حاجة لـ STAAD. السبب مكتوب تحت الفورم.', 'RAFCO-Frame stopped before the model was ready, so nothing was sent to STAAD. The reason is below the form.')}</div>`;
 { const base = rfPoll; rfPoll = async function (root, ctx, id) {
+    if (ctx.design && root._soShape) { const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), st_shape: { job: id, shape: root._soShape } } }; ctx.markDirty(); }
     if (ctx.design && root._soArmed) { root._soArmed = false; soSet(ctx, { job: id, at: new Date().toISOString(), shape: root._soShape }); setTimeout(() => soSay(root, SO_RUN())); }
     await base(root, ctx, id); if (!ctx.design || !document.body.contains(root)) return;
     if (String(soWish(ctx)?.job) === String(id) && (await rfGet('/jobs/' + id).catch(() => null))?.status === 'error') { soSet(ctx, null); return soSay(root, SO_ERR()); }
@@ -94,6 +97,7 @@ async function soSend(root, ctx, j, a) {
 // the second button stands next to "Design with RAFCO-Frame", at the end of the form
 { const base = rfForm; rfForm = function (box, ctx, R, ro) {
     base(box, ctx, R, ro); const go = $('#rf-go', box); if (!ctx.design || !go || $('#so-low', box)) return; const root = box.closest('.rf');
+    const run = go.onclick; go.onclick = async function (...a) { root._soShape = soShape(root, ctx); try { return await run.apply(go, a); } finally { root._soShape = null; } };   // every design remembers the building it was made from
     go.classList.add('ghost'); go.insertAdjacentHTML('afterend', `<button class="btn" id="so-low">▶ ${SO_GO}</button>`); $('#so-low', box).onclick = () => { soStart(root, ctx); root._so?.box.scrollIntoView({ behavior: 'smooth' }); };
   }; }
 { const base = rfTab; rfTab = async function (el, ctx) {

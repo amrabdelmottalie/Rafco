@@ -126,9 +126,10 @@ async function stToFrame(root, ctx, j, row) {
   const off = String(j.id).match(/^off:(\d+)$/); let opt = {};
   if (off) { const { data } = await S.sb.from('rf_jobs').select('options').eq('id', Number(off[1])).maybeSingle(); opt = data?.options || {}; }
   else opt = { ...rfExtraOpt($('#rf-form', root)), drawings: true, calcnote: true };
+  const shape = soShape(root, ctx);                                      // as it is when it is sent, not when the engine has answered
   const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: ap.frames, ...(ap.ewc ? { ewc: ap.ewc } : {}), source: 'STAAD job ' + row.id } } });
   const { error } = await S.sb.rpc('st_applied', { p_job: row.id, p_rf_job: String(res.id) }); if (error) throw error;
-  const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
+  const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), st_shape: { job: res.id, shape }, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
   rfPoll(root, ctx, res.id);
 }
 
@@ -198,7 +199,7 @@ async function stPanel(box, root, ctx, j) {
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
   const sent = row?.rf_applied_job && String(row.rf_job) === String(j.id) ? await stFrameState(row.rf_applied_job) : ''; if (!document.body.contains(box)) return;
   const live = row && ['queued', 'running'].includes(row.status), mine = row && String(row.rf_job) === String(j.id), applied = row && String(row.rf_applied_job) === String(j.id);
-  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), crSeat(stFields(ctx, j))), old = row && !live && (!mine || changed);
+  const moved = () => { const form = $('#rf-form', root); return can && !!form && !!$('[data-rf]', form) && (stChanged(rfFields(form), crSeat(stFields(ctx, j))) || soMoved(root, ctx, j)); }, changed = moved(), old = row && !live && (!mine || changed);
   const r = row?.result, clean = stClean(r), closed = mine && row.status === 'done' && clean && row.decision === 'approved' && !(row.accepted || []).length;
   const waits = mine && !changed && !r?.demo && row.status === 'done' && row.decision === 'pending' && r?.status === 'ok' && ((r.proposals || []).length > 0 || clean), decide = waits && ap.me;
   const redo = mine && row.kind === 'verify' && ['error', 'cancelled'].includes(row.status);   // the final check did not run: send it again as a final check
@@ -212,6 +213,7 @@ async function stPanel(box, root, ctx, j) {
   if (live) h += `<div class="msg in"><b>${row.status === 'queued' ? L('في الطابور', 'Waiting in the queue') : L('STAAD بيفحص الموديل', 'STAAD is checking the model')}</b>${(row.log || []).length ? `<pre class="ltr" style="max-height:120px;overflow:auto;font-size:11px;margin:6px 0 0">${esc(row.log.slice(-8).join('\n'))}</pre>` : ''}</div>`;
   if (row?.status === 'queued' && st?.on && st.info?.waiting === 'memory') h += `<div class="msg wait">${L('جهاز المحطة الميموري الفاضية فيه مش مكفية، فالطلب مستني. اقفل البرامج التقيلة على الجهاز، والفحص هيبدأ لوحده.', 'The station PC is short of free memory, so the request is waiting. Close the heavy programs on it, and the check starts by itself.')}</div>`;
   if (old && row.status !== 'cancelled' && !applied) h += `<div class="msg wait">${changed ? L('بيانات المبنى اتغيرت بعد التصميم، فنتيجة STAAD قديمة. صمّم تاني الأول.', 'The building data changed after the design, so the STAAD result is out of date. Design again first.') : L('النتيجة دي لتصميم أقدم. ابعت التصميم الحالي للفحص.', 'This result belongs to an older design. Send the current one to be checked.')}</div>`;
+  if (changed && !row && std) h += `<div class="msg wait">${L('بيانات المبنى اتغيرت بعد التصميم. صمّم تاني، وبعدها ابعته لـ STAAD.', 'The building data changed after the design. Design again, then send it to STAAD.')}</div>`;
   if (applied) h += `<div class="msg in">${L('RAFCO-Frame طبّق القطاعات المعتمدة. فاضل الفحص النهائي على STAAD.', 'RAFCO-Frame applied the approved sections. The final STAAD check is left.')}</div>`;
   if (row?.status === 'error') h += `<div class="msg err"><b>${L('STAAD ما كملش الفحص', 'STAAD did not finish the check')}</b><br>${stWhy(row.error)}</div>`;
   if (row?.status === 'done' && !applied) h += stResultHtml(row, decide);
@@ -246,13 +248,13 @@ async function stPanel(box, root, ctx, j) {
       $('#st-err', box).innerHTML = e.length ? `<div class="msg err">${e.slice(0, 6).map(esc).join('<br>')}</div>` : ''; $('#st-ok', box).disabled = (!ids.length && (r.proposals || []).length > 0) || e.length > 0; };
     $$('[data-stp]', box).forEach(c => c.onchange = check); check();
   }
-  act('#st-go', async () => { if (!ctx.r.pcode) throw new Error(L('المشروع ملوش كود لسه', 'The project has no code yet')); await stSend(ctx, j, applied || redo ? 'verify' : 'check', applied ? row.id : redo ? row.parent_id : null); await again(); });
+  act('#st-go', async () => { if (moved()) return again(); if (!ctx.r.pcode) throw new Error(L('المشروع ملوش كود لسه', 'The project has no code yet')); await stSend(ctx, j, applied || redo ? 'verify' : 'check', applied ? row.id : redo ? row.parent_id : null); await again(); });
   const old3 = old || applied ? L('ده موديل آخر فحص، مش التصميم الحالي.', 'This is the model of the last check, not the current design.') : '', view = (last, tab) => (last ? st3Checked(row, est.building, old3, { model: est.id, rf: String(row.rf_job), ap, tab, changed: again }) : st3Design(j, est.building, { model: est.id, rf: String(j.id), ap, tab, changed: again }));
   act('#st-3d', () => view(true)); act('#st-3c', () => view(false)); act('#st-nt', () => view(!!see && (mine || !std), 'n'));
   act('#st-x', async () => { await rpc('st_cancel', { p_job: row.id }); await again(); });
   act('#st-ok', async () => { if (!(r.proposals || []).length && (stVerdict(r) === 'open' || stMust(r).length || !(r.service || []).length) && !$('#st-note', box).value.trim()) { $('#st-note', box).focus(); throw new Error(stVerdict(r) === 'open' ? L('فيه نقط مفتوحة. اكتب سبب قفل المبنى بيها.', 'There are open points. Write the reason for closing the building with them.') : stMust(r).length ? L('اكتب النقط اللي لازم تتحل اتعمل فيها إيه', 'Write how the points that must be handled were handled') : L('الترخيم والحركة الجانبية ما اتراجعوش. اكتب سبب الاعتماد.', 'Deflection and side sway were not checked. Write the reason for approving.')); } await rpc('st_decide', { p_job: row.id, p_decision: 'approved', p_accepted: picked(), p_note: $('#st-note', box).value.trim() || null }); await again(); });
   act('#st-no', async () => { if (!$('#st-note', box).value.trim()) { $('#st-note', box).focus(); throw new Error(L('اكتب سبب الرجوع الأول', 'Write the reason first')); } await rpc('st_decide', { p_job: row.id, p_decision: 'rejected', p_accepted: [], p_note: $('#st-note', box).value.trim() || null }); await again(); });
-  act('#st-rf', () => stToFrame(root, ctx, j, row));
+  act('#st-rf', () => moved() ? again() : stToFrame(root, ctx, j, row));
   act('#st-op', async () => { const cur = ctx.est(), n = await rfGet('/jobs/' + row.rf_applied_job); cur.inputs = { ...cur.inputs, _rframe: { ...cur.inputs?._rframe, job: row.rf_applied_job, st_prev: stPrev(ctx, j, row.rf_applied_job) } }; if (ctx.ed) ctx.markDirty(); if (n.status === 'done') rfResult(root, ctx, n); else await rfPoll(root, ctx, row.rf_applied_job); });
   if (row?.status === 'done' && !applied) stShowOver(box, row);
   $$('[data-stf]', box).forEach(a => a.onclick = async () => { try { const nm = Object.keys(row.files)[Number(a.dataset.stf)], { data: blob, error } = await ST_FILES().download(row.files[nm]); if (error) throw error; const u = URL.createObjectURL(blob), x = document.createElement('a'); x.href = u; x.download = nm; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
