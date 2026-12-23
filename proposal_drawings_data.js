@@ -10,7 +10,7 @@
    Connection, base and head plates are not in the result: they stay empty and the drawing leaves them out. */
 'use strict';
 
-const PD_DEF = { purlin_sp: 1.5, girt_sp: 1.5, block_h: 3, cr_level: 7, cr_eout: 0.25, cr_cap: 10, cr_count: 1, DL: 0.2, COLL: 0.15, LR: 0.58, LR_purlin: 1, V: 48, drift: 60, defl_roof: 120, defl_wind: 180 };
+const PD_DEF = { purlin_sp: 1.5, girt_sp: 1.5, flange_brace_every: 2, block_h: 3, cr_level: 7, cr_eout: 0.25, cr_cap: 10, cr_count: 1, DL: 0.2, COLL: 0.15, LR: 0.58, LR_purlin: 1, V: 48, drift: 60, defl_roof: 120, defl_wind: 180 };
 const pdText = v => String(v ?? '').trim();
 const pdYes = v => /^(yes|true|1)$/i.test(pdText(v));
 function pdNum(f, k) { const t = pdText((f || {})[k]), v = Number(t); return t !== '' && isFinite(v) ? v : PD_DEF[k]; }
@@ -58,11 +58,27 @@ function pdPurlins(section, sp, lens, lines) {
   return [{ ...base, last_from_end: 150 }, { ...base, positions: pdPurlinLines(Math.max(...lens), sp) }].find(exact) || null;
 }
 
+/** x of the roof bracing points from RAFCO-Frame 1.0.9 on, the same as in its STAAD model (staad.py): eaves, ridge, the tops of the end wall columns, and no panel over 7.5 m */
+function pdRoofPanels(profile, ewc) {
+  const out = [profile[0][0]];
+  for (let i = 1; i < profile.length; i++) { const a = profile[i - 1][0], b = profile[i][0], pts = [a, ...ewc.filter(x => x > a + 500 && x < b - 500), b].sort((p, q) => p - q);
+    for (let k = 1; k < pts.length; k++) { const n = Math.max(1, Math.ceil((pts[k] - pts[k - 1]) / 7500 - 1e-6)); for (let j = 1; j <= n; j++) out.push(Math.round((pts[k - 1] + (pts[k] - pts[k - 1]) * j / n) * 10) / 10); } }
+  return out;
+}
+/** levels between the crosses of the side wall bracing, or null when they do not give the number of crosses in the quantities. crosses: in one braced bay, both walls together */
+function pdWallTiers(crosses, heights, first, step, every) {
+  const count = lv => heights.reduce((n, h) => n + 1 + lv.filter(z => z < h - 1).length, 0), all = [];
+  if (count([]) === crosses) return [];
+  for (let k = every, z; (z = first + (k - 1) * step) < Math.max(...heights) - 1; k += every) all.push(z);
+  // a level close under the eave may have no cross of its own above it
+  return [all, all.filter(z => z < Math.max(...heights) - 1000)].find(lv => count(lv) === crosses) || null;
+}
+
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
   const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
+  if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
-  if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) no('أكتر من مبنى في نفس التصميم', 'several buildings in one design');
   const kinds = Object.keys(S.frames), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k));
   if (odd.length || s.jack) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
   if (s.mezzanine) no('ميزانين جوه المبنى', 'mezzanine inside the building');
@@ -129,8 +145,12 @@ function pdDesign(job, info) {
     eave_purlin: ev ? { section: ev[0], ratio: null } : null,
     girts: hasGirt ? { section: zGirt, spacing: gsp, first_level: g0, lines_per_side: lines, cross_grids: sides, end_walls: true } : null,
     sag_rods: sag ? { section: (rod(sag.section) || String(sag.section)).replace(/^ROD\s*(?=\d)/i, '') + ' mm', position: 'mid bay', roof: true, side_walls: /side walls/i.test(sag.qty) } : null };
-  // panels across the roof: 4 in RAFCO-Frame 1.0.8, more from 1.0.9 on; the number of rods (2 per panel and braced bay) tells
-  const rods = parseInt((qty('Roof X-bracing') || {}).qty, 10) / (2 * bays.length), np = Number.isInteger(rods) && rods > 0 ? rods : 4, panelX = Array.from({ length: np + 1 }, (_, i) => Math.round(W * i / np * 10) / 10);
+  // crosses in one braced bay, from the rods in the quantities (2 rods in a cross)
+  const perBay = item => { const q = qty(item); return q ? parseInt(q.qty, 10) / (2 * bays.length) || -1 : 0; }, nRoof = perBay('Roof X-bracing'), nWall = perBay('Wall X-bracing');
+  // RAFCO-Frame 1.0.8 has 4 equal roof panels and one cross in the height of a wall; 1.0.9 follows its STAAD model. An old result has no version of its own.
+  const v = /^(\d+)\.(\d+)\.(\d+)/.exec(res.version || ''), as109 = v ? v[1] * 1e6 + v[2] * 1e3 + +v[3] >= 1000009 : !!res.design_json || nWall > 2 || nRoof !== 4;
+  const panelX = as109 ? pdRoofPanels(profile, (g.ewc || []).map(pdMm)) : [0, 1, 2, 3, 4].map(i => Math.round(W * i / 4 * 10) / 10), tiers = pdWallTiers(nWall, [roof(0), roof(W)], g0, gsp, pdNum(f, 'flange_brace_every'));
+  if ((nRoof && panelX.length - 1 !== nRoof) || (nWall && !tiers)) return { why: [{ ar: 'أماكن التربيط مش راكبة على عدد الأسياخ في التصميم', en: 'the bracing positions do not match the number of rods in the design' }] };
   const roofRod = rod(sec['Roof bracing']), wallRod = rod(sec['Wall bracing']);
 
   // ---- openings: u runs from grid 1 on the side walls and from the first side wall on the end walls
@@ -164,7 +184,7 @@ function pdDesign(job, info) {
       limits: { sway: 'H/' + pdNum(f, 'drift'), rafter: 'L/' + pdNum(f, 'defl_roof') + ' (live), L/' + pdNum(f, 'defl_wind') + ' (wind)' } },
     geometry: { long_grids: gl.map((name, i) => ({ name, y: y[i] })), cross_grids: xs.map(x => ({ name: gx(x), x })), frame_grids: mainX.map(gx), length: y[nb], width: W, eave, ridge, slope: '1:' + Math.round(100 / sl) / 100, roof_profile: profile, valleys: [], block_wall_height: blk, openings: ops.length ? ops : null },
     frames,
-    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod ? { type: 'X', section: wallRod, bays, cross_grids: sides, ratio: null, forces: null } : null, struts: null },
+    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod ? { type: 'X', section: wallRod, bays, cross_grids: sides, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: null },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
     cranes, connections: [], bases: [], reactions: null, weights: null, issues: [],
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
@@ -195,6 +215,7 @@ function pdFromFile(file, own, info) {
   d.approval = { status: 'not_approved', by: null, role: null, at: null, scope: null, record: null, content_sha256: null };
   if (own) {
     fill(d.bracing?.roof, { panel_x: own.bracing?.roof?.panel_x }); if (d.bracing?.roof?.type) d.bracing.roof.type = 'X';
+    if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }
