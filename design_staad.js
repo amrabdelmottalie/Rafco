@@ -1,0 +1,373 @@
+/* RAFCO ERP — round 42 (TRIAL, not released): the whole steel design in the Design section, checked by STAAD.
+   No AI, except the reading of client files, which uses the AI function that Estimation already has.
+   Loaded after r41.js and before nav.js. Needs st_jobs.sql. From a design job: RAFCO-Frame makes the model, STAAD checks it,
+   a named engineer approves, and the sections go back to RAFCO-Frame. Estimation is not changed.
+   The browser never talks to the STAAD PC: it writes a request in st_jobs, the STAAD station takes it and writes the result back. */
+'use strict';
+
+const ST_LIM = { bf: [125, 1000], tf: [4, 50], tw: [4, 25] };          // plate limits confirmed 2026-12-22, same list as the STAAD tool
+const ST_ALIVE = 3 * 60000, ST_POLL = 5000;
+// has the form changed since the job? A field the job did not have counts only when it is not at its default (a newer engine adds fields); price rates do not change the model
+const stChanged = (form, job) => { const v = x => String(x ?? '').trim(), geo = k => typeof (form[k] ?? job[k]) !== 'object'; return !!job && (Object.keys(job).filter(geo).some(k => k in form && v(form[k]) !== v(job[k])) || Object.keys(form).filter(geo).some(k => !(k in job) && v(form[k]) !== v(rfDef(k)?.default))); };
+const stRow = s => `<bdi dir="ltr">${esc(`${(s?.outer_flange || []).join('×')} / ${s?.web} / ${(s?.inner_flange || []).join('×')}`)}</bdi>`;   // HTML: outer flange / web / inner flange, mm
+const stOver = a => (Array.isArray(a) ? a : []).filter(x => Number(x.staad) > Number(x.limit));   // deflection and sway over the limit
+const stMust = r => (r?.notes || []).filter(x => x.level === 'must' && x.id !== 'DEMO');
+// 'passed', 'open' (nothing fails, but something is not shown: an approver may close with a written reason) or 'failed'. The same rule as st_verdict() and st_closable() in st_jobs.sql
+const ST_CLOSABLE = ['missing_cases', 'service_not_checked', 'proposals_open'];
+const ST_CODE = { unstable: L('التحليل مش مستقر', 'The analysis is unstable'), members: L('أعضاء فوق الحد', 'Members over the limit'), service: L('الترخيم أو الحركة الجانبية فوق الحد', 'Deflection or side sway over the limit'),
+  bracing: L('شكالات فوق قدرتها (قضبان أو مواسير)', 'Bracing over its capacity (rods or struts)'), reduced_stiffness: L('التحليل ما استقرش بالجساءة المخفضة 0.8', 'The analysis did not converge at 0.8 stiffness'),
+  missing_cases: L('حالات تحميل ناقصة', 'Missing load cases'), service_not_checked: L('الترخيم والحركة الجانبية ما اتراجعوش', 'Deflection and side sway were not checked'), proposals_open: L('فيه قطاعات مقترحة لسه ما اتقررش فيها', 'Proposed sections are not decided yet') };
+const stTold = r => typeof r?.passed === 'boolean' && Array.isArray(r.blocked_by) && Array.isArray(r.failed_by);   // station 0.4.0 or later
+const stOpen = r => [...new Set([...(Array.isArray(r?.blocked_by) ? r.blocked_by : []), ...(Array.isArray(r?.failed_by) ? r.failed_by : [])])];
+const stVerdict = r => { if (r?.status !== 'ok' || !stTold(r) || r.failed_by.length || r.summary?.over_limit !== 0 || stOver(r.service).length || !r.blocked_by.every(c => ST_CLOSABLE.includes(c))) return 'failed'; return r.blocked_by.length ? 'open' : r.passed ? 'passed' : 'failed'; };
+const stClean = r => stVerdict(r) !== 'failed';
+// the building data a job was designed with. The local engine does not return it, and the 3D preview can change the saved form after the design, so it is kept when the job starts.
+const stFields = (ctx, j) => { const R = ctx.est().inputs?._rframe || {}; return j.fields || (String(R.job_fields?.id) === String(j.id) ? R.job_fields.fields : R.fields); };
+{ const base = rfPoll; rfPoll = function (root, ctx, id) { const cur = ctx.est(), R = cur.inputs?._rframe; if (ctx.design && R && String(R.job_fields?.id) !== String(id)) cur.inputs = { ...cur.inputs, _rframe: { ...R, job_fields: { id, fields: { ...R.fields } } } }; return base(root, ctx, id); }; }
+const ST_KIND = { interior: L('كل الفريمات الداخلية النمطية', 'All typical interior frames'), interior_e: L('أول وآخر فريم داخلي', 'First and last interior frames'), end: L('فريمات النهاية', 'End frames'), ewc: L('أعمدة الحائط النهائي', 'End wall columns') };
+const stGrp = g => { const m = String(g || '').match(/^(col|raf|c|r)(H|\d+)?$/); return m ? `${m[1][0] === 'c' ? L('العمود', 'Column') : L('الرافتر', 'Rafter')}${m[2] === 'H' ? ' ' + L('العالي', '(high side)') : m[2] ? ' ' + (Number(m[2]) + 1) : ''}` : String(g || ''); };
+
+// STAAD must check with the edition the design uses (EXPORT_SPEC rule E1)
+{ const base = rfExtraOpt; rfExtraOpt = function (box) { const o = base(box); if (!box?.closest?.('.rf')?._ctx?.design) return o; o.pricing = false; if (o.staad && rfHas('1.0.8')) o.staad_code = '2016'; if (rfHas('1.0.9')) o.folder = 'design'; return o; }; }
+// prices are not part of the design
+{ const base = rfFields; rfFields = function (box) { const o = base(box); if (box?.closest?.('.rf')?._ctx?.design) delete o.rates; return o; }; }
+
+// rf_jobs.est_id means an estimation; a design row has another id, so the office engine's job gets none
+{ const base = rfTab; rfTab = function (el, ctx) { const p = base(el, ctx); if (ctx.design && RF_CTX === ctx) RF_CTX = { ...ctx, est: () => ({ ...ctx.est(), id: null }) }; return p; }; }
+
+// Put the accepted proposals into the last design's sections.
+// Returns only the groups that change, or the reasons why RAFCO-Frame would refuse them.
+const stPiece = p => `${ST_KIND[p.frame_kind] || p.frame_kind} — ${stGrp(p.group)} ${p.x0}–${p.x1} m`;
+// same content, any key order
+const stKey = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+function stEwc(p) { const o = p.new, d = p.sections?.[0]?.new?.[0]; return `${o.outer_flange.join('x')}/${d}x${o.web}/${o.inner_flange.join('x')}`; }
+function stApply(sections, proposals, ids) {
+  const errors = [], ed = { frames: {} }, all = sections?.frames || {}, on = new Set(ids), near = (a, b) => Math.abs(Number(a) - Number(b)) < 0.006, same = (a, b) => Math.abs(Number(a) - Number(b)) < 0.06;
+  if (!Object.keys(all).length) return { ...ed, errors: [L('التصميم ده مش راجع معاه تفاصيل القطاعات، فمش هينفع تتبعت لـ RAFCO-Frame', 'This design came back without its sections, so they cannot be sent to RAFCO-Frame')] };
+  for (const p of proposals) {
+    if (!on.has(p.id)) continue;
+    const nm = stPiece(p), say = t => errors.push(`${nm}: ${t}`), n = p.new || {}, o = p.old || {}, [bf, t1] = n.outer_flange || [], [bi, t2] = n.inner_flange || [];
+    for (const q of p.linked || []) if (!on.has(q)) say(`${L('لازم يتعتمد معاه', 'must be accepted together with')} ${stPiece(proposals.find(x => x.id === q) || { frame_kind: q, group: '', x0: '', x1: '' })}`);
+    if (![bf, t1, bi, t2, n.web].every(v => isFinite(v) && v > 0)) { say(L('القطاع الجديد ناقص', 'the new section is incomplete')); continue; }
+    const out = (v, r) => v < r[0] || v > r[1];
+    if (out(bf, ST_LIM.bf) || out(bi, ST_LIM.bf) || out(t1, ST_LIM.tf) || out(t2, ST_LIM.tf) || out(n.web, ST_LIM.tw)) say(L('بره حدود الألواح المعتمدة', 'outside the approved plate limits'));
+    if (p.frame_kind === 'ewc') { ed.ewc = stEwc(p); continue; }
+    if (bf !== bi) { say(L('RAFCO-Frame بياخد عرض واحد للفلانشتين', 'RAFCO-Frame takes one width for both flanges')); continue; }
+    const src = all[p.frame_kind]?.[p.group]; if (!src) { say(L('مش موجود في التصميم', 'not in the design')); continue; }
+    const f = ed.frames[p.frame_kind] = ed.frames[p.frame_kind] || {}, g = f[p.group] = f[p.group] || { splices: [...(src.splices || [])], segs: src.segs.map(s => [...s]) };
+    const rows = src.segs.map((s, i) => i).filter(i => src.segs[i][0] > p.x0 - 0.006 && src.segs[i][1] < p.x1 + 0.006);
+    if (!rows.length || !near(src.segs[rows[0]][0], p.x0) || !near(src.segs[rows.at(-1)][1], p.x1)) { say(L('القطعة مش موجودة في التصميم', 'no such piece in the design')); continue; }
+    if (rows.some(i => { const s = src.segs[i]; return !same(s[2], o.outer_flange?.[0]) || !same(s[3], o.outer_flange?.[1]) || !same(s[4], o.inner_flange?.[1]) || !same(s[5], o.web); })) { say(L('القطاع القديم مش مطابق للتصميم الحالي', 'the old section does not match the current design')); continue; }
+    for (const i of rows) { const s = src.segs[i]; g.segs[i] = [s[0], s[1], bf, t1, t2, n.web, s[6], s[7]]; }     // depths always stay
+  }
+  for (const [k, gs] of Object.entries(ed.frames)) for (const [gk, g] of Object.entries(gs)) for (let i = 1; i < g.segs.length; i++)
+    if (g.segs[i - 1][2] !== g.segs[i][2] && !g.splices.some(x => near(x, g.segs[i][0]))) errors.push(`${ST_KIND[k] || k} — ${stGrp(gk)} ${L('عند', 'at')} ${g.segs[i][0]} m: ${L('عرض الفلانشة اتغير من غير splice', 'the flange width changes without a splice')}`);
+  return { ...ed, errors: [...new Set(errors)] };
+}
+
+async function stStation() {
+  const { data, error } = await S.sb.from('st_engines').select('name,last_seen,version,busy').order('last_seen', { ascending: false }).limit(1); if (error) throw error;
+  const e = (data || [])[0]; return e ? { ...e, on: Date.now() - new Date(e.last_seen).getTime() < ST_ALIVE } : null;
+}
+// the names come from the database, never from this file
+async function stApproval() { const { data, error } = await S.sb.rpc('st_approval'); if (error) throw error; return { me: false, names: [], ...(data || {}) }; }
+async function stLast(ctx) {
+  const { data, error } = await S.sb.from('st_jobs').select('*').eq('model_id', ctx.est().id).order('id', { ascending: false }).limit(1); if (error) throw error; return (data || [])[0] || null;
+}
+
+// why the station stopped, in plain words; its own text stays below it
+const ST_WHY = [[/station stopped/i, L('محطة STAAD وقفت في نص الفحص. ابعت الطلب تاني.', 'The STAAD station stopped during the check. Send the request again.')],
+  [/SProStaad/i, L('برنامج STAAD مش موجود على جهاز المحطة. بلّغ المسؤول عن الجهاز.', 'STAAD was not found on the station PC. Tell the person who looks after it.')],
+  [/did not check members/i, L('STAAD ما فحصش كل الأعضاء، فالنتيجة ما اتسجلتش.', 'STAAD did not check every member, so no result was recorded.')],
+  [/did not converge/i, L('التحليل ما استقرش مع القطاعات المقترحة. راجع التثبيت والـ bracing.', 'The analysis did not converge with the proposed sections. Review the restraints and bracing.')],
+  [/^STAAD reported/i, L('STAAD رفض الموديل. الأخطاء اللي طلعها مكتوبة تحت.', 'STAAD refused the model. Its errors are below.')],
+  [/RAFCO-MAP|no joints|without a section|property line|CHECK CODE|PDELTA|not a built-up/i, L('ملف الموديل ناقص أو مش مفهوم. صمّم تاني بـ RAFCO-Frame، ولو اتكررت ابعتها من "ساعدنا نتحسّن".', 'The model file is incomplete or not understood. Design again with RAFCO-Frame; if it happens again, report it with "Help us improve".')],
+  [/results text/i, L('ملف نتايج RAFCO-Frame مش بتاع الموديل ده. صمّم وابعت تاني.', 'The RAFCO-Frame results do not belong to this model. Design and send again.')],
+  [/HTTP Error|urlopen|timed out/i, L('الاتصال بين المحطة وقاعدة البيانات قطع. ابعت الطلب تاني.', 'The station lost its connection to the database. Send the request again.')]];
+const stWhy = t => { const s = String(t || ''), w = ST_WHY.find(([r]) => r.test(s)); return /[\u0600-\u06ff]/.test(s) ? esc(s) : `${esc(w ? w[1] : L('الفحص وقف بخطأ مش متوقع. ابعت تاني، ولو اتكرر ابعته من "ساعدنا نتحسّن".', 'The check stopped with an unexpected error. Send it again; if it happens again, report it with "Help us improve".'))}<details><summary>${L('نص الخطأ', 'Error text')}</summary><div class="ltr">${esc(s)}</div></details>`; };
+
+// files to and from the station live in their own private bucket; the station never reads project-files or Google Drive
+const ST_FILES = () => S.sb.storage.from('st-files');
+async function stPut(pcode, name, blob) {
+  const path = `${safeName(pcode)}/design/in/${crypto.randomUUID()}_${safeName(name)}`, { error } = await ST_FILES().upload(path, blob, { contentType: 'text/plain' });
+  if (error) throw new Error(name + ': ' + error.message); return path;
+}
+
+async function stSend(ctx, j, kind, parent) {
+  const est = ctx.est(), f = (j.result?.files || []).find(x => x.kind === 'staad' && x.view !== '2d'), blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
+  const path = await stPut(ctx.r.pcode, f.name, blob);
+  const { error } = await S.sb.from('st_jobs').insert({ model_id: est.id, kind, parent_id: parent || null, rf_job: String(j.id),
+    std_path: path, std_name: f.name, sections: j.result?.sections || null, design: j.result?.design_json || null, options: kind === 'verify' ? { propose: false } : {} });
+  if (error) throw new Error(/st_jobs_one_live|duplicate/.test(error.message) ? L('فيه طلب شغال للمبنى ده بالفعل', 'This building already has a running request') : error.message);
+}
+
+const stPrev = (ctx, j, to) => ({ to, job: j.id, job_fields: { id: j.id, fields: stFields(ctx, j) } });   // the way back if RAFCO-Frame fails
+// approved sections → a new RAFCO-Frame job that checks them with its connections, base plates, weights and drawings
+async function stToFrame(root, ctx, j, row) {
+  const ap = stApply(j.result?.sections, row.result?.proposals || [], row.accepted || []); if (ap.errors.length) throw new Error(ap.errors[0]);
+  if (!row.editor) throw new Error(L('محطة STAAD لسه ما جهزتش القطاعات المعتمدة', 'The STAAD station has not prepared the approved sections yet'));
+  if (stKey(row.editor.frames || {}) + (row.editor.ewc || '') !== stKey(ap.frames) + (ap.ewc || '')) throw new Error(L('القطاعات اللي جهزتها محطة STAAD مختلفة عن اللي هنا، فما اتبعتش حاجة', 'The sections prepared by the STAAD station differ from the ones here, so nothing was sent'));
+  const off = String(j.id).match(/^off:(\d+)$/); let opt = {};
+  if (off) { const { data } = await S.sb.from('rf_jobs').select('options').eq('id', Number(off[1])).maybeSingle(); opt = data?.options || {}; }
+  else opt = { ...rfExtraOpt($('#rf-form', root)), drawings: true, calcnote: true };
+  const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: ap.frames, ...(ap.ewc ? { ewc: ap.ewc } : {}), source: 'STAAD job ' + row.id } } });
+  const { error } = await S.sb.rpc('st_applied', { p_job: row.id, p_rf_job: String(res.id) }); if (error) throw error;
+  const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
+  rfPoll(root, ctx, res.id);
+}
+
+// the state of a RAFCO-Frame job; "gone" when no engine knows it any more
+async function stFrameState(id) { try { return (await rfGet('/jobs/' + id)).status || 'gone'; } catch (e) { return 'gone'; } }
+// RAFCO-Frame failed on the approved sections: go back to the design they were approved on, so they can be sent again
+async function stBack(ctx) {
+  const cur = ctx.est(), R = cur.inputs?._rframe, b = R?.st_prev; if (!b || !ctx.ed || String(b.to) !== String(R.job)) return false;
+  if ((await stFrameState(R.job)) !== 'error') return false;
+  const { st_prev: _b, ...rest } = R; cur.inputs = { ...cur.inputs, _rframe: { ...rest, job: b.job, job_fields: b.job_fields } }; ctx.markDirty(); return true;
+}
+{ const base = rfPoll; rfPoll = async function (root, ctx, id) {
+    await base(root, ctx, id); if (!ctx.design || !document.body.contains(root) || !(await stBack(ctx))) return;
+    const why = $('#rf-run', root).innerHTML, j = await rfGet('/jobs/' + ctx.est().inputs._rframe.job).catch(() => null); if (j?.status === 'done') { rfResult(root, ctx, j); $('#rf-run', root).innerHTML = why; }
+  }; }
+
+// the members over the limit: from result.over (STAAD tool after 0.3.1), or else from the station's result.json
+const ST_OVER = new Map();
+async function stOverList(row) {
+  if (ST_OVER.has(row.id)) return ST_OVER.get(row.id);
+  const n = row.result?.summary?.over_limit, o = row.result?.over;
+  if (Array.isArray(o) && o.length === n && o.every(m => m && m.member != null && isFinite(m.ratio))) return [...o].sort((a, b) => b.ratio - a.ratio);
+  if (!row.files?.['result.json']) throw new Error(L('المحطة ما رفعتش الملف', 'The station did not upload') + ' result.json');
+  const { data, error } = await ST_FILES().download(row.files['result.json']); if (error) throw error;
+  const R = JSON.parse(await data.text()), lim = Number(R.options?.limit ?? 0.999), list = (R.members || []).filter(m => Number(m.ratio) > lim).sort((a, b) => b.ratio - a.ratio);
+  if (list.length !== n) throw new Error(L('ملف النتيجة مختلف عن النتيجة المسجلة', 'The result file differs from the recorded result'));
+  ST_OVER.set(row.id, list); return list;
+}
+async function stShowOver(box, row) {
+  const el = $('#st-over', box); if (!el) return;
+  try { const a = await stOverList(row); if (!el.isConnected) return;
+    el.innerHTML = `<details ${(row.result.proposals || []).length ? '' : 'open'}><summary>${L('الأعضاء فوق الحد', 'Members over the limit')} (${a.length})</summary><div class="tbl-wrap" style="max-height:320px"><table class="erows"><thead><tr><th>${L('العضو', 'Member')}</th><th>GL</th><th>${L('مكانه', 'Where')}</th><th>${L('من–إلى', 'From–to')} (m)</th><th>${L('النسبة', 'Ratio')}</th><th>${L('البند', 'Clause')}</th><th>${L('الحالة', 'Combination')}</th></tr></thead><tbody>
+      ${a.map(m => `<tr><td class="ltr">${esc(m.member)}</td><td class="ltr">${esc(m.gl ?? '')}</td><td>${esc(stGrp(m.group))}<br><span class="muted">${esc(ST_KIND[m.kind] || m.kind || '')}</span></td><td class="ltr">${esc(m.x0 ?? '')}–${esc(m.x1 ?? '')}</td><td class="ltr"><b>${esc(Number(m.ratio).toFixed(3))}</b></td><td class="ltr">${esc(m.clause || '')}</td><td class="ltr">${esc(m.combo || '')}</td></tr>`).join('')}</tbody></table></div></details>`;
+  } catch (e) { if (el.isConnected) el.innerHTML = `<div class="msg err">${L('قايمة الأعضاء ما اتفتحتش', 'The list of members could not be opened')}: ${esc(e.message || e)}</div>`; }
+}
+const stSvc = (a, t) => (a.length ? `<div class="msg err"><b>${t}</b><ul style="margin:4px 0 0">${a.map(x => `<li>${esc(ST_KIND[x.frame] || x.frame)} · <span class="ltr">${esc(x.item)}, GL ${esc(x.gl)}: <b>${esc(x.staad)} mm</b> > ${esc(x.limit)} mm</span></li>`).join('')}</ul></div>` : '');
+
+function stResultHtml(row, can) {
+  const r = row.result || {}, s = r.summary || {}, ps = r.proposals || [], acc = new Set(row.accepted || []), n3 = v => (v == null ? '—' : Number(v).toFixed(3)), ok = r.status === 'ok', verdict = stVerdict(r), pass = verdict === 'passed', points = stOpen(r), over = Number(s.over_limit), bad = stOver(r.service), must = stMust(r), svc = (r.service || []).length > 0, left = r.proposal_check?.over_limit || [], notes = (r.notes || []).filter(x => x.id !== 'DEMO');
+  const files = Object.keys(row.files || {});
+  return `${r.demo ? `<div class="msg wait">${L('بيانات تجريبية: القطاعات المقترحة تقديرية وSTAAD ما فحصهاش. مش لتصميم حقيقي.', 'Sample data: the proposed sections are estimates that STAAD did not check. Not for a real design.')}</div>` : ''}
+    <div class="msg ${verdict === 'failed' ? 'err' : !pass || must.length || !svc ? 'wait' : 'ok'}">${!ok ? `<b>${L('التحليل ما استقرش، والنتيجة مش صالحة للاعتماد', 'The analysis did not converge, so the result cannot be approved')}</b>`
+      : `<b>${pass ? L('المبنى ناجح في فحص STAAD', 'The building passes the STAAD check') : verdict === 'open' || !stTold(r) ? L('مش مؤكد إن المبنى ناجح', 'It is not proven that the building passes') : L('المبنى لسه مش ناجح في فحص STAAD', 'The building does not pass the STAAD check yet')}</b><br>${over === 0 ? L('نسب الأعضاء كلها في الحدود', 'All member ratios are within the limit') : `${esc(s.over_limit)} ${L('عضو فوق الحد من', 'members over the limit, of')} ${esc(s.checked)}`} · ${L('أعلى نسبة', 'highest ratio')} <b class="ltr">${n3(s.max_ratio)}</b>
+      ${!stTold(r) ? `<br>${L('محطة STAAD دي نسخة قديمة وما بتقولش إذا كان المبنى ناجح. حدّثها وافحص تاني.', 'This STAAD station is an old version that does not say if the building passes. Update it and check again.')}` : ''}
+      ${verdict === 'failed' && stTold(r) && over === 0 && !bad.length && !points.length ? `<br>${L('السبب مكتوب في ملف notes.md تحت.', 'The reason is in the file notes.md below.')}` : ''}`}</div>
+    ${stSvc(bad, L('الترخيم أو الحركة الجانبية فوق الحد', 'Deflection or side sway over the limit'))}${stSvc(stOver(r.proposal_check?.service), L('حتى بعد القطاعات المقترحة، الترخيم أو الحركة الجانبية فوق الحد', 'Even with the proposed sections, deflection or side sway is over the limit'))}
+    ${ok && over > 0 ? `<div id="st-over" style="margin-top:8px"></div>` : ''}
+    ${svc || !ok ? '' : `<div class="msg wait">${L('الترخيم والحركة الجانبية ما اتراجعوش في الفحص ده، ولا اتقارنت النتيجة بـ RAFCO-Frame.', 'This check did not cover deflection and side sway, and was not compared with RAFCO-Frame.')}</div>`}
+    ${ok && points.length ? `<div class="msg ${verdict === 'failed' ? 'err' : 'wait'}"><b>${L('نقط مفتوحة', 'Open points')} (${points.length})</b><ul style="margin:4px 0 0">${points.map(c => `<li>${esc(ST_CODE[c] || String(c))}${ST_CLOSABLE.includes(c) && !(r.failed_by || []).includes(c) ? ` <span class="muted">${c === 'proposals_open' ? '' : L('(ما اتثبتش)', '(not shown)')}</span>` : ` <b>${L('(فشل، لازم يتصلح)', '(failure, must be fixed)')}</b>`}${c === 'missing_cases' && Array.isArray(r.missing_cases) ? `<ul>${r.missing_cases.map(m => `<li>${esc(m?.title || m?.id || '')}${m?.text ? ` <span class="muted">${esc(m.text)}</span>` : ''}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>${verdict === 'open' && !ps.length ? `<div style="margin-top:4px">${L('المعتمد يقدر يقفل المبنى بسبب مكتوب لكل نقطة.', 'An approver may close the building with a written reason for each point.')}</div>` : ''}</div>` : ''}
+    ${must.length ? `<div class="msg wait"><b>${L('نقط لازم تتحل', 'Points that must be handled')} (${must.length})</b><ul style="margin:4px 0 0">${must.map(x => `<li>${esc(x.title)}</li>`).join('')}</ul></div>` : ''}
+    ${notes.length ? `<details style="margin-top:8px" ${must.length ? 'open' : ''}><summary>${L('ملاحظات المراجعة', 'Review notes')} (${notes.length})</summary>${[...must, ...notes.filter(x => x.level !== 'must')].map(x => `<div style="margin-top:8px"><b>${esc(x.title)}</b>${x.level === 'must' ? ` <span class="pill out">${L('لازم', 'Must')}</span>` : ''}<div class="muted">${esc(x.evidence || '')}</div><div>${esc(x.action || '')}</div></div>`).join('')}</details>` : ''}
+    ${ps.length ? `<h4 style="margin-top:12px">${L('القطاعات المقترحة', 'Proposed sections')} <span class="muted" style="font-weight:400">${L('فلانشة خارجية / ويب / فلانشة داخلية، مم', 'outer flange / web / inner flange, mm')}</span></h4><div class="tbl-wrap"><table class="erows"><thead><tr><th></th><th>${L('هيتغير فين', 'Applies to')}</th><th>${L('من–إلى', 'From–to')} (m)</th><th>${L('دلوقتي', 'Now')}</th><th>${L('المقترح', 'Proposed')}</th><th>${L('النسبة', 'Ratio')}</th><th>${L('فرق الوزن', 'Weight change')} (kg)</th></tr></thead><tbody>
+      ${ps.map(p => `<tr><td><input type="checkbox" data-stp="${esc(p.id)}" aria-label="${esc(stPiece(p))}" ${row.decision === 'pending' ? 'checked' : acc.has(p.id) ? 'checked' : ''} ${can ? '' : 'disabled'}></td><td><b>${esc(stGrp(p.group))}</b><br><span class="muted">${esc(ST_KIND[p.frame_kind] || p.frame_kind)}</span></td><td class="ltr">${esc(p.x0)}–${esc(p.x1)}</td>
+        <td>${stRow(p.old)}</td><td><b>${stRow(p.new)}</b>${p.verified || r.demo ? '' : `<br><span class="pill ret">${L('STAAD ما أكدهاش', 'Not confirmed by STAAD')}</span>`}</td><td class="ltr">${n3(p.ratio_before)} → <b>${n3(p.ratio_after)}</b></td><td class="num ltr">${nz(p.delta_kg) > 0 ? '+' : ''}${fmt(p.delta_kg)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${ps.length && r.editor_problem ? `<div class="msg err"><b>${L('المقترحات دي كلها مع بعض مش هينفع ترجع لـ RAFCO-Frame', 'These proposals, all together, cannot go back to RAFCO-Frame')}</b><br><span class="ltr">${esc(r.editor_problem)}</span></div>` : ''}
+    ${left.length ? `<div class="msg err">${L('أعضاء لسه من غير حل', 'Members still without a solution')}: <span class="ltr">${left.slice(0, 30).map(esc).join(', ')}</span></div>` : ''}
+    ${files.length ? `<h4 style="margin-top:12px">${L('ملفات STAAD', 'STAAD files')}</h4><ul>${files.map((f, i) => `<li><a class="link ltr" data-stf="${i}">⬇ ${esc(f)}</a></li>`).join('')}</ul>` : ''}`;
+}
+
+async function stPanel(box, root, ctx, j) {
+  const std = (j.result?.files || []).find(x => x.kind === 'staad' && x.view !== '2d'), est = ctx.est(), can = !!ctx.ed;
+  let row, st, ap, notes; try { [row, st, ap, notes] = await Promise.all([stLast(ctx), stStation(), stApproval(), st3Notes(est.id)]); } catch (e) { box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')}</h4><div class="msg err">${esc(e.message)}</div></div>`; return; }
+  if (!document.body.contains(box)) return;
+  if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
+  const sent = row?.rf_applied_job && String(row.rf_job) === String(j.id) ? await stFrameState(row.rf_applied_job) : ''; if (!document.body.contains(box)) return;
+  const live = row && ['queued', 'running'].includes(row.status), mine = row && String(row.rf_job) === String(j.id), applied = row && String(row.rf_applied_job) === String(j.id);
+  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), stFields(ctx, j)), old = row && !live && (!mine || changed);
+  const r = row?.result, clean = stClean(r), closed = mine && row.status === 'done' && clean && row.decision === 'approved' && !(row.accepted || []).length;
+  const waits = mine && !changed && !r?.demo && row.status === 'done' && row.decision === 'pending' && r?.status === 'ok' && ((r.proposals || []).length > 0 || clean), decide = waits && ap.me;
+  const redo = mine && row.kind === 'verify' && ['error', 'cancelled'].includes(row.status);   // the final check did not run: send it again as a final check
+  const station = !st ? L('محطة STAAD لسه ما اتوصلتش', 'No STAAD station is connected yet') : st.on ? `${L('محطة STAAD شغالة', 'STAAD station is running')} (${esc(st.name)})` : `${L('محطة STAAD مقفولة، آخر ظهور', 'STAAD station is off, last seen')} ${esc(new Date(st.last_seen).toLocaleString())}`;
+  const ready = can && mine && !changed && ['approved', 'partial'].includes(row.decision) && (row.accepted || []).length && (!row.rf_applied_job || sent === 'error' || sent === 'gone');   // approved, and not sent back yet or RAFCO-Frame failed on it
+  const late = ready && !row.editor && !row.editor_problem && Date.now() - new Date(row.decided_at).getTime() > 10 * 60000;
+  let h = '';
+  if (!std) h += `<div class="msg wait">${ctx.est().inputs?._rframe?.mode === 'free' ? L('الموديل الحر (DXF) لسه مالوش ملف STAAD من RAFCO-Frame. التصميم شغال، وفحص STAAD هييجي بعد نسخة 1.0.9.', 'RAFCO-Frame makes no STAAD file for a free model (DXF) yet. Design works; the STAAD check comes after version 1.0.9.') : L('التصميم ده اتعمل من غير موديل STAAD. علّم على "اطلع موديل STAAD Pro" وصمّم تاني.', 'This design has no STAAD model. Tick "Make the STAAD.Pro model" and design again.')}</div>`;
+  if (live) h += `<div class="msg in"><b>${row.status === 'queued' ? L('في الطابور', 'Waiting in the queue') : L('STAAD بيفحص الموديل', 'STAAD is checking the model')}</b>${(row.log || []).length ? `<pre class="ltr" style="max-height:120px;overflow:auto;font-size:11px;margin:6px 0 0">${esc(row.log.slice(-8).join('\n'))}</pre>` : ''}</div>`;
+  if (old && row.status !== 'cancelled' && !applied) h += `<div class="msg wait">${changed ? L('بيانات المبنى اتغيرت بعد التصميم، فنتيجة STAAD قديمة. صمّم تاني الأول.', 'The building data changed after the design, so the STAAD result is out of date. Design again first.') : L('النتيجة دي لتصميم أقدم. ابعت التصميم الحالي للفحص.', 'This result belongs to an older design. Send the current one to be checked.')}</div>`;
+  if (applied) h += `<div class="msg in">${L('RAFCO-Frame طبّق القطاعات المعتمدة. فاضل الفحص النهائي على STAAD.', 'RAFCO-Frame applied the approved sections. The final STAAD check is left.')}</div>`;
+  if (row?.status === 'error') h += `<div class="msg err"><b>${L('STAAD ما كملش الفحص', 'STAAD did not finish the check')}</b><br>${stWhy(row.error)}</div>`;
+  if (row?.status === 'done' && !applied) h += stResultHtml(row, decide);
+  if (row && row.decision !== 'pending' && !applied) h += `<div class="msg ${row.decision === 'rejected' ? 'err' : 'ok'}">${{ approved: L('اتعتمد كله', 'All approved'), partial: L('اتعتمد جزء', 'Partly approved'), rejected: L('رجع للمهندس', 'Sent back') }[row.decision]} — ${esc(row.decided_by_name || '')} · ${esc(row.decided_at ? new Date(row.decided_at).toLocaleString() : '')}${row.decision_note ? `<br>${esc(row.decision_note)}` : ''}</div>`;
+  if (ready && row.editor_problem) h += `<div class="msg err"><b>${L('القطاعات المعتمدة مش هينفع ترجع لـ RAFCO-Frame زي ما هي. افحص تاني، واعتمد كل المقترحات أو اختيار تاني.', 'The approved sections cannot go back to RAFCO-Frame as they are. Check again, and approve all the proposals or another selection.')}</b><br><span class="ltr">${esc(row.editor_problem)}</span></div>`;
+  else if (ready && !row.editor) h += `<div class="msg wait">${late ? L('محطة STAAD ما جهزتش القطاعات المعتمدة من أكتر من 10 دقايق. اتأكد إنها شغالة، أو افحص تاني.', 'The STAAD station has not prepared the approved sections for more than 10 minutes. Make sure it is running, or check again.') : L('مستنيين محطة STAAD تجهز القطاعات المعتمدة لـ RAFCO-Frame.', 'Waiting for the STAAD station to prepare the approved sections for RAFCO-Frame.')}</div>`;
+  if (sent === 'error') h += `<div class="msg err">${L('RAFCO-Frame ما كملش التصميم بالقطاعات المعتمدة. تقدر تبعتها تاني من غير اعتماد جديد.', 'RAFCO-Frame did not finish the design with the approved sections. You can send them again without a new approval.')}</div>`;
+  else if (sent === 'gone') h += `<div class="msg wait">${L('القطاعات المعتمدة اتبعتت قبل كده، بس التصميم ده مش موجود على المحرك اللي هنا. لو مش شغال على جهاز تاني، ابعتها تاني.', 'The approved sections were sent before, but this engine does not have that design. If it is not on another PC, send them again.')}</div>`;
+  else if (sent) h += `<div class="msg in">${L('القطاعات المعتمدة اتبعتت لـ RAFCO-Frame.', 'The approved sections were sent to RAFCO-Frame.')}</div>`;
+  if (closed) h += `<div class="msg ok"><b>${L('فحص STAAD للمبنى ده خلص واتعتمد.', 'The STAAD check of this building is finished and approved.')}</b></div>`;
+  if (waits && !ap.me) h += `<div class="msg wait">${ap.names.length ? `${L('مستني اعتماد', 'Waiting for approval by')}: <b>${ap.names.map(esc).join(L(' أو ', ' or '))}</b>` : L('لسه ما اتحددش مين يعتمد القطاعات', 'No approver has been set yet')}</div>`;
+  const open = notes.filter(n => !n.parent_id && n.status === 'open').length;
+  if (decide && open) h += `<div class="msg wait">${L('فيه ملاحظات لسه مفتوحة', 'Notes still open')}: ${open}</div>`;
+  if (decide) h += `<div id="st-err"></div><div class="ef" style="margin-top:8px"><label for="st-note">${L('ملاحظة الاعتماد، أو سبب الرجوع', 'Approval note, or the reason for sending back')}</label><input id="st-note" maxlength="500"></div>`;
+  const b = [];
+  if (decide) b.push(`<button class="btn" id="st-ok">${(r.proposals || []).length ? L('اعتمد المختار', 'Approve selected') : L('اعتمد النتيجة', 'Approve the result')}</button><button class="btn ghost" id="st-no">${L('رجّع التصميم بالسبب', 'Send back with the reason')}</button>`);
+  if (ready && row.editor) b.push(`<button class="btn" id="st-rf">${sent ? L('ابعت القطاعات تاني لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame again') : L('ابعت القطاعات لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame')}</button>`);
+  if (sent && !ready) b.push(`<button class="btn" id="st-op">${L('افتح التصميم بالقطاعات المعتمدة', 'Open the design with the approved sections')}</button>`);
+  if (can && std && !live && !changed && !waits && !closed && !b.length) b.push(`<button class="btn" id="st-go">${applied || redo ? L('الفحص النهائي على STAAD', 'Final STAAD check') : mine ? L('افحص تاني على STAAD', 'Check again in STAAD') : L('افحص على STAAD', 'Check in STAAD')}</button>`);
+  const see = row?.status === 'done' && row.files?.['corrected.std'] && row.files?.['result.json'], cur3 = std && (!see || !mine);   // 3D review (r43.js)
+  if (see) b.push(`<button class="btn ghost" id="st-3d">🧊 ${L('راجع موديل STAAD 3D', 'Review the STAAD model in 3D')}</button>`);
+  if (see || std) b.push(`<button class="btn ghost" id="st-nt">💬 ${L('الملاحظات', 'Notes')}${open ? ` (${open})` : ''}</button>`);
+  if (cur3) b.push(`<button class="btn ghost" id="st-3c">🧊 ${L('شوف موديل التصميم الحالي 3D', 'See the current design model in 3D')}</button>`);
+  if (can && live && row.status === 'queued') b.push(`<button class="btn ghost" id="st-x">${L('إلغاء الطلب', 'Cancel the request')}</button>`);
+  box.innerHTML = `<div class="panel wide"><h4>${L('فحص STAAD', 'STAAD check')} <span class="pill ${st?.on ? 'in' : 'gray'}" style="float:inline-end">${station}</span></h4>${h}${b.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${b.join('')}</div>` : ''}</div>`;
+
+  const again = () => stPanel(box, root, ctx, j), act = (id, fn) => { const x = $(id, box); if (x) x.onclick = async () => { try { await fn(); } catch (e) { fail(e); } }; };
+  const rpc = async (n, a) => { const { error } = await S.sb.rpc(n, a); if (error) throw error; };
+  const picked = () => $$('[data-stp]', box).filter(c => c.checked).map(c => c.dataset.stp);
+  if (decide) {
+    const check = () => { const ids = picked(), e = ids.length ? stApply(j.result?.sections, row.result.proposals, ids).errors : [];
+      $('#st-err', box).innerHTML = e.length ? `<div class="msg err">${e.slice(0, 6).map(esc).join('<br>')}</div>` : ''; $('#st-ok', box).disabled = (!ids.length && (r.proposals || []).length > 0) || e.length > 0; };
+    $$('[data-stp]', box).forEach(c => c.onchange = check); check();
+  }
+  act('#st-go', async () => { if (!ctx.r.pcode) throw new Error(L('المشروع ملوش كود لسه', 'The project has no code yet')); await stSend(ctx, j, applied || redo ? 'verify' : 'check', applied ? row.id : redo ? row.parent_id : null); await again(); });
+  const old3 = old || applied ? L('ده موديل آخر فحص، مش التصميم الحالي.', 'This is the model of the last check, not the current design.') : '', view = (last, tab) => (last ? st3Checked(row, est.building, old3, { model: est.id, rf: String(row.rf_job), ap, tab, changed: again }) : st3Design(j, est.building, { model: est.id, rf: String(j.id), ap, tab, changed: again }));
+  act('#st-3d', () => view(true)); act('#st-3c', () => view(false)); act('#st-nt', () => view(!!see && (mine || !std), 'n'));
+  act('#st-x', async () => { await rpc('st_cancel', { p_job: row.id }); await again(); });
+  act('#st-ok', async () => { if (!(r.proposals || []).length && (stVerdict(r) === 'open' || stMust(r).length || !(r.service || []).length) && !$('#st-note', box).value.trim()) { $('#st-note', box).focus(); throw new Error(stVerdict(r) === 'open' ? L('فيه نقط مفتوحة. اكتب سبب قفل المبنى بيها.', 'There are open points. Write the reason for closing the building with them.') : stMust(r).length ? L('اكتب النقط اللي لازم تتحل اتعمل فيها إيه', 'Write how the points that must be handled were handled') : L('الترخيم والحركة الجانبية ما اتراجعوش. اكتب سبب الاعتماد.', 'Deflection and side sway were not checked. Write the reason for approving.')); } await rpc('st_decide', { p_job: row.id, p_decision: 'approved', p_accepted: picked(), p_note: $('#st-note', box).value.trim() || null }); await again(); });
+  act('#st-no', async () => { if (!$('#st-note', box).value.trim()) { $('#st-note', box).focus(); throw new Error(L('اكتب سبب الرجوع الأول', 'Write the reason first')); } await rpc('st_decide', { p_job: row.id, p_decision: 'rejected', p_accepted: [], p_note: $('#st-note', box).value.trim() || null }); await again(); });
+  act('#st-rf', () => stToFrame(root, ctx, j, row));
+  act('#st-op', async () => { const cur = ctx.est(), n = await rfGet('/jobs/' + row.rf_applied_job); cur.inputs = { ...cur.inputs, _rframe: { ...cur.inputs?._rframe, job: row.rf_applied_job, st_prev: stPrev(ctx, j, row.rf_applied_job) } }; if (ctx.ed) ctx.markDirty(); if (n.status === 'done') rfResult(root, ctx, n); else await rfPoll(root, ctx, row.rf_applied_job); });
+  if (row?.status === 'done' && !applied) stShowOver(box, row);
+  $$('[data-stf]', box).forEach(a => a.onclick = async () => { try { const nm = Object.keys(row.files)[Number(a.dataset.stf)], { data: blob, error } = await ST_FILES().download(row.files[nm]); if (error) throw error; const u = URL.createObjectURL(blob), x = document.createElement('a'); x.href = u; x.download = nm; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
+  if (live || (ready && !row.editor && !row.editor_problem && !late)) setTimeout(() => { if (document.body.contains(box)) again(); }, ST_POLL);
+}
+
+// ---------- the design screen: opened from a design job ----------
+const ST_FILE_KIND = 'submission';                                       // the kind the design job already uses, so review shows the files
+const stEditable = j => ['in_progress', 'returned'].includes(j.status) && (j.assignee === S.user.id || isHead('design'));   // isHead: admins, the heads of Design and of Estimation
+async function stCtx(job, model, onSaved) {
+  const { data: rfq } = await S.sb.from('rfqs').select('id,project_name,client_name,client_id,location').eq('pcode', job.project_no).limit(1).maybeSingle();
+  const cur = { id: model.id, building: model.building, rev: job.rev, status: 'design', inputs: model.inputs || {} };
+  let at = model.updated_at, dirty = false, timer = 0, chain = Promise.resolve(true), lost = false;
+  const write = async () => {
+    if (!dirty || lost) return !lost; dirty = false;
+    const { data, error } = await S.sb.from('design_models').update({ inputs: cur.inputs }).eq('id', cur.id).eq('updated_at', at).select('updated_at');
+    if (error) { dirty = true; onSaved(L('ما اتحفظش', 'Not saved') + ': ' + error.message, true); return false; }
+    if (!data?.length) { lost = true; onSaved(L('حد تاني عدّل المبنى ده. افتحه من جديد قبل ما تكمل.', 'Someone else changed this building. Open it again before you go on.'), true); return false; }
+    at = data[0].updated_at; onSaved(L('اتحفظ', 'Saved')); return true;
+  };
+  const save = () => { clearTimeout(timer); return (chain = chain.then(write, write)); };
+  return { design: true, job, r: { id: rfq?.id ?? '', pcode: job.project_no, project_name: rfq?.project_name || pname(job.project_no), client_id: rfq?.client_id, client_name: rfq?.client_name, location: rfq?.location },
+    est: () => cur, ed: stEditable(job), blds: [], eng: { get: () => null }, setCell() {}, redraw() {}, save,
+    markDirty() { if (!stEditable(job)) return; dirty = true; clearTimeout(timer); timer = setTimeout(save, 800); } };
+}
+
+// where a new building can start from: earlier design of the same project, or the RAFCO-Frame data of its estimation
+async function stSources(job) {
+  const out = [], take = R => { const { fields, mode, buildings, free, mezz, openings, shared_columns } = R || {}; return JSON.parse(JSON.stringify({ fields, mode, buildings, free, mezz, openings, shared_columns })); };
+  const { data: ms } = await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50);
+  for (const m of ms || []) if (m.inputs?._rframe?.fields) out.push({ name: m.building, label: `${L('تصميم سابق', 'Earlier design')} — ${m.building} (#${m.job_id})`, R: take(m.inputs._rframe) });
+  const { data: rfq } = await S.sb.from('rfqs').select('id').eq('pcode', job.project_no).limit(1).maybeSingle();
+  if (rfq) { const { data: es } = await S.sb.from('estimations').select('building,rev,status,inputs').eq('rfq_id', rfq.id).order('rev', { ascending: false }).limit(50);
+    for (const e of es || []) if (e.inputs?._rframe?.fields) out.push({ name: e.building, label: `${L('الاستيميشن', 'Estimation')} — ${e.building} Rev${String(e.rev ?? 0).padStart(2, '0')}`, R: take(e.inputs._rframe) }); }
+  return out;
+}
+
+// Read the model from the client's files (Design). It reuses the readers of r32.js but keeps the result in this building only:
+// it never touches rf_ai_models or estimations, which belong to Estimation. The designer checks the values before they go into the form.
+async function stFromFiles(ctx, box) {
+  const { job } = ctx, files = (await listFiles(job.project_no)).filter(f => f.folder === 'rfq' && /\.(pdf|png|jpe?g|webp|xlsx?|csv|docx)$/i.test(f.name) && !/^desktop\.ini$/i.test(f.name) && !/^RAFCO[_ -]/i.test(f.name)).slice(0, 12);
+  if (!files.length) return toast(L('مفيش ملفات عميل (PDF أو صور أو Excel أو Word) في فولدر الطلب', 'No client files (PDF, images, Excel or Word) in the RFQ folder'), true);
+  const tk = toast(`${L('بيقرا الموديل من', 'Reading the model from')} ${files.length} ${L('ملف…', 'files…')}`), skipped = [];
+  let m = null, err = '';
+  try {
+    const items = []; for (const f of files) { try { items.push(await getBlob(f.path)); } catch (e) { skipped.push(f.name); } }
+    if (!items.length) err = L('الملفات ما اتفتحتش', 'The files could not be opened');
+    for (let t = 0; t < 2 && !m && items.length; t++) {
+      const j = await aiRead('rf_model', items, t ? `${job.project_no}\nYour previous answer was rejected: ${err}. Fix it and answer with the full JSON again.` : job.project_no).catch(e => ({ _e: e.message }));
+      if (j?._e) { err = j._e; if (/صلاحية|kind\?/.test(err)) break; continue; }
+      err = rfAiCheck(j); if (!err) m = rfAiTidy(j);
+    }
+  } finally { tk?.remove?.(); }
+  if (!m) return modal({ title: L('موديل من ملفات العميل', 'Model from client files'), body: `<div class="msg err">${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p>` });
+  if (!box.isConnected) return toast(L('اتقفلت شاشة المبنى قبل ما القراية تخلص. افتحه واقرا تاني.', 'The building was closed before the reading ended. Open it and read again.'), true);
+  const blds = m.buildings.map((b, i) => rfClean(i ? b : { ...(m.fields || {}), ...b })), lost = new Set();
+  const row = (i, k, v) => { const d = rfDef(k); if (!d && k !== 'building') lost.add(k); return `<tr><td>${i + 1}</td><td>${esc(d ? L(d.ar, d.en) : k)}</td><td class="ltr">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`; };
+  const rows = blds.flatMap((b, i) => Object.entries(b).map(([k, v]) => row(i, k, v))).join(''), list = a => `<ul>${a.map(x => `<li>${esc(typeof x === 'object' ? JSON.stringify(x) : x)}</li>`).join('')}</ul>`;
+  const md = modal({ wide: true, title: L('راجع القيم اللي اتقرت من ملفات العميل', 'Check the values read from the client files'), body: `
+    ${m.uncertain.length ? `<div class="msg wait"><b>${L('قيم مش مؤكدة', 'Uncertain values')}</b>${list(m.uncertain)}</div>` : ''}
+    ${lost.size ? `<div class="msg wait">${L('القيم دي مالهاش خانة في الفورم ومش هتتنقل', 'These have no field in the form and will not be carried over')}: <span class="ltr">${esc([...lost].join(', '))}</span></div>` : ''}
+    ${skipped.length ? `<div class="msg err">${L('ملفات ما اتفتحتش', 'Files that could not be opened')}: ${esc(skipped.join(', '))}</div>` : ''}
+    <div class="tbl-wrap"><table class="erows"><thead><tr><th>${L('مبنى', 'Building')}</th><th>${L('القيمة', 'Item')}</th><th>${L('الرقم', 'Value')}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${m.openings.length ? `<p>${L('الفتحات', 'Openings')}: ${m.openings.length}</p>` : ''}${m.notes.length ? list(m.notes) : ''}
+    ${m.sources.length ? `<details><summary>${L('مصادر القيم', 'Where the values came from')}</summary>${list(m.sources.map(x => [x.item, x.value, x.from].filter(Boolean).join(' · ')))}</details>` : ''}
+    <p class="muted">${L('القيم دي هتتحط مكان اللي في الفورم، وتقدر تعدلها في RAFCO-Frame قبل التصميم.', 'These replace the values in the form. You can still change them in RAFCO-Frame before the design.')}</p>`,
+    foot: `<button class="btn" id="sf-ok">${L('راجعت القيم، حطها في RAFCO-Frame', 'I checked the values, put them in RAFCO-Frame')}</button>` });
+  $('#sf-ok', md.el).onclick = async () => {
+    const root = box.closest('.rf'), cur = ctx.est(); if (!root?.isConnected) return md.close();
+    const { job: _j, summary: _s, at: _a, free: _f, ...R } = cur.inputs?._rframe || {};   // the old result does not belong to the new values
+    cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R, mode: 'frame', fields: { ...(R.fields || {}), ...blds[0] }, buildings: blds.slice(1), openings: m.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) } };
+    ctx.markDirty(); md.close(); if (await ctx.save()) await rfTab(root.parentElement, ctx);
+  };
+}
+
+async function pageStaadDesign(job, modelId, start) {
+  const { data: models, error } = await S.sb.from('design_models').select('*').eq('job_id', job.id).order('id'); if (error) return fail(error);
+  const ed = stEditable(job), cur = models.find(m => m.id === modelId) || models[0];
+  $('#page').innerHTML = `<div class="page-head"><button class="btn ghost" id="sd-back">${L('رجوع للتصميم', 'Back to Design')}</button><h1>${L('التصميم على STAAD', 'STAAD design')} <span class="ltr">${esc(job.project_no)}</span></h1><div class="grow"></div><span class="muted" id="sd-save" role="status"></span></div>
+    <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(String(job.rev ?? 0).padStart(2, '0'))}</span> · ${esc(job.assignee_name || '')}</div>
+    ${ed ? '' : `<div class="msg wait">${L('للعرض بس. التعديل للمهندس المستلم الشغلانة وهي شغالة.', 'View only. The assigned engineer can edit while the job is in progress.')}</div>`}
+    <div class="chips" style="margin:10px 0">${models.map(m => `<button class="chip ${m.id === cur?.id ? 'on' : ''}" data-sdm="${m.id}">${esc(m.building)}</button>`).join('')}${ed ? `<button class="btn ghost sm" id="sd-new">+ ${L('مبنى جديد', 'New building')}</button>` : ''}</div>
+    <div id="sd-b">${cur ? '' : `<div class="muted">${L('لسه مفيش مباني في الشغلانة دي.', 'This job has no buildings yet.')}</div>`}</div>`;
+  let ctx = null;
+  const leave = async fn => { if (ctx && ctx.ed) await ctx.save(); fn(); };
+  $('#sd-back').onclick = () => leave(() => go('design_work'));
+  $$('[data-sdm]').forEach(b => b.onclick = () => leave(() => pageStaadDesign(job, Number(b.dataset.sdm))));
+  if (ed) $('#sd-new').onclick = () => leave(() => stNewBuilding(job, models));
+  if (!cur) return;
+  ctx = await stCtx(job, cur, (t, bad) => { const x = $('#sd-save'); if (x) { x.textContent = t; x.className = bad ? 'neg' : 'muted'; } });
+  const el = $('#sd-b'); if (el) { await stBack(ctx); await rfTab(el, ctx); }
+  if (start === 'files') $('#rf-aim', el)?.click();
+}
+
+async function stNewBuilding(job, models) {
+  const src = await stSources(job);
+  const m = modal({ title: L('مبنى جديد', 'New building'), body: `<div class="field"><label for="sd-n">${L('اسم المبنى', 'Building name')}</label><input id="sd-n" maxlength="60" value="${esc('B' + String(models.length + 1).padStart(2, '0'))}"></div>
+    <div class="field"><label for="sd-s">${L('ابدأ من', 'Start from')}</label><select id="sd-s"><optgroup label="${L('موديل جديد', 'New model')}"><option value="draw">${L('ارسم الموديل في RAFCO-Frame', 'Build it in RAFCO-Frame')}</option><option value="dxf">${L('استورد DXF', 'Import a DXF')}</option><option value="files">${L('اقرا الموديل من ملفات العميل', 'Read it from the client files')}</option></optgroup>${src.length ? `<optgroup label="${L('نسخة من موديل موجود', 'Copy of an existing model')}">${src.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join('')}</optgroup>` : ''}</select><div class="muted" id="sd-h"></div></div>`,
+    foot: `<button class="btn" id="sd-ok">${L('أضف المبنى', 'Add building')}</button>` });
+  $('#sd-s', m.el).onchange = e => { const v = e.target.value, x = src[Number(v)]; if (x) $('#sd-n', m.el).value = x.name;
+    $('#sd-h', m.el).textContent = v === 'dxf' ? L('RAFCO-Frame بيصمم موديل الـ DXF، بس لسه مش بيطلع له ملف STAAD.', 'RAFCO-Frame designs a DXF model, but does not make its STAAD file yet.') : v === 'files' ? L('بيبعت ملفات الطلب لخدمة ذكاء اصطناعي بره الشركة، وبعدها تراجع القيم.', 'Sends the request files to an AI service outside the company. You then check the values.') : ''; };
+  $('#sd-ok', m.el).onclick = async e => { const name = $('#sd-n', m.el).value.trim(), v = $('#sd-s', m.el).value; if (!name) return toast(L('اكتب اسم المبنى', 'Enter the building name'), true);
+    if (models.some(x => x.building === name)) return toast(L('فيه مبنى بنفس الاسم', 'A building has this name already'), true);
+    const R = src[Number(v)]?.R || (v === 'dxf' ? { mode: 'free' } : {});
+    const { data, error } = await S.sb.from('design_models').insert({ job_id: job.id, building: name, inputs: { _rframe: { ...R, opts: { model3d: true, staad: true } } } }).select('id').single();
+    if (error) return fail(error); m.close(); pageStaadDesign(job, data.id, v); };
+}
+
+{ const base = openJob; openJob = async function (j, stage) {
+    await base(j, stage); if (stage !== 'design') return;
+    const { bg, foot } = lastModal(); if (!foot || $('#oj-st', foot)) return;
+    foot.insertAdjacentHTML('afterbegin', `<button class="btn" id="oj-st">${L('التصميم على STAAD', 'STAAD design')}</button>`);
+    $('#oj-st', foot).onclick = async () => { const { data, error } = await S.sb.from('eng_jobs').select('*').eq('id', j.id).single(); if (error) return fail(error); bg.remove(); pageStaadDesign(data); };
+  }; }
+
+// RAFCO-Frame's own screens were written for Estimation: in Design there is no pricing, and files go to the design job
+const stTidy = root => { $$('.rf75-rhost,#rf-apply,#rf75-alt', root).forEach(x => (x.closest('.panel') || x).remove()); $$('.panel h4', root).forEach(h => { if (h.textContent.trim().startsWith('💰')) h.closest('.panel').remove(); }); };
+{ const base = rfForm; rfForm = function (box, ctx, R, ro) { base(box, ctx, R, ro); if (ctx.design) { box.closest('.rf')._ctx = ctx; stTidy(box);
+  const d3 = $('#rf-3d', box); if (d3) d3._rfai = true;   // r32 would open and save the reading that Estimation keeps for this request
+  $('#rf-aim', box)?.remove(); if (ro || !d3) return;
+  d3.insertAdjacentHTML('beforebegin', `<button class="btn ghost sm" id="rf-aim">${L('موديل من ملفات العميل', 'Model from client files')}</button>`);
+  $('#rf-aim', box).onclick = async e => { const b = e.currentTarget; b.disabled = true; try { await stFromFiles(ctx, box); } catch (x) { fail(x); } finally { b.disabled = false; } }; } }; }
+{ const base = rfShowSaved; rfShowSaved = function (root, ctx, R) { base(root, ctx, R); if (!ctx.design) return; const h = $('#rf-out > h4', root); if (h) h.textContent = L('آخر تصميم محفوظ', 'Last saved design'); }; }
+{ const base = rfResult; rfResult = function (root, ctx, j) {
+    base(root, ctx, j); if (!ctx.design) return;
+    const out = $('#rf-out', root); if (!out) return; stTidy(out);
+    const sv = $('#rf-save', out);
+    if (sv) { const nb = sv.cloneNode(true); sv.replaceWith(nb); nb.onclick = async () => {
+      const all = j.result.files.filter(f => f.kind !== 'results').concat(j.result.files.filter(f => f.kind === 'results')), pick = $$('[data-rfs]', out).filter(c => c.checked).map(c => all[Number(c.dataset.rfs)]);
+      if (!pick.length) return toast(L('اختار ملف واحد على الأقل', 'Pick at least one file'), true);
+      try { const fl = []; for (const f of pick) { const b = await rfBlob(j.id, f.name); fl.push(new File([b], f.name, { type: b.type })); }
+        const { failed } = await attachFilesSafe(ctx.job.project_no, 'design', fl, { job_id: ctx.job.id, kind: ST_FILE_KIND });
+        if (failed.length) toast(L('ملفات ما اترفعتش: ', 'Not uploaded: ') + failed.map(x => x.name).join(', '), true); else toast(L('اتحفظ في ملفات الشغلانة', 'Saved to the job files')); } catch (e) { fail(e); } }; }
+    const box = document.createElement('div'); box.id = 'st-box'; out.prepend(box); if (RF_NEW) stPanel(box, root, ctx, j);
+  }; }
+
+// a notice in the inbox opens the building it is about (ref = design job : building)
+PAGES.std_design = { t: L('التصميم على STAAD', 'STAAD design'), ico: '🧊', g: 'eng', sub: 'design_work', r: async () => { const [job, model] = String(S._std || '').split(':').map(Number); if (!job) return go('design_work');
+  const { data, error } = await S.sb.from('eng_jobs').select('*').eq('id', job).maybeSingle(); if (error) return fail(error); if (!data) { toast(L('الشغلانة دي مش موجودة', 'This job no longer exists'), true); return go('design_work'); } return pageStaadDesign(data, model); } };
+NOTICE_GO.std = n => { S._std = n.ref; return 'std_design'; }; NOTICE_MOD.std = 'eng';
