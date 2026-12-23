@@ -25,7 +25,6 @@ function pdUnsupported(fields, options) {
   if (o.mezz) no('ميزانين كمبنى لوحده', 'mezzanine as its own building');
   if ((o.buildings || []).length) no('أكتر من مبنى في نفس التصميم', 'several buildings in one design');
   if (o.optimize || o.alternatives) no('تشغيلة مقارنة بدائل', 'a comparison run');
-  if (pdText(f.mezzanine)) no('ميزانين جوه المبنى', 'mezzanine inside the building');
   if (pdText(f.attachments)) no('إضافات على الحيطان (كانوبي / باراپت / لين تو)', 'wall attachments (canopy / parapet / lean-to)');
   if (pdText(f.jack_cols)) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
   if (/^portal/i.test(pdText(f.wall_bracing))) no('تربيط Portal في الحيطة', 'portal wall bracing');
@@ -52,10 +51,11 @@ function pdToolLines(L, p) {
 const pdRafterL = frame => frame.rafters.map(r => Math.hypot(r.end[0] - r.start[0], r.end[1] - r.start[1]));
 /** purlins the tool will draw exactly where RAFCO-Frame counted them, or null. lens: the rafters of one frame, lines: the total in the quantities */
 function pdPurlins(section, sp, lens, lines) {
-  const want = lens.map(L => pdPurlinLines(L, sp)), base = { section, spacing: sp, first: 200, lines };
-  if (!(sp > 0) || want.reduce((n, w) => n + w.length, 0) !== lines) return null;
+  // 1.0.10 always puts one more line at 150 from the high end; before it the last line could stay further away. The number in the quantities tells which
+  const last = (w, L) => (w[w.length - 1] < L - 151 ? [...w, Math.round((L - 150) * 10) / 10] : w), base = { section, spacing: sp, first: 200, lines }; if (!(sp > 0)) return null;
+  const all = lens.map(L => pdPurlinLines(L, sp)), full = all.map((w, i) => last(w, lens[i])), want = [all, full].find(o => o.reduce((n, w) => n + w.length, 0) === lines); if (!want) return null;
   const exact = p => lens.every((L, i) => { const o = pdToolLines(L, p); return o.length === want[i].length && o.every((s, k) => Math.abs(s - want[i][k]) < 2); });
-  return [{ ...base, last_from_end: 150 }, { ...base, positions: pdPurlinLines(Math.max(...lens), sp) }].find(exact) || null;
+  return [{ ...base, last_from_end: 150 }, { ...base, positions: want[lens.indexOf(Math.max(...lens))] }].find(exact) || null;
 }
 
 /** x of the roof bracing points from RAFCO-Frame 1.0.9 on, the same as in its STAAD model (staad.py): eaves, ridge, the tops of the end wall columns, and no panel over 7.5 m */
@@ -95,17 +95,20 @@ function pdIssues(s) {
   for (const F of (s.foundations || {}).types || []) { const u = Math.max(Number(F.ur_soil) || 0, Number(F.ur_concrete) || 0); if (over(u)) t.push(`foundation ${F.mark}: ratio ${u.toFixed(2)}, fails`); }
   for (const [k, v] of Object.entries(s.serviceability || {})) for (const [n, u] of Object.entries(v || {})) if (over(u)) t.push(`${k} frame, ${n}: ratio ${Number(u).toFixed(2)} of its limit, fails`);
   if (s.ok === false && !t.length) t.push('the design needs the review of an engineer');
+  for (const m of (s.mezzanine || {}).items || []) for (const [n, u] of [['mezzanine ' + m.tag, m.ur], [`mezzanine ${m.tag} stair`, (m.stair || {}).ur]]) if (over(u)) t.push(`${n}: ratio ${Number(u).toFixed(2)}, fails`);
   return t.map((text, i) => ({ id: 'RF-' + (i + 1), severity: 'blocking', ref: 'rafco-frame', text, found_by: 'source', resolved_by: null, resolved_at: null }));
 }
 
+const pdFrom = (v, min) => { const n = String(v || '').split('.').map(x => parseInt(x, 10) || 0); for (let i = 0; i < min.length; i++) if ((n[i] || 0) !== min[i]) return (n[i] || 0) > min[i]; return true; };
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
   const why = pdUnsupported(f, job.options), no = (ar, en) => why.push({ ar, en });
   if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
-  const kinds = Object.keys(S.frames), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k));
+  const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !(mz.length && /^att\d+$/.test(k)));      // att: the frames that carry the floor
+  // from 1.0.10 the engine writes a drawing data file for every design; when it is missing the engine could not write it, and our own reading would hide that
+  if (Array.isArray(res.files) && pdFrom(res.version, [1, 0, 10]) && !res.files.some(x => x.kind === 'design_data')) no('RAFCO-Frame ما طلعش ملف بيانات الرسم للمبنى ده، فمفيش رسومات كاد ليه', 'RAFCO-Frame gave no drawing data file for this building, so there are no CAD drawings for it');
   if (odd.length || s.jack) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
-  if (s.mezzanine) no('ميزانين جوه المبنى', 'mezzanine inside the building');
   if (s.attachments && [].concat(s.attachments.items || s.attachments).length) no('إضافات على الحيطان', 'wall attachments');
   if (s.wall_bracing && s.wall_bracing.system && s.wall_bracing.system !== 'x') no('تربيط Portal في الحيطة', 'portal wall bracing');
   if (kinds.some(k => Object.values(S.frames[k]).some(m => m.hot_rolled))) no('قطاعات Hot rolled', 'hot rolled frame members');
@@ -151,7 +154,7 @@ function pdDesign(job, info) {
       flange_braces: null, weight_kg: null };
   };
   const kindAt = i => (S.line_kinds || {})[String(i + 1)] || (i === 0 || i === nb ? 'end' : 'interior'), at = k => gl.filter((_, i) => kindAt(i) === k);
-  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
+  const frames = [['interior', 'TYPICAL RIGID FRAME'], ['interior_e', 'RIGID FRAME BESIDE THE END BAYS'], ...kinds.filter(k => /^att\d+$/.test(k)).map(k => [k, 'RIGID FRAME CARRYING THE MEZZANINE']), ['end', 'END RIGID FRAME']].filter(([k]) => S.frames[k] && at(k).length).map(([k, t], i) => frame(k, 'F' + (i + 1), t, at(k)));
   if (frames.some(F => F.rafters.some(r => !r.segments.length)) || frames.some(F => [...F.columns, ...F.rafters].some(m => { const L = m.z_top ?? Math.hypot(m.end[0] - m.start[0], m.end[1] - m.start[1]), e = m.segments; return Math.abs((e.length > 1 ? e[e.length - 1].from_mm : 0) - L) < 50 || L <= 0; })))
     return { why: [{ ar: 'أطوال القطاعات مش راكبة على المبنى', en: 'the section lengths do not match the building' }] };
 
@@ -196,6 +199,9 @@ function pdDesign(job, info) {
         ...(d ? { bracket: { section: cs.desc, h: +d[3], h_end: +d[3] } } : {}), runway: { top_flange: top, web: [+rw[2], +rw[3]], web_basis: 'clear', bottom_flange: bot } }); });
   }
 
+  const floor = pdMezz(s, f, { mainX, y, gl, W, grids: xs.map(x => ({ name: gx(x), x })) });
+  if (floor && floor.why) return { why: floor.why };
+
   const p = info.project || {}, clad = k => pdText(f[k]) || null, open = /^open/i.test(pdText(f.enclosure));
   const design = {
     schema: 'rafco-design', schema_version: '0.3', units: { length: 'mm', level: 'mm', force: 'kN', moment: 'kN.m', weight: 'kg', area_load: 'kN/m2' },
@@ -214,7 +220,71 @@ function pdDesign(job, info) {
     cranes, connections: [], bases: [], reactions: null, weights: null, issues: pdIssues(s),
     missing: [{ path: 'connections', why: 'not part of a proposal' }, { path: 'bases', why: 'not part of a proposal' }],
   };
+  if (floor) { frames.forEach(F => { const c = F.grids.filter(n => floor.carried.includes(n)); if (c.length && !/MEZZANINE/.test(F.title)) F.title += c.length === F.grids.length ? ' CARRYING THE MEZZANINE' : `, MEZZANINE ON GL ${c.join(' AND ')}`; });
+    Object.assign(design, { sections: floor.sections, columns: floor.columns, plans: floor.plans, elevations: floor.elevations, stairs: floor.stairs }); design.issues.push(...floor.issues); design.geometry.cross_grids.push(...floor.grids); design.geometry.cross_grids.sort((a, b) => a.x - b.x); }
   return { design };
+}
+
+/** hot rolled channels of the stairs, name in the result -> flange width, web, flange. Each one was checked against the weight that RAFCO-Frame has for it */
+const PD_PFC = { 'PFC 150x75': [150, 75, 5.5, 10], 'PFC 180x75': [180, 75, 6, 11], 'PFC 200x75': [200, 75, 6, 12.5], 'PFC 230x75': [230, 75, 6.5, 12.5], 'PFC 250x90': [250, 90, 8, 15], 'PFC 300x90': [300, 90, 9, 15.5] };
+const PD_FLOOR = { deck: { sp: 2.5, max: 3, qty: 'STEEL DECK', deck: { type: 'metal deck', sheet_t: 0.9, thickness: 120, rib_height: 51 } }, grating: { sp: 1.2, max: 1.5, qty: 'STEEL GRATING', deck: { type: 'grating', sheet_t: null, thickness: null } }, chequered: { sp: 0.8, max: 1, qty: 'CHEQUERED', deck: { type: 'plate', sheet_t: 8, thickness: null } } };
+
+/** the mezzanines inside the building, laid out as RAFCO-Frame lays them out (mezz.py, mezz_draw.py, stair.py). The lengths and numbers in its quantities prove each layout; when they differ nothing is drawn.
+    -> null (no mezzanine), { why } or the parts of the design data */
+function pdMezz(s, f, g) {
+  const items = (s.mezzanine || {}).items || [], raw = pdText(typeof f.mezzanine === 'object' ? JSON.stringify(f.mezzanine) : f.mezzanine); if (!items.length && !raw) return null;
+  const no = (ar, en) => ({ why: [{ ar: 'الميزانين: ' + ar, en: 'mezzanine: ' + en }] }); let rows; try { rows = JSON.parse(raw); } catch (e) { rows = null; }
+  if (!Array.isArray(rows) || rows.length !== items.length || rows.some(r => /beside/i.test(`${r.where} ${r.support}`))) return no('الجدول مش مطابق للنتيجة', 'the table does not match the result');
+  const o = { sections: {}, columns: [], plans: [], elevations: [], stairs: [], issues: [], grids: [], carried: [] }, near = (a, b, e) => Math.abs(a - b) <= e, blank = v => v == null || /^(auto|)$/i.test(pdText(v));
+  const bu = t => { const m = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(t)); return m && { kind: 'built_up', top: { b: +m[1], t: +m[2] }, bottom: { b: +m[1], t: +m[2] }, web_t: +m[4], depth: [+m[3]] }; };
+  for (const [i, it] of items.entries()) {
+    const r = rows[i], T = it.tag, F = PD_FLOOR[it.floor], m = /^GL (\d+)-(\d+)$/.exec(it.lines || ''), q = t => (s.quantities || []).find(v => v.item === `Mezzanine ${T} ${t}`), level = pdMm(it.level), across = it.main_dir === 'across';
+    const MB = bu(it.main), SB = bu(it.secondary), MC = bu(it.column); if (!F || !m || !MB || !SB || !MC || !g.gl[m[2] - 1]) return no('بيانات النتيجة مش مقروءة', 'the result cannot be read');
+    const k0 = m[1] - 1, k1 = m[2] - 1, ys = g.y.slice(k0, k1 + 1), [x0, x1] = it.x.map(pdMm), onF = x => it.support === 'frame' && g.mainX.some(v => near(v, x, 50));
+    // column lines across
+    let xs = [];
+    if (!blank(r.col_grid)) xs = [...new Set([x0, x1, ...pdText(r.col_grid).split(/[,;\s]+/).map(v => pdMm(v)).filter(v => v > x0 && v < x1)])].sort((a, b) => a - b);
+    else { const fix = [x0, ...g.mainX.filter(v => v > x0 + 50 && v < x1 - 50), x1]; fix.forEach((b, k) => { if (!k) return xs.push(b); const a = fix[k - 1], n = Math.max(1, Math.ceil((b - a) / 7500 - 1e-6)); for (let j = 1; j <= n; j++) xs.push(Math.round(a + (b - a) * j / n)); }); }
+    if (it.support !== 'frame' && xs.some(x => g.mainX.some(v => near(v, x, 50)))) return no('أعمدته المستقلة على خط أعمدة المبنى، ومكانها جنبها مش مكتوب في النتيجة', 'its own columns stand on a line of building columns, and the result does not give their place beside them');
+    if (xs.some(onF)) o.carried.push(...g.gl.slice(k0, k1 + 1));
+    // beams: main between the columns, secondary between the main beams
+    const spans = across ? xs : ys, Lm = Math.max(...spans.slice(1).map((v, k) => v - spans[k])), sp0 = Math.min(blank(r.sec_sp) ? F.sp : Number(r.sec_sp), F.max) * 1000, spa = Lm / Math.max(1, Math.ceil(Lm / sp0 - 1e-6)), at = [];
+    spans.slice(1).forEach((b, k) => { const a = spans[k], n = Math.max(1, Math.ceil((b - a) / spa - 1e-6)); for (let j = 0; j < n; j++) at.push(Math.round((a + (b - a) * j / n) * 10) / 10); }); at.push(spans[spans.length - 1]);
+    const len = t => parseFloat((q(t) || {}).qty), Lx = x1 - x0, Ly = ys[ys.length - 1] - ys[0], nc = ys.length * xs.filter(x => !onF(x)).length, gap = /@\s*([\d.]+)/.exec((q('secondary beams') || {}).qty || '');
+    if (!near(len('main beams') * 1000, across ? Lx * ys.length : Ly * xs.length, 60) || !near(len('secondary beams') * 1000, at.length * (across ? Ly : Lx), 60) || !gap || !near(gap[1] * 1000, spa, 6) || parseInt((q('columns') || {}).qty, 10) !== nc) return no('أماكن الكمرات والأعمدة مش راكبة على الكميات', 'the beam and column positions do not match the quantities');
+    const id = k => `${T}-${k}`; Object.assign(o.sections, { [id('MB')]: MB, [id('SB')]: SB, [id('MC')]: MC }); const ms = [], line = (n, sec, a, b, role) => ms.push({ id: `${sec}${n}`, section: id(sec), from: a, to: b, role, ratio: null, ratio_source: null });
+    if (across) { ys.forEach(y => xs.slice(1).forEach((x, k) => line(ms.length + 1, 'MB', [xs[k], y], [x, y], 'main'))); at.forEach(x => ys.slice(1).forEach((y, k) => line(ms.length + 1, 'SB', [x, ys[k]], [x, y], 'joist'))); }
+    else { xs.forEach(x => ys.slice(1).forEach((y, k) => line(ms.length + 1, 'MB', [x, ys[k]], [x, y], 'main'))); at.forEach(y => xs.slice(1).forEach((x, k) => line(ms.length + 1, 'SB', [xs[k], y], [x, y], 'joist'))); }
+    const fl = q(`floor (${it.floor})`); if (!fl || !pdText(fl.section).startsWith(F.qty)) return no('نوع الأرضية مش مقروء', 'the floor cannot be read');
+    o.plans.push({ id: T, title: `MEZZANINE ${T} FRAMING PLAN`, kind: 'floor', level, members: ms, deck: { text: fl.section, ribs: across ? 'x' : 'y', areas: [[x0, ys[0], x1, ys[ys.length - 1]]], ...F.deck }, loads: { live: it.LL } });
+    for (const y of ys) for (const x of xs) if (!onF(x)) o.columns.push({ id: `${T}-C${o.columns.length + 1}`, x, y, section: id('MC'), web_along: 'x', z_base: 0, z_top: level, base: null });
+    // a grid of its own for a column line that has none
+    const gx = x => ([...g.grids, ...o.grids].find(v => near(v.x, x, 1)) || {}).name; for (const x of xs) if (!onF(x) && !gx(x)) o.grids.push({ name: 'M' + (o.grids.length + 1), x });
+    // bracing: in the bay of the stair, along the first line of its own columns and across to the next
+    const st = pdText(r.stair).toLowerCase(), none = /^(none|no|0)$/.test(st), sb = /^(\d+)\s*-\s*(\d+)$/.exec(st), lo = v => Math.min(k1, Math.max(k0, v)), a = none || !sb ? k0 : lo(Math.min(sb[1], sb[2]) - 1), b = Math.max(a + 1, none || !sb ? k0 + 1 : lo(Math.max(sb[1], sb[2]) - 1));
+    const rod = /ROD\s*([\d.]+)/.exec((q('bracing') || {}).section || ''), xb = xs.find(x => !onF(x)); if (!rod || xb == null || b > k1) return no('التربيط مش مقروء', 'the bracing cannot be read');
+    const xn = xs[xs.indexOf(xb) + 1] ?? xs[xs.indexOf(xb) - 1]; o.sections[id('VB')] = { kind: 'rod', name: 'ROD ' + rod[1], d: +rod[1] };
+    const el = (n, sec, p, z, role, extra) => ({ id: n, section: id(sec), from: p, to: z, role, ratio: null, ratio_source: null, ...extra }), cross = (p, z) => [el('VB1', 'VB', [p, 0], [z, level], 'brace'), el('VB2', 'VB', [z, 0], [p, level], 'brace')];
+    const elev = (n, along, at, us, own, beam, br) => o.elevations.push({ id: `${T}-E${n}`, title: `MEZZANINE ${T} ELEVATION`, along, at, ground: 0, levels: [0, level], members: [...us.filter(own).map((u, k) => el('C' + (k + 1), 'MC', [u, 0], [u, level], 'column', along === 'y' ? { flange_in_plane: true } : {})), ...us.slice(1).map((u, k) => el('B' + (k + 1), beam, [us[k], level], [u, level], 'beam', { line: 'top' })), ...br] });
+    const own = x => !onF(x), GA = g.gl.slice(k0, k1 + 1), rest = GA.filter(n => n !== g.gl[a]);
+    elev(1, 'x', [g.gl[a]], xs, own, across ? 'MB' : 'SB', cross(Math.min(xb, xn), Math.max(xb, xn))); if (rest.length) elev(2, 'x', rest, xs, own, across ? 'MB' : 'SB', []);
+    elev(3, 'y', [gx(xb)], ys, () => true, across ? 'SB' : 'MB', cross(g.y[a], g.y[b])); const others = xs.filter(x => own(x) && x !== xb).map(gx); if (others.length) elev(4, 'y', others, ys, () => true, across ? 'SB' : 'MB', []);
+    // stair
+    const z = it.stair; if (!z) { if (!none) return no('السلم مش موجود في النتيجة', 'the stair is not in the result'); continue; }
+    const c = PD_PFC[z.stringer], nf = z.flights, w = pdMm(z.width), gp = 100, go = z.going_mm; if (!c || !['straight', 'U'].includes(z.type) || nf > 3 || (z.type === 'U' && nf !== 2)) return no('السلم ده (' + z.type + ') أداة الكاد لسه ما بترسمهوش', `the drawing tool cannot draw this stair yet (${z.type})`);
+    const per = Array.from({ length: nf }, (_, k) => Math.floor(z.risers / nf) + (k < z.risers % nf ? 1 : 0)), flights = []; let u = 0, h = 0;
+    per.forEach((n, k) => { const last = k === nf - 1, back = z.type === 'U' && k === 1, run = (n - 1) * go, z1 = last ? level : Math.round((h + n * level / z.risers) * 10) / 10;
+      flights.push({ id: String(k + 1), z0: h, z1, risers: n, going: go, landing: last ? go : w, x0: u, direction: back ? -1 : 1, offset: back ? w + gp : 0, ...(z.type === 'U' && !last ? { landing_width: 2 * w + gp } : {}) }); u += z.type === 'U' ? run : run + w; h = z1; });
+    // its place (cad3d.py stair_place): beside the floor where there is room, otherwise under it; there RAFCO-Frame gives no opening in the floor
+    const off = z.type === 'U' ? 300 + 1.5 * w + gp : 300 + w / 2, side = x1 + off + w / 2 <= g.W - 300 ? [x1 + off, -1] : x0 - off - w / 2 >= 300 ? [x0 - off, 1] : null, [sx, sd] = side || [x1 - w / 2 - 200, -1], by = `GL ${g.gl[a]} TO GL ${g.gl[b]}`;
+    if (!side) o.issues.push({ id: `${T}-ST`, severity: 'blocking', ref: 'rafco-frame', text: `${T}: the stair stands under the floor and the opening for it is not given`, found_by: 'source', resolved_by: null, resolved_at: null });
+    const posts = flights.slice(0, -1).flatMap(q => (z.type === 'U' ? [-w / 2, 1.5 * w + gp] : [-w / 2, w / 2]).map(v => ({ x: Math.round(sx + sd * v), y: Math.round(g.y[a] + 200 + q.x0 + (q.risers - 1) * go + w), z: q.z1 })));
+    if (posts.length) { const h = /^SHS (\d+)x(\d+)x([\d.]+)$/i.exec(z.post || ''), want = q(`landing posts (${posts.length})`); if (!h || !want || !near(parseFloat(want.qty) * 1000, posts.reduce((n, v) => n + v.z, 0), 60)) return no('أعمدة بسطة السلم مش راكبة على الكميات', 'the landing posts do not match the quantities');
+      o.sections[id('LP')] = { kind: 'hollow', name: z.post, h: +h[1], b: +h[2], t: +h[3] }; posts.forEach((v, k) => o.columns.push({ id: `${T}-LP${k + 1}`, x: v.x, y: v.y, section: id('LP'), web_along: 'x', z_base: 0, z_top: v.z, base: null })); }
+    o.sections[id('ST')] = { kind: 'hot_rolled', name: z.stringer, h: c[0], b: c[1], tw: c[2], tf: c[3], channel: true };
+    o.stairs.push({ id: T, title: `MEZZANINE ${T} STAIR IN BAY ${by}, ${side ? 'BESIDE' : 'UNDER'} THE FLOOR`, width: w, stringer: id('ST'), flights, ratio: z.ur, ratio_source: 'RF', tread: 'CHEQUERED PLATE 6 mm + ANGLES' + (posts.length ? `. LANDING BEAMS ${z.landing_beam}, POSTS ${z.post}` : ''), handrail: null, plan: T });
+  }
+  return o;
 }
 
 /** interior column positions in metres: "12", "8, 16" from grid A, or spans "15.75+13.75" */
@@ -248,6 +318,19 @@ function pdFromFile(file, own, info) {
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }
     fill(d.secondary?.girts, { first_level: own.secondary?.girts?.first_level, lines_per_side: own.secondary?.girts?.lines_per_side });
+  }
+  // a mezzanine: the file must hold all of it. When it holds none, our own layout goes in, checked against the quantities
+  if ((own?.plans || []).length) { const n = k => (d[k] || []).length;
+    if (!n('plans') && !n('stairs') && !n('columns')) {
+      const G = d.geometry.cross_grids, name = {}; for (const c of own.geometry.cross_grids) { const have = G.find(v => Math.abs(v.x - c.x) < 1); if (!have) G.push({ ...c }); else name[c.name] = have.name; } G.sort((a, b) => a.x - b.x);
+      if (new Set(G.map(v => v.name)).size !== G.length) throw new Error('design_data: grid names');
+      Object.assign(d, { schema_version: '0.3', sections: { ...(d.sections || {}), ...own.sections }, columns: own.columns, plans: own.plans, stairs: own.stairs, elevations: [...(d.elevations || []), ...own.elevations.map(e => (e.along === 'y' ? { ...e, at: e.at.map(v => name[v] || v) } : e))] });
+      const src = own.stairs[0]?.ratio_source; if (src && !d.ratio_sources.some(q => q.id === src)) d.ratio_sources.push(own.ratio_sources[0]);
+      // the frames that carry the floor have a code for a name in the file, and its base plate of the floor columns names the columns of the frames
+      for (const F of d.frames) { const m = own.frames.find(q => q.grids.join() === F.grids.join()); if (m && /MEZZANINE/.test(m.title)) F.title = m.title; }
+      for (const b of d.bases || []) { const T = /\b(MZ\d+) - MEZZANINE COLUMN BASE/i.exec(b.title || ''), S = T && own.sections[T[1] + '-MC']; if (!T) continue; const cs = d.columns.filter(c => c.section === T[1] + '-MC');
+        if (!S || Math.abs(b.drawn_for?.d - S.depth[0]) > 1 || Math.abs(b.drawn_for?.bf - S.top.b) > 1) throw new Error('design_data: mezzanine base plate'); b.columns = cs.map(c => c.id); cs.forEach(c => { c.base = b.id; }); }
+    } else if (own.plans.some(p => !d.plans?.some(q => q.kind === 'floor' && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine');
   }
   const pu = d.secondary?.purlins; if (!pu || (pu.last_from_end == null && !pu.positions)) throw new Error('design_data: purlin positions');
   return d;

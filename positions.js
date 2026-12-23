@@ -35,9 +35,15 @@ function permRefused(t) {
   const p = new Proxy({}, { get: (_, k) => k === 'then' ? (a, b) => Promise.resolve(res).then(a, b) : k === 'catch' ? f => Promise.resolve(res).catch(f) : k === 'finally' ? f => Promise.resolve(res).finally(f) : () => p });
   return p;
 }
+// who sees what the store paid (the server decides: mv_price_ok), and who sees the cost of a project
+const permAnyOf = mods => !permOn() || Object.entries(S.perm.pages || {}).some(([k, v]) => mods.includes(PAGES[k]?.g) && String(v).includes('v'));
+const mvPriceOk = () => permAnyOf(['store', 'proc', 'pm', 'acc', 'pc']);
+{ const base = openProject; openProject = async function (code, tab) { const shut = !permAnyOf(['pc']); const r = await base.call(this, code, shut && tab === 'cost' ? undefined : tab); if (shut) $('.stage-tabs [data-st="cost"]')?.remove(); return r; }; }
 function permWrapWrites() {
   if (S.sb._permWrap) return; S.sb._permWrap = true; const from = S.sb.from.bind(S.sb);
   S.sb.from = function (t) { const q = from(t); if (!permOn() || !PERM_TBL.map?.[t]) return q;
+    if (t === 'movements' && !mvPriceOk()) q.select = (...x) => from('movements_safe').select(...x);   // the same rows and quantities, the price is empty
+    if (t === 'employees' && !permAnyOf(['hr']) && permCan('acc_emps')) q.select = (...x) => from('employees_pay').select(...x);   // Accounts read the pay, not the whole record
     for (const [m, acts] of [['insert', 'a'], ['upsert', 'a'], ['update', 'ep'], ['delete', 'd']]) { const f = q[m].bind(q); q[m] = (...a) => permTblCan(t, acts) ? f(...a) : permRefused(t); }
     return q; };
 }
@@ -112,4 +118,15 @@ async function pagePosTeam() {
   $$('#pt-b tr[data-pg]').forEach(tr => $$('input', tr).forEach(i => i.onchange = () => { const v = $('[data-a=v]', tr); if (i !== v && i.checked) v.checked = true; if (i === v && !v.checked) $$('input', tr).forEach(x => x.checked = false); }));
   $('#pt-ok').onclick = async () => { const o = {}; $$('#pt-b tr[data-pg]').forEach(tr => { const s = $$('input', tr).filter(i => i.checked).map(i => i.dataset.a).join(''); if (s) o[tr.dataset.pg] = s; });
     const sc = Object.fromEntries($$('#pt-b [data-sc]').map(s => [s.dataset.sc, s.value])); const { error } = await S.sb.rpc('pos_give', { p_user: p.id, p_pages: o, p_scopes: sc }); if (error) return fail(error); toast(L('تم الحفظ', 'Saved')); pagePosTeam(); };
+}
+
+// ---------- Accounts look at the pay of the employees (the server gives a read-only list: employees_pay) ----------
+PAGES.acc_emps = { t: L('رواتب الموظفين', 'Employee pay'), ico: '👤', r: () => pageAccEmps(), g: 'acc' };
+async function pageAccEmps() {
+  const { data, error } = await S.sb.from('employees_pay').select('*').order('name').limit(5000); if (error) return fail(error);
+  const type = { staff: L('إداري', 'Staff'), monthly: L('شهري', 'Monthly'), daily: L('يومي', 'Daily') };
+  $('#page').innerHTML = `<div class="page-head"><h1>👤 ${PAGES.acc_emps.t}</h1></div><p class="muted">${L('للاطلاع بس. التعديل من الموارد البشرية.', 'To look at only. HR makes the changes.')}</p><div id="ae-g"></div>`;
+  grid($('#ae-g'), { rows: data, cols: [{ key: 'emp_no', label: L('الرقم', 'No.') }, { key: 'name', label: L('الاسم', 'Name') }, { key: 'position', label: L('الوظيفة', 'Position') }, { key: 'dept', label: L('القسم', 'Department') },
+    { key: 'emp_type', label: L('النوع', 'Type'), v: e => type[e.emp_type] || e.emp_type || '' }, { key: 'basic_salary', label: L('الأساسي', 'Basic'), num: true }, { key: 'salary', label: L('الراتب', 'Salary'), num: true },
+    { key: 'day_rate', label: L('اليومية', 'Day rate'), num: true }, { key: 'hour_rate', label: L('الساعة', 'Hour rate'), num: true }, { key: 'active', label: L('نشط', 'Active'), v: e => e.active ? '✔' : '—' }] });
 }

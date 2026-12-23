@@ -85,6 +85,9 @@ async function syParts(root, ctx, j, row) {
   const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), st_shape: { job: res.id, shape }, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
   rfPoll(root, ctx, res.id);
 }
+// RAFCO-Frame can finish without these two files (its log then only says "skipped"), so the files are looked for, not the status of the run
+const SY_FILES = [['design_data', L('ملف بيانات الرسم، فمفيش رسومات كاد للتصميم ده', 'the drawing data file, so there are no CAD drawings for this design')], ['calcnote_secondary', L('حسابات الوصلات والقواعد للنوتة، فالنوتة هتفضل مسودة', 'its part of the calculation note, so the note stays a draft')]];
+const syMissing = j => SY_FILES.filter(([k]) => !(j.result?.files || []).some(f => f.kind === k)).map(x => x[1]);
 const syWrong = (row, j) => (row?.kind === 'design' && String(row.rf_applied_job) === String(j.id) ? syEditor(j.result?.sections, syGroups(row), 'final').errors : []);
 const SY_FORCE = L('قوى القواعد والوصلات من تحليل RAFCO-Frame مش من STAAD، وما اتقارنتش بردود أفعال STAAD.', 'The forces for bases and connections come from RAFCO-Frame’s own analysis, not from STAAD, and were not compared with STAAD’s reactions.');
 const SY_WRONG = L('RAFCO-Frame رجّع قطاعات مختلفة عن قطاعات STAAD النهائية، فالرسومات والنوتة واقفين', 'RAFCO-Frame came back with sections that differ from STAAD’s final ones, so the drawings and the note are on hold');
@@ -128,6 +131,9 @@ function syDepthBox(root, st) {
     if (row.decision !== 'approved' || !stClean(row.result) || !row.files?.['final.std']) return;
     add('ok', 'sy-final', `${L('موديل STAAD النهائي جاهز، وهو ملف', 'The final STAAD model is ready: the file')} <b class="ltr">final.std</b> ${L('في ملفات STAAD فوق.', 'in the STAAD files above.')}`);
     if (parts) { const w = syWrong(row, j); if (w.length) { add('err', 'sy-wrong', `<b>${SY_WRONG}</b><ul>${w.slice(0, 8).map(x => `<li>${esc(x)}</li>`).join('')}</ul>`); $('#sn-box', box)?.remove(); }
+      else if (syMissing(j).length) { const again10 = rfHas('1.0.10'), form = $('#rf-form', root), moved = ctx.ed && !!form && !!$('[data-rf]', form) && (stChanged(rfFields(form), crSeat(stFields(ctx, j))) || soMoved(root, ctx, j));
+        const x = add('wait', 'sy-parts', `<b>${L('RAFCO-Frame خلّص الحساب على قطاعات STAAD النهائية، بس ناقص منه:', 'RAFCO-Frame finished on STAAD’s final sections, but this is missing:')}</b><ul>${syMissing(j).map(t => `<li>${esc(t)}</li>`).join('')}</ul>${again10 ? '' : L('الملفات دي بتيجي من RAFCO-Frame 1.0.10 أو أحدث.', 'These files come from RAFCO-Frame 1.0.10 or later.')}${ctx.ed && again10 && !moved ? `<button class="btn sm" id="sy-re">${L('احسب الوصلات والقواعد تاني', 'Calculate connections and bases again')}</button>` : ''}`), re = $('#sy-re', x);
+        if (re) re.onclick = async () => { re.disabled = true; try { await syParts(root, ctx, await rfGet('/jobs/' + row.rf_job), row); } catch (e) { fail(e); again(); } }; }   // from the run that wrote the model, as the first time
       else add('ok', 'sy-parts', L('RAFCO-Frame حسب الوصلات والقواعد والجوايط والمدادات على قطاعات STAAD النهائية. الرسومات وجزء RAFCO-Frame في النوتة بيطلعوا من الحساب ده.', 'RAFCO-Frame calculated the connections, bases, anchors and purlins on STAAD’s final sections. The drawings and its part of the note come from this calculation.')); return; }
     const state = row.rf_applied_job ? await stFrameState(row.rf_applied_job) : ''; if (!h.isConnected) return;
     const run = () => syParts(root, ctx, j, row), form = $('#rf-form', root), changed = ctx.ed && !!form && !!$('[data-rf]', form) && (stChanged(rfFields(form), crSeat(stFields(ctx, j))) || soMoved(root, ctx, j)), ed = changed ? { errors: [] } : syEditor(j.result?.sections, syGroups(row));
