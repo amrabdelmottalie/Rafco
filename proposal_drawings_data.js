@@ -150,8 +150,8 @@ function pdDesign(job, info) {
   // RAFCO-Frame 1.0.8 has 4 equal roof panels and one cross in the height of a wall; 1.0.9 follows its STAAD model. An old result has no version of its own.
   const v = /^(\d+)\.(\d+)\.(\d+)/.exec(res.version || ''), as109 = v ? v[1] * 1e6 + v[2] * 1e3 + +v[3] >= 1000009 : !!res.design_json || nWall > 2 || nRoof !== 4;
   const panelX = as109 ? pdRoofPanels(profile, (g.ewc || []).map(pdMm)) : [0, 1, 2, 3, 4].map(i => Math.round(W * i / 4 * 10) / 10), tiers = pdWallTiers(nWall, [roof(0), roof(W)], g0, gsp, pdNum(f, 'flange_brace_every'));
-  if ((nRoof && panelX.length - 1 !== nRoof) || (nWall && !tiers)) return { why: [{ ar: 'أماكن التربيط مش راكبة على عدد الأسياخ في التصميم', en: 'the bracing positions do not match the number of rods in the design' }] };
   const roofRod = rod(sec['Roof bracing']), wallRod = rod(sec['Wall bracing']);
+  if (((roofRod || nRoof) && panelX.length - 1 !== nRoof) || ((wallRod || nWall) && !tiers)) return { why: [{ ar: 'أماكن التربيط مش راكبة على عدد الأسياخ في التصميم', en: 'the bracing positions do not match the number of rods in the design' }] };
 
   // ---- openings: u runs from grid 1 on the side walls and from the first side wall on the end walls
   const OT = { door: 'door', rollup: 'roller door', win: 'window', open: 'open' }, sized = ((s.openings || {}).items) || [];
