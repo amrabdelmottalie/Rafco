@@ -3,14 +3,19 @@
    Off until an admin turns it on (app_settings.proposal_drawings). Off = the screens work exactly as before.
    Building types the tool cannot draw yet keep the RAFCO-Frame drawings, and the screen says why. */
 'use strict';
-const PD = { on: false, flag: false, once: false, tick: 0 };
+const PD = { on: false, flag: false, once: false, tick: 0, tool: null };
 const PD_RF = /^drawings_(client|full)$/;                    // the files of RAFCO-Frame that this replaces
 const PD_SET = { client: L('نسخة العميل (من غير قطاعات)', 'Client copy (no sections)'), full: L('النسخة الكاملة بالقطاعات (داخلي)', 'Full set with sections (internal)') };
 /** the switch, and whether this user may order drawings (others keep the RAFCO-Frame drawings) */
 async function pdLoad() {
   try { const { data, error } = await S.sb.from('app_settings').select('value').eq('key', 'proposal_drawings').maybeSingle(); if (error) throw error;
     PD.flag = data?.value === true || data?.value === 'true'; PD.on = PD.flag && (await S.sb.rpc('draw_can_order')).data === true; } catch (e) { PD.on = false; }
-  return PD.on;
+  await pdTool(); return PD.on;
+}
+/** the version of the drawing program that is connected (the last one seen). It says which building types it can draw; when it cannot be read, only the types that every version draws are sent */
+async function pdTool() {
+  try { const { data, error } = await S.sb.from('draw_workers').select('version,last_seen').order('last_seen', { ascending: false, nullsFirst: false }).limit(1); if (error) throw error; PD.tool = data?.[0]?.last_seen ? data[0].version : null; } catch (e) { PD.tool = null; }
+  return PD.tool;
 }
 const pdWhy = why => (why || []).map(w => L(w.ar, w.en)).join(L('، ', ', '));
 
@@ -29,7 +34,7 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 // the design request: no drawings from RAFCO-Frame when the drawing tool will make them
 { const base = rfPostRaw; rfPostRaw = async function (p, body) {
     const o = body?.options, once = PD.once; if (p === '/jobs') PD.once = false;
-    if (p !== '/jobs' || !pdHere($('.rf')?._ctx) || once || !o?.drawings || RF75_ONCE || pdUnsupported(body.fields, o).length) return base(p, body);
+    if (p !== '/jobs' || !pdHere($('.rf')?._ctx) || once || !o?.drawings || RF75_ONCE || pdUnsupported(body.fields, o, false, PD.tool).length) return base(p, body);
     const out = await base(p, { ...body, options: { ...o, drawings: false } }), ctx = $('.rf')?._ctx;
     if (out.ok && out.j?.id && ctx) rf75Save(ctx, { pd_job: out.j.id });      // drawings were asked for with this design
     return out; }; }
@@ -62,7 +67,7 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
-  const info = { design: !!ctx.design, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+  const info = { design: !!ctx.design, tool: PD.tool, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
       project: { job_no: r.pcode || r.job_no, name: r.project_name, building: e.building, client: client.name || r.client_name } };
   try {
     const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (own.check) return { design: true, file: async () => {      // shared columns: only the file has the whole frame, so there is nothing to fall back on
