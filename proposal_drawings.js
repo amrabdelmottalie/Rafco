@@ -65,7 +65,10 @@ function pdConvert(ctx, j, R) {
   const info = { design: !!ctx.design, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
       project: { job_no: r.pcode || r.job_no, name: r.project_name, building: e.building, client: client.name || r.client_name } };
   try {
-    const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (!own.design || !file) return own;
+    const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (own.check) return { design: true, file: async () => {      // shared columns: only the file has the whole frame, so there is nothing to fall back on
+      const d = pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), null, info); if (!own.check(d)) throw new Error(L('ملف بيانات الرسم مش مطابق لنتيجة التصميم', 'The drawing data file does not match the result of the design'));
+      d.issues = [...(d.issues || []), ...own.issues.filter(i => !(d.issues || []).some(q => q.text === i.text))]; return d; } };
+    if (!own.design || !file) return own;
     // read only when the drawings are ordered; if it cannot be read, our own reading of the result is used
     return { design: own.design, file: async () => { try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), own.design, info); } catch (x) { console.warn('design_data', x); return own.design; } } };
   } catch (x) { console.error('proposal drawings', x); return { why: [{ ar: 'بيانات التصميم مش كاملة (' + x.message + ')', en: 'the design data is not complete (' + x.message + ')' }] }; }

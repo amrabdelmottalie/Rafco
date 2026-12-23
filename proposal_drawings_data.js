@@ -25,13 +25,21 @@ function pdCanopyOnly(v) {
   return Array.isArray(rows) && rows.every(x => /^(canopy|canopies|مظلة|كانوبي)$/i.test(pdText(x?.type)));
 }
 
+const PD_APART = { ar: 'مباني جنب بعض بأعمدة منفصلة (الحيطة اللي بينهم مش موصوفة في بيانات الرسم)', en: 'buildings side by side with their own columns (the drawing data does not describe the wall between them)' };
 const PD_HOT = { ar: 'قطاعات Hot rolled (نسخة العميل بترسم العمدان مسلوبة، وهي مستقيمة)', en: 'hot rolled frame members (the client set draws tapered columns, and these are straight)' };
 /** what the drawing tool cannot take, seen from the form alone: { ar, en } per reason. design = drawings of the Design section, which have no client set */
 function pdUnsupported(fields, options, design) {
   const f = fields || {}, o = options || {}, out = [], no = (ar, en) => out.push({ ar, en });
   if (o.free) no('موديل حر', 'free model');
   if (o.mezz) no('ميزانين كمبنى لوحده', 'mezzanine as its own building');
-  if ((o.buildings || []).length) no('أكتر من مبنى في نفس التصميم', 'several buildings in one design');
+  if ((o.buildings || []).length) {
+    if (design) no('أكتر من مبنى في نفس التصميم', 'several buildings in one design');
+    else if (o.shared_columns === false) out.push(PD_APART);
+    for (const b of o.buildings) out.push(...pdUnsupported({ ...f, ...b }, null, design).filter(w => !out.some(q => q.en === w.en)));
+    if ([f, ...o.buildings].some(b => pdYes({ ...f, ...b }.crane))) no('كرين مع أعمدة مشتركة بين المباني', 'a crane with shared columns between buildings');
+    if ([f, ...o.buildings].some(b => pdText({ ...f, ...b }.mezzanine))) no('ميزانين مع أعمدة مشتركة بين المباني', 'a mezzanine with shared columns between buildings');
+    if ([f, ...o.buildings].some(b => pdText({ ...f, ...b }.attachments))) no('كانوبي مع أعمدة مشتركة بين المباني', 'a canopy with shared columns between buildings');
+  }
   if (o.optimize || o.alternatives) no('تشغيلة مقارنة بدائل', 'a comparison run');
   if (!pdCanopyOnly(f.attachments)) no('إضافات على الحيطان غير الكانوبي (باراپت / فاشيا / لين تو)', 'wall attachments other than a canopy (parapet / fascia / lean-to)');
   if (pdText(f.jack_cols)) no('عمود داخلي متشال (Jack)', 'removed interior column (jack)');
@@ -111,6 +119,7 @@ const pdFrom = (v, min) => { const n = String(v || '').split('.').map(x => parse
 function pdDesign(job, info) {
   const res = (job && job.result) || {}, s = res.summary || {}, g = s.geometry || {}, S = res.sections, f = { ...(info.fields || {}), ...(job.fields || {}) };
   const why = pdUnsupported(f, job.options, info.design), no = (ar, en) => why.push({ ar, en });
+  if (!info.design && Number(s.n_buildings) > 1) { const c = pdShared(job, info); return c.why ? { why: [...why, ...c.why].filter((w, i, a) => a.findIndex(x => x.en === w.en) === i) } : why.length ? { why } : c; }
   if ((res.buildings || []).length > 1 || Number(s.n_buildings) > 1) { no('أكتر من مبنى في نفس التصميم', 'several buildings in one design'); return { why }; }
   if (!S || !S.frames || !S.frames.interior || !S.frames.end || !(g.bays || []).length) { no('التصميم مفيهوش القطاعات النهائية (محتاج RAFCO-Frame 1.0.8 أو أحدث)', 'the design has no final sections (needs RAFCO-Frame 1.0.8 or later)'); return { why }; }
   const kinds = Object.keys(S.frames), mz = (s.mezzanine || {}).items || [], att = [].concat(s.attachments?.items || (Array.isArray(s.attachments) ? s.attachments : [])), can = att.filter(a => a.type === 'canopy'), odd = kinds.filter(k => !['interior', 'end', 'interior_e'].includes(k) && !((mz.length || att.length) && /^att\d+$/.test(k)));      // att: the frames that carry the floor or a canopy
@@ -239,6 +248,20 @@ function pdDesign(job, info) {
   let hot = false; for (const F of frames) { const n = pdHotNames(S.frames[F.kind_]); delete F.kind_; if (n) { hot = true; F.title += ` (${n})`; } }
   if (hot) pdHotGrade(design.materials, pdText(f.hr_grade) || 'A36');
   return { design };
+}
+
+/** Buildings with shared columns are one frame of several spans. The result has no final sections for it, only the drawing data file of RAFCO-Frame (1.0.10 and later), so the drawings come from that file alone.
+    Returns { why } or { check }: check(design) says whether the file is the design of this result. */
+function pdShared(job, info) {
+  const res = job.result, B = res.buildings || [], b = B[0] || {}, g = b.geometry || {}, no = (ar, en) => ({ why: [{ ar, en }] }), files = (res.files || []).filter(f => f.kind === 'design_data'), lines = parseInt(((b.quantities || []).find(q => String(q.item).startsWith('Roof purlins')) || {}).qty, 10);
+  if (!res.shared_columns) return { why: [PD_APART] };
+  if (B.length !== 1 || (b.zone?.buildings || []).length !== Number(res.summary.n_buildings)) return no('مباني بأعمدة مشتركة على جزء من الطول بس', 'buildings that share columns on a part of the length only');
+  if (files.length !== 1) return no('مباني بأعمدة مشتركة من غير ملف بيانات الرسم (بييجي من RAFCO-Frame 1.0.10)', 'buildings with shared columns and no drawing data file (it comes from RAFCO-Frame 1.0.10)');
+  const parts = [[b.jack, 'jack'], [b.mezzanine, 'mezzanine'], [b.attachments, 'attachments'], [g.crane, 'crane']].filter(x => x[0]).map(x => x[1]); if (b.wall_bracing?.system && b.wall_bracing.system !== 'x') parts.push('portal wall bracing');
+  if (parts.length) return no(`مباني بأعمدة مشتركة ومعاها ${parts.join(' + ')}`, `buildings with shared columns and ${parts.join(' + ')}`);
+  if ((b.member_choice || []).some(m => m.type === 'hot') || (b.quantities || []).some(q => /hot rolled/i.test(q.section))) return { why: [PD_HOT] };
+  return { check: d => { const G = d.geometry || {}, near = (x, y) => Math.abs(x - y) < 2, F = d.frames.find(f => f.rafters.length), n = (G.long_grids || []).length;
+    return near(G.width, g.span * 1000) && near(G.length, g.bays.reduce((x, y) => x + Number(y), 0) * 1000) && near(G.eave, g.eave * 1000) && n === g.bays.length + 1 && d.frames.reduce((k, f) => k + f.grids.length, 0) === n && F.columns.length === (b.spans || []).reduce((k, q) => k + 1 + (q.cols || []).length, 1) && d.secondary?.purlins?.lines === lines && pdRafterL(F).reduce((k, L) => k + pdToolLines(L, d.secondary.purlins).length, 0) === lines; }, issues: pdIssues({ ...b, warnings: res.summary.warnings }) };
 }
 
 /** every sheet prints the grade of the built up members as the grade of all members, so the hot rolled grade stands beside it */
