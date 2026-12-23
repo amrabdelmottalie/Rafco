@@ -84,7 +84,7 @@ async function rfPoll(root, ctx, id) {
   for (;;) {
     if (!document.body.contains(root)) return;
     let j; try { j = await rfGet('/jobs/' + id); } catch (e) { run.innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; if (go) go.disabled = false; return; }
-    run.innerHTML = `<div class="ai-box"><b>${j.status === 'running' || j.status === 'queued' ? '⏳ ' + L('بيصمّم… (التصميم بياخد دقيقة أو اتنين، والرسومات والكالكوليشن نوت دقيقة كمان)', 'Designing… (design takes a minute or two, drawings and the calc note another minute)') : j.status === 'error' ? '⚠ ' + esc(j.error) : '✓ ' + L('خلص', 'Done')}</b>
+    run.innerHTML = `<div class="ai-box"><b>${j.status === 'queued' ? '⏳ ' + L('الطلب مستني دوره، والتصميم لسه ما بدأش', 'Waiting for its turn, the design has not started yet') : j.status === 'running' ? '⏳ ' + L('بيصمّم… (التصميم بياخد دقيقة أو اتنين، والرسومات والكالكوليشن نوت دقيقة كمان)', 'Designing… (design takes a minute or two, drawings and the calc note another minute)') : j.status === 'error' ? '⚠ ' + esc(j.error) : '✓ ' + L('خلص', 'Done')}</b>
       <pre class="ltr" style="max-height:160px;overflow:auto;font-size:11px;margin:6px 0 0">${esc((j.log || []).slice(-12).join('\n'))}</pre></div>`;
     if (j.status === 'done') { if (go) go.disabled = false; run.innerHTML = ''; return rfResult(root, ctx, j); }
     if (j.status === 'error') { if (go) go.disabled = false; return; }
