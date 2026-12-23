@@ -189,7 +189,7 @@ async function stPanel(box, root, ctx, j) {
   if (row?.status === 'running' && Date.now() - new Date(row.updated_at).getTime() > 10 * 60000) { const { data: n } = await S.sb.rpc('st_release_stuck'); if (n) return stPanel(box, root, ctx, j); }
   const sent = row?.rf_applied_job && String(row.rf_job) === String(j.id) ? await stFrameState(row.rf_applied_job) : ''; if (!document.body.contains(box)) return;
   const live = row && ['queued', 'running'].includes(row.status), mine = row && String(row.rf_job) === String(j.id), applied = row && String(row.rf_applied_job) === String(j.id);
-  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), stFields(ctx, j)), old = row && !live && (!mine || changed);
+  const form = $('#rf-form', root), changed = can && !!form && !!$('[data-rf]', form) && stChanged(rfFields(form), crSeat(stFields(ctx, j))), old = row && !live && (!mine || changed);
   const r = row?.result, clean = stClean(r), closed = mine && row.status === 'done' && clean && row.decision === 'approved' && !(row.accepted || []).length;
   const waits = mine && !changed && !r?.demo && row.status === 'done' && row.decision === 'pending' && r?.status === 'ok' && ((r.proposals || []).length > 0 || clean), decide = waits && ap.me;
   const redo = mine && row.kind === 'verify' && ['error', 'cancelled'].includes(row.status);   // the final check did not run: send it again as a final check
