@@ -107,7 +107,7 @@ const st3ChTxt = c => { const d = ST3_CH[c?.type]; if (!d) return ''; return esc
 function st3Where(M, n, rf) { if (String(n.rf_job) === String(rf)) return (n.members || []).filter(id => M.E.has(id)); const o = new Set(); for (const [gl, g, a, b] of n.spots || []) for (const [id, x] of M.map) if (x.gl === gl && x.group === g && (x.x0 + x.x1) / 2 > a - .01 && (x.x0 + x.x1) / 2 < b + .01) o.add(id); return [...o]; }
 
 // ---------- the review window ----------
-function st3Open({ std, result, title, warn, notes }) {      // notes: {model, rf, ap, tab, changed}
+function st3Open({ std, result, title, warn, notes, verdict }) {      // notes: {model, rf, ap, tab, changed}
   const M = st3Read(std), R = result, X = st3Join(M, R), E = [...M.E.values()], ratio = id => X.by.get(id)?.ratio ?? X.br.get(id)?.ratio, gls = [...new Set([...M.map.values()].map(g => g.gl))].sort((a, b) => a - b);
   const lim = id => (X.by.has(id) ? X.limit : 1), cls = id => { const r = ratio(id); return r == null ? 'none' : r > lim(id) ? 'over' : r >= .8 ? 'high' : r >= .5 ? 'mid' : 'low'; };
   // frame of a member: from the RAFCO-Frame map, or the nearest frame for end wall columns
@@ -120,7 +120,7 @@ function st3Open({ std, result, title, warn, notes }) {      // notes: {model, r
     .st3{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px}.st3 canvas{width:100%;height:min(62vh,640px);display:block;background:#f7f9fc;border:1px solid #d9dfe8;border-radius:8px;touch-action:none;cursor:grab}
     .st3-side{max-height:min(62vh,640px);overflow:auto}.st3-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}.st3-key{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px;font-size:12px}.st3-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline-end:4px}
     .st3-bar select,.st3-bar input{width:auto}.st3-side td{padding:4px 6px;vertical-align:top}#modals .modal.st3-m{width:min(1240px,96vw);max-width:96vw}@media(max-width:820px){.st3{grid-template-columns:minmax(0,1fr)}.st3 canvas{height:46vh}.st3-side{max-height:none}}</style>
-    ${R?.demo ? `<div class="msg wait">${L('بيانات تجريبية، مش لتصميم حقيقي.', 'Sample data, not for a real design.')}</div>` : ''}${warn ? `<div class="msg wait">${esc(warn)}</div>` : ''}
+    ${R?.demo ? `<div class="msg wait">${L('بيانات تجريبية، مش لتصميم حقيقي.', 'Sample data, not for a real design.')}</div>` : ''}${warn ? `<div class="msg wait">${esc(warn)}</div>` : ''}${verdict || ''}
     ${!R ? `<div class="msg wait">${L('الموديل ده لسه ما اتفحصش على STAAD، فمفيش نسب.', 'STAAD has not checked this model yet, so there are no ratios.')}</div>` : ''}
     ${X.bad ? `<div class="msg err">${esc(X.bad)} ${L('عضو قطاعه في النتيجة مختلف عن الملف، فنسبته مش معروضة. ابعت التصميم للفحص تاني.', 'members have a different section in the result than in the file, so their ratio is not shown. Send the design to be checked again.')}</div>` : ''}
     ${M.skipped.length ? `<div class="msg err">${L('سطور قطاعات ما اتقرتش', 'Section lines that could not be read')}: ${esc(M.skipped.length)}</div>` : ''}
@@ -222,7 +222,9 @@ function st3Open({ std, result, title, warn, notes }) {      // notes: {model, r
       ${onMember(e.id)}<table>${e.t ? row(L('فلانشة خارجية', 'Outer flange'), ltr(`${st3n(e.t.b1, 0)}×${st3n(e.t.t1, 1)} mm`)) + row(L('ويب', 'Web'), ltr(`${st3n(e.t.tw, 1)} mm`)) + row(L('فلانشة داخلية', 'Inner flange'), ltr(`${st3n(e.t.b2, 0)}×${st3n(e.t.t2, 1)} mm`)) + row(L('العمق الكلي', 'Full depth'), ltr(st3Dep(e) + ' mm')) : row(L('القطاع', 'Section'), ltr(st3Sec(e)))}
       ${row(L('الطول', 'Length'), ltr(st3n(e.L) + ' m'))}${g ? row(L('المكان على القطعة', 'Place along the part'), ltr(`${g.x0}–${g.x1} m`)) : ''}${row(L('الوزن', 'Weight'), ltr(st3n(e.kg, 0) + ' kg'))}
       ${r ? row(L('المعادلة الحاكمة', 'Governing clause'), ltr(r.clause || '—')) + row(L('الحالة الحاكمة', 'Governing case'), ltr(`${r.load} — ${r.combo || ''}`)) + (r.ratio_frame != null ? row(L('نسبة RAFCO-Frame', 'RAFCO-Frame ratio'), ltr(st3n(r.ratio_frame))) : '') : ''}
-      ${b ? row(L('القوة / المقاومة', 'Force / capacity'), ltr(`${st3n(b.demand, 1)} / ${st3n(b.capacity, 1)} kN`)) + row(L('الحالة الحاكمة', 'Governing case'), ltr(b.load)) + (b.brace_every ? row(L('محتاج تثبيت كل', 'Needs a brace every'), ltr(b.brace_every + ' m')) : '') : ''}
+      ${b ? row(L('القوة / المقاومة', 'Force / capacity'), ltr(`${st3n(b.demand, 1)} / ${st3n(b.capacity, 1)} kN`)) + row(L('الحالة الحاكمة', 'Governing case'), ltr(b.load)) + (b.length_used != null ? row(L('الطول المستخدم في الحساب', 'Length used in the check'), ltr(b.length_used + ' m')) : '')
+        + (b.capacity_full_length != null ? row(L('المقاومة على الطول الكامل', 'Capacity at the full length'), ltr(`${st3n(b.capacity_full_length, 1)} kN (${st3n(b.ratio_full_length)})`)) : '')
+        + (b.length_used != null ? row(L('مثبّت بـ', 'Held by'), b.held_by ? esc(b.held_by) : b.unconfirmed?.includes('support') ? `<span class="pill ret">${L('مش مؤكد', 'Not confirmed')}</span>` : L('مش محتاج، ناجح على طوله الكامل', 'Not needed, it passes at its full length')) + row(L('اسم القطاع', 'Section name'), b.unconfirmed?.includes('section') ? `<span class="pill ret">${L('مش مكتوب، فحص ناقص', 'Not given, check incomplete')}</span>` : esc(b.section || '—')) + (b.unconfirmed?.includes('bending') ? row(L('الانحناء', 'Bending'), `<span class="pill ret">${L('ما اتفحصش، النسبة للقوة المحورية بس', 'Not checked, the ratio is for axial force only')}</span>`) : '') : '') + (b.brace_every ? row(L('محتاج تثبيت كل', 'Needs a brace every'), ltr(b.brace_every + ' m')) : '') : ''}
       ${p ? row(L('قطاع مقترح', 'Proposed section'), `${stRow(p.new)}<br>${ltr(`${st3n(p.ratio_before)} → ${st3n(p.ratio_after)}`)}${p.verified ? '' : ` <span class="pill ret">${L('STAAD ما أكدهاش', 'Not confirmed by STAAD')}</span>`}`) : ''}</table>
       ${P.size ? `<h4 style="margin-top:12px">${L('بارامترز التصميم', 'Design parameters')}</h4><table>${[...P].map(([n, v]) => `<tr><td><b>${ltr(n)}</b></td><td>${ltr(st3Val(n, v))}<div class="muted" style="font-size:11px">${esc((ST3_PAR[n] || ['', ''])[1])}</div></td></tr>`).join('')}</table>${def.length ? `<div class="muted" style="font-size:12px;margin-top:6px">${L('مش مكتوبة في الملف، فـ STAAD بياخد طول العضو للأطوال و1.0 للمعاملات', 'Not in the file, so STAAD uses the member length for lengths and 1.0 for factors')}: ${ltr(def.join(', '))}</div>` : ''}` : `<div class="muted" style="margin-top:8px">${L('STAAD ما بيفحصش العضو ده بالكود.', 'STAAD does not check this member to the code.')}</div>`}${noteForm([e])}`; wireForm(info, [e]); $$('[data-ng]', info).forEach(a => a.onclick = x => { x.preventDefault(); tab('n'); }); small();
   }
@@ -263,12 +265,15 @@ function st3Open({ std, result, title, warn, notes }) {      // notes: {model, r
   show(null); draw(); if (notes) loadNotes().then(() => { if (notes.tab) tab(notes.tab); }).catch(fail); return { M, X, V, el, near, draw, show, pickMany, tab, close: m.close };
 }
 
+// the verdict stays above every tab, so that a list where all is OK (deflection, for example) is not read as "the building passes"
+const st3Verdict = r => { const v = stVerdict(r); if (v === 'passed') return ''; const why = stOpen(r).map(c => ST_CODE[c] || String(c)).join(L('، ', ', '));
+  return `<div class="msg ${v === 'failed' ? 'err' : 'wait'}" id="st3-verdict"><b>${v === 'open' || !stTold(r) ? L('مش مؤكد إن المبنى ناجح', 'It is not proven that the building passes') : L('المبنى لسه مش ناجح في فحص STAAD', 'The building does not pass the STAAD check yet')}</b>${why ? `: ${esc(why)}` : ''}</div>`; };
 // the model of a finished check, exactly as STAAD read it; result.json has every member, st_jobs.result only the summary
 async function st3Checked(row, title, warn, notes) {
   const get = async n => { if (!row.files?.[n]) throw new Error(`${L('المحطة ما رفعتش الملف', 'The station did not upload')} ${n}`); const { data, error } = await ST_FILES().download(row.files[n]); if (error) throw error; return data.text(); };
   const [std, js] = await Promise.all([get('corrected.std'), get('result.json')]), R = JSON.parse(js), a = R.summary || {}, b = row.result?.summary || {};
   if (a.checked !== b.checked || a.over_limit !== b.over_limit || a.max_ratio !== b.max_ratio) throw new Error(L('ملف النتيجة مختلف عن النتيجة المسجلة، فما اتعرضش', 'The result file differs from the recorded result, so it is not shown'));
-  return st3Open({ std, result: { ...R, demo: row.result?.demo }, title, warn, notes });
+  return st3Open({ std, result: { ...R, demo: row.result?.demo }, title, warn, notes, verdict: st3Verdict(row.result) });
 }
 // the model of the current design before any check
 async function st3Design(j, title, notes) { const f = stModels(j)[0], b = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name); return st3Open({ std: await b.text(), result: null, title, notes }); }
