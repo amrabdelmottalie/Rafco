@@ -259,13 +259,13 @@ async function editPerson(e, type) {
     if (remotePay(row) && !row.remote_mode) return bad('e-rm', L('اختار تعويض العمل عن بُعد بيتصرف إزاي', 'Choose how the remote compensation is paid'));
     if (oe === 'yes' && row.ot_method !== 'law' && !(row.ot_rate > 0)) return bad('e-or', L('اكتب سعر العمل الإضافي', 'Enter the overtime rate'));
     if (row.drives && (!row.licence_no || !row.licence_expiry)) return bad('e-ln', L('اكتب رقم الرخصة وتاريخ انتهائها', 'Enter the licence number and expiry'));
-    if (!e) row.active = true; const btn = $('#e-ok', m.el); btn.disabled = true;
+    if (!e) row.active = true;
     try { const { data, error } = e ? await S.sb.from('employees').update(row).eq('id', e.id).select().single() : await S.sb.from('employees').insert(row).select().single(); if (error) throw error;
       e = data; let hasDoc = false; S._empDepts = null; S._pplAll = null;
       for (const x of $$('[data-up]', m.el)) { const fs = [...x.files]; if (!fs.length) continue; await attachFiles('HR', 'hr', fs, { job_id: data.id, kind: x.dataset.up }); x.value = ''; if (['contract', 'offer'].includes(x.dataset.up)) hasDoc = true; }
       m.close(); toast(L('تم الحفظ', 'Saved'));
       if (type === 'staff' && hasDoc) await readHrContract(data); go(S.page);
-    } catch (x) { btn.disabled = false; fail(x); } };
+    } catch (x) { fail(x); } };
   if ($('#e-ai', m.el)) $('#e-ai', m.el).onclick = async () => { m.close(); await readHrContract(e); go(S.page); };
   if ($('#e-term', m.el)) $('#e-term', m.el).onclick = () => { m.close(); terminatePerson(e); };
   if ($('#e-back', m.el)) $('#e-back', m.el).onclick = async () => { await S.sb.from('employees').update({ active: true, terminated_at: null, term_kind: null, term_reason: null }).eq('id', e.id); m.close(); S._pplAll = null; go(S.page); };
