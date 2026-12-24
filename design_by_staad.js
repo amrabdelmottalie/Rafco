@@ -95,7 +95,7 @@ const SY_WRONG = L('RAFCO-Frame رجّع قطاعات مختلفة عن قطاع
 
 // ---------- how far STAAD may change the depths. Empty = up to the approved plate limits ----------
 const SY_DEPTH = [250, 2000], SY_LIM = [['col', L('عمق الأعمدة', 'Column depth')], ['raf', L('عمق الرافتر', 'Rafter depth')]];
-const syGeo = ctx => { const g = ctx.est().inputs?._rframe?.geo; return g && typeof g === 'object' && Object.keys(g).length ? { geometry: structuredClone(g) } : {}; };
+const syGeo = ctx => { const { geo, end_wall: w } = ctx.est().inputs?._rframe || {}, g = { ...(geo && typeof geo === 'object' ? structuredClone(geo) : {}), ...(w?.answer ? { end_wall: { answer: w.answer, by: w.by || '', at: w.at || '' } } : {}) }; return Object.keys(g).length ? { geometry: g } : {}; };
 const syDepth = ctx => ctx.est().inputs?._rframe?.st_depth || {};
 function syDepthOpt(ctx) { const d = syDepth(ctx), o = {}, n = v => (String(v ?? '').trim() === '' ? null : Number(v)); if (d.keep) return { depth: { change: false } };
   for (const [k] of SY_LIM) if (n(d[k + '_min']) != null || n(d[k + '_max']) != null) o[k === 'col' ? 'column' : 'rafter'] = [n(d[k + '_min']), n(d[k + '_max'])];
