@@ -924,3 +924,13 @@ tr.att-abs td{opacity:.6}
 .rf102-kpis { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .rf102-k { border: 1px solid var(--line, #e5e7eb); border-radius: 8px; padding: 6px 10px; min-width: 130px; }
 .rf102-k b { font-size: 1.15em; } .rf102-k.pos b { color: #047857; } .rf102-k.neg b { color: #b91c1c; }
+/* suggestions box: the chat inside an entry */
+.fb-body{white-space:pre-wrap;word-break:break-word;font-size:15px;max-height:45vh;overflow:auto}
+.fb-pic{display:block;max-width:100%;max-height:320px;border:1px solid #d0d5dd;border-radius:8px;cursor:zoom-in}
+.fb-chat{display:flex;flex-direction:column;gap:8px;max-height:45vh;overflow:auto;padding:10px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px}
+.fb-m{align-self:flex-start;max-width:85%;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:6px 10px}
+.fb-m.me{align-self:flex-end;background:#ecfdf5;border-color:#a7f3d0}
+.fb-mh{font-size:12px;color:#64748b;margin-bottom:2px}.fb-mt{white-space:pre-wrap;word-break:break-word}
+.fb-say{display:flex;gap:8px;align-items:flex-end;margin-top:8px;flex-wrap:wrap}.fb-say textarea{flex:1;min-width:200px}
+#fb-fab.has-new{opacity:1;overflow:visible}
+#fb-n{position:absolute;top:-6px;inset-inline-start:-6px;min-width:20px;height:20px;line-height:20px;padding:0 5px;border-radius:10px;background:#1d4ed8;color:#fff;font-size:12px;text-align:center}

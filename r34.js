@@ -573,42 +573,82 @@ async function fbOpen() {
     try { const { data, error } = await S.sb.from('feedback').insert({ kind, body, page, page_title: title, app_ver: fbVer() || null, platform: window.desktop ? 'desktop' : (/Mobi/i.test(navigator.userAgent) ? 'mobile-web' : 'web'), errors: FB.errs.slice(-5),
         user_id: S.user.id, user_name: ME().full_name || ME().email, role: ME().role, dept: ME().dept || null }).select().single(); if (error) throw error;
       if (shot && $('#fb-use', m.el).checked) { const path = `${S.user.id}/${data.id}.${/png/.test(shot.type) ? 'png' : 'jpg'}`;
-        const { error: e2 } = await S.sb.storage.from('feedback').upload(path, shot, { upsert: true, contentType: shot.type || 'image/jpeg' }); if (!e2) await S.sb.from('feedback').update({ shot_path: path }).eq('id', data.id).then(() => {}, () => {}); }
-      await notify('ceo', `🛠 ${kind === 'problem' ? L('مشكلة', 'Problem') : L('اقتراح', 'Suggestion')} ${L('من', 'from')} ${ME().full_name || ''}: ${body.slice(0, 80)}`, { kind: 'fb', ref: data.id });
+        const { error: e2 } = await S.sb.storage.from('feedback').upload(path, shot, { upsert: true, contentType: shot.type || 'image/jpeg' }); if (!e2) await S.sb.rpc('fb_set_shot', { p_id: data.id, p_path: path }).then(() => {}, () => {}); }   // the writer has no right to change an entry directly
+      await notify('ceo', `🛠 ${kind === 'problem' ? L('مشكلة', 'Problem') : L('اقتراح', 'Suggestion')} ${L('من', 'from')} ${ME().full_name || ''} #${data.id}`, { kind: 'fb', ref: data.id });
       m.close(); toast(L('وصلت ✔ — شكراً، هتلاقي ردنا هنا', 'Sent ✔ — thank you, the answer shows here'));
     } catch (e) { fail(e); b.disabled = false; } };
-  const { data: mine } = await S.sb.from('feedback').select('*').eq('user_id', S.user.id).order('id', { ascending: false }).limit(20);
-  $('#fb-mine', m.el).innerHTML = (mine || []).length ? (mine || []).map(f => `<div class="fb-row"><span class="pill ${FB_ST[f.status || 'new'][0]}">${FB_ST[f.status || 'new'][1]}</span> <b>${f.kind === 'problem' ? '🐞' : '💡'}</b> ${esc(f.body.slice(0, 140))} <span class="muted num">${esc(String(f.created_at).slice(0, 10))}</span>${f.ceo_note ? `<div class="msg wait">💬 ${esc(f.ceo_note)}</div>` : ''}</div>`).join('') : `<div class="muted">${L('لسه ما بعتش حاجة', 'Nothing yet')}</div>`;
+  const { data: mine } = await S.sb.from('feedback').select('*').eq('user_id', S.user.id).order('id', { ascending: false }).limit(50); const un = await fbUnread(mine || []).catch(() => ({}));
+  $('#fb-mine', m.el).innerHTML = (mine || []).length ? (mine || []).map(f => `<div class="fb-row" data-fm="${f.id}" style="cursor:pointer"><span class="pill ${FB_ST[f.status || 'new'][0]}">${FB_ST[f.status || 'new'][1]}</span> <b>${f.kind === 'problem' ? '🐞' : '💡'}</b> ${esc(f.body.slice(0, 140))} <span class="muted num">${esc(String(f.created_at).slice(0, 10))}</span>${fbNew(un[f.id])} <span class="link">${L('افتح الشات', 'Open the chat')}</span>${f.ceo_note ? `<div class="msg wait">💬 ${esc(f.ceo_note)}</div>` : ''}</div>`).join('') : `<div class="muted">${L('لسه ما بعتش حاجة', 'Nothing yet')}</div>`;
+  $$('[data-fm]', m.el).forEach(d => d.onclick = () => { m.close(); fbOpenOne(mine.find(f => f.id === Number(d.dataset.fm))); });
 }
 PAGES.feedback = { t: 'ساعدنا نتحسّن', ico: '🛠', g: 'admin', admin: true, r: async () => pageFeedback() };
 async function pageFeedback(st = '') {
   const { data: on } = await S.sb.from('app_settings').select('value').eq('key', 'feedback_on').maybeSingle(); const isOn = on?.value === true || on?.value === 'true';
-  let q = S.sb.from('feedback').select('*').order('id', { ascending: false }); if (st) q = q.eq('status', st);
-  const rows = (await q).data || [];
+  const { data: all, error } = await S.sb.from('feedback').select('*').order('id', { ascending: false }); if (error) return fail(error);
+  const un = await fbUnread(all).catch(() => ({})), rows = all.filter(r => !st || (st === 'unread' ? un[r.id] : r.status === st));
   $('#page').innerHTML = `<div class="page-head"><h1>🛠 ${L('ساعدنا نتحسّن', 'Help us improve')}</h1><div class="grow"></div>
       <label class="chk" style="font-size:15px"><input type="checkbox" id="fb-on" ${isOn ? 'checked' : ''}> ${L('الزرار ظاهر لكل الموظفين', 'The button is visible to everyone')}</label></div>
     <div class="msg ${isOn ? 'in' : 'wait'}">${isOn ? L('مفتوح — كل الموظفين شايفين زرار "🛠 ساعدنا نتحسّن"', 'On — everyone sees the "🛠 Help us improve" button') : L('مقفول — محدش شايف الزرار. افتحه بعد السيمينار.', 'Off — nobody sees the button. Turn it on after the seminar.')}</div>
-    <div class="chips">${[['', L('الكل', 'All')], ...Object.entries(FB_ST).map(([k, v]) => [k, v[1]])].map(([k, t]) => `<span class="chip ${k === st ? 'on' : ''}" data-fs="${k}">${t} ${k ? `(${rows.filter(r => r.status === k).length})` : ''}</span>`).join('')}</div>
+    <div class="chips">${[['', L('الكل', 'All')], ['unread', '💬 ' + L('رسايل مقرتهاش', 'Unread messages')], ...Object.entries(FB_ST).map(([k, v]) => [k, v[1]])].map(([k, t]) => `<span class="chip ${k === st ? 'on' : ''}" data-fs="${k}">${t} ${k ? `(${all.filter(r => k === 'unread' ? un[r.id] : r.status === k).length})` : ''}</span>`).join('')}</div>
     <div id="fb-g"></div>`;
   $('#fb-on').onchange = async e => { const { error } = await S.sb.from('app_settings').upsert({ key: 'feedback_on', value: e.target.checked, updated_at: new Date().toISOString() }); if (error) return fail(error); FB.on = e.target.checked; fbButton(); pageFeedback(st); };
   $$('[data-fs]').forEach(c => c.onclick = () => pageFeedback(c.dataset.fs));
   grid($('#fb-g'), { rows, footer: false, onRow: r => fbOpenOne(r, () => pageFeedback(st)), cols: [{ key: 'id', label: '#', num: true }, { key: 'created_at', label: L('التاريخ', 'Date'), f: r => `<span class="num">${esc(String(r.created_at).slice(0, 16).replace('T', ' '))}</span>` },
     { key: 'kind', label: L('النوع', 'Type'), f: r => r.kind === 'problem' ? '🐞 ' + L('مشكلة', 'Problem') : '💡 ' + L('اقتراح', 'Suggestion') }, { key: 'user_name', label: L('من', 'From') }, { key: 'role', label: L('الدور', 'Role'), f: r => esc(ROLE_AR?.[r.role] || r.role || '') },
-    { key: 'page_title', label: L('الصفحة', 'Page') }, { key: 'body', label: L('الكلام', 'Text'), f: r => esc(String(r.body).slice(0, 120)) }, { key: 'shot_path', label: '📷', f: r => r.shot_path ? '📷' : '' },
+    { key: 'page_title', label: L('الصفحة', 'Page') }, { key: 'body', label: L('الكلام', 'Text'), f: r => esc(String(r.body).slice(0, 120)) + fbNew(un[r.id]) }, { key: 'shot_path', label: '📷', f: r => r.shot_path ? '📷' : '' },
     { key: 'status', label: L('الحالة', 'Status'), f: r => `<span class="pill ${FB_ST[r.status || 'new'][0]}">${FB_ST[r.status || 'new'][1]}</span>` }] });
 }
+// the picture of an entry; older ones were uploaded without being linked, so look for the file by the number of the entry
+async function fbPic(path) { if (!path) return ''; const { data } = await S.sb.storage.from('feedback').download(path).then(x => x, () => ({})); return data ? URL.createObjectURL(data) : ''; }
+async function fbShotUrl(r) { if (r.shot_path) return fbPic(r.shot_path);
+  try { const { data } = await S.sb.storage.from('feedback').list(r.user_id, { search: r.id + '.' }); const f = (data || []).find(x => new RegExp(`^${r.id}\\.(png|jpg)$`).test(x.name)); return f ? fbPic(`${r.user_id}/${f.name}`) : ''; } catch (e) { return ''; } }
+// messages the other side wrote and this user has not opened: { entry: count }
+async function fbUnread(rows) { const by = {}; if (!rows.length) return by;
+  const { data } = await S.sb.from('feedback_msgs').select('id,fb_id,from_ceo').in('fb_id', rows.map(r => r.id)).order('id', { ascending: false }).limit(1000);
+  (data || []).forEach(m => { const r = rows.find(x => x.id === m.fb_id), mine = r.user_id === S.user.id; if (mine === m.from_ceo && m.id > nz(mine ? r.writer_seen : r.ceo_seen)) by[r.id] = (by[r.id] || 0) + 1; }); return by; }
+const fbNew = n => n ? ` <span class="pill out fb-new">💬 ${n} ${L('جديد', 'new')}</span>` : '';
+// how many answers wait for this user, on the round button
+async function fbBadge() { const b = $('#fb-fab'); if (!b || !S.user) return;
+  try { const { data } = await S.sb.from('feedback').select('id,user_id,writer_seen').eq('user_id', S.user.id).order('id', { ascending: false }).limit(50); const n = Object.values(await fbUnread(data || [])).reduce((a, x) => a + x, 0);
+    let i = $('#fb-n'); b.classList.toggle('has-new', !!n); if (!n) return i?.remove(); if (!i) { i = document.createElement('b'); i.id = 'fb-n'; b.appendChild(i); } i.textContent = n; } catch (e) { console.warn('fb badge', e); } }
+// one entry: its full text and picture, and the chat between its writer and the CEO
 async function fbOpenOne(r, after) {
-  let img = ''; if (r.shot_path) { const { data } = await S.sb.storage.from('feedback').download(r.shot_path).then(x => x, () => ({})); if (data) img = URL.createObjectURL(data); }
-  if (r.status === 'new') { await S.sb.from('feedback').update({ status: 'seen', updated_at: new Date().toISOString() }).eq('id', r.id); r.status = 'seen'; }
-  const m = modal({ wide: true, title: `🛠 #${r.id} — ${r.user_name || ''}`, body: `<div class="muted">${esc(r.page_title || r.page || '')} — v${esc(r.app_ver || '')} — ${esc(r.platform || '')} — ${esc(String(r.created_at).slice(0, 16).replace('T', ' '))}</div>
-      <p style="white-space:pre-wrap;font-size:15px">${esc(r.body)}</p>${img ? `<img src="${img}" style="max-width:100%;border:1px solid #ccc;border-radius:8px">` : ''}
-      ${(r.errors || []).length ? `<details><summary class="muted">${L('أخطاء البرنامج قبلها', 'App errors before it')}</summary><pre class="ltr" style="white-space:pre-wrap;font-size:12px">${esc(r.errors.map(e => `${e.t} [${e.p}] ${e.m}`).join('\n'))}</pre></details>` : ''}
-      <div class="form-grid"><div class="field"><label>${L('الحالة', 'Status')}</label><select id="fo-s">${Object.entries(FB_ST).map(([k, v]) => `<option value="${k}" ${k === r.status ? 'selected' : ''}>${v[1]}</option>`).join('')}</select></div>
-      <div class="field span2"><label>${L('ردك (بيظهر للموظف)', 'Your reply (the employee sees it)')}</label><textarea id="fo-n" rows="3">${esc(r.ceo_note || '')}</textarea></div></div>`,
-    foot: `<button class="btn green" id="fo-ok">✔ ${L('حفظ', 'Save')}</button>` });
-  $('#fo-ok', m.el).onclick = async () => { const st = $('#fo-s', m.el).value, n = $('#fo-n', m.el).value.trim();
-    const { error } = await S.sb.from('feedback').update({ status: st, ceo_note: n || null, updated_at: new Date().toISOString() }).eq('id', r.id); if (error) return fail(error);
-    if (r.user_id && (st !== r.status || n !== (r.ceo_note || ''))) await notify('user:' + r.user_id, `🛠 ${L('ملاحظتك على البرنامج', 'Your note on the ERP')}: ${FB_ST[st][1]}${n ? ' — ' + n : ''}`, { kind: 'fb', ref: r.id });
-    m.close(); toast('✔'); after && after(); };
+  const boss = isCEO(), mine = r.user_id === S.user.id, img = await fbShotUrl(r);
+  if (boss && r.status === 'new') { await S.sb.from('feedback').update({ status: 'seen', updated_at: new Date().toISOString() }).eq('id', r.id); r.status = 'seen'; }
+  let timer = null, last = 0, pic = null; const urls = {};
+  const m = modal({ wide: true, title: `🛠 #${r.id} — ${r.user_name || ''}`, onClose: () => { clearInterval(timer); fbBadge(); after && after(); }, body: `<div class="muted">${esc(r.page_title || r.page || '')} — v${esc(r.app_ver || '')} — ${esc(r.platform || '')} — ${esc(dtShort(r.created_at))}${boss ? '' : ` <span class="pill ${FB_ST[r.status || 'new'][0]}">${FB_ST[r.status || 'new'][1]}</span>`}</div>
+      <p dir="auto" class="fb-body">${esc(r.body)}</p>${img ? `<img src="${img}" class="fb-pic" id="fo-img" title="${L('دوس عليها تكبر', 'Click to enlarge')}">` : ''}
+      ${boss && (r.errors || []).length ? `<details><summary class="muted">${L('أخطاء البرنامج قبلها', 'App errors before it')}</summary><pre class="ltr" style="white-space:pre-wrap;font-size:12px">${esc(r.errors.map(e => `${e.t} [${e.p}] ${e.m}`).join('\n'))}</pre></details>` : ''}
+      ${boss ? `<div class="field" style="max-width:260px;margin-top:8px"><label>${L('الحالة', 'Status')}</label><select id="fo-s">${Object.entries(FB_ST).map(([k, v]) => `<option value="${k}" ${k === r.status ? 'selected' : ''}>${v[1]}</option>`).join('')}</select></div>` : ''}
+      <h3 class="sec">💬 ${L('الشات', 'Chat')} <span class="muted" style="font-size:12px;font-weight:400">${L('بين صاحب الرسالة والمدير بس', 'between the writer and the CEO only')}</span></h3>
+      <div class="fb-chat" id="fo-c"></div>
+      <div class="fb-say"><textarea id="fo-t" rows="2" dir="auto" maxlength="8000" placeholder="${L('اكتب رسالتك… (Ctrl+Enter يبعت)', 'Write a message… (Ctrl+Enter sends)')}"></textarea>
+        <label class="btn ghost sm">📎 ${L('صورة', 'Picture')}<input type="file" id="fo-f" accept="image/png,image/jpeg" hidden></label><button class="btn green" id="fo-send">📨 ${L('ابعت', 'Send')}</button></div><div class="muted" id="fo-fn"></div>` });
+  const box = $('#fo-c', m.el), big = u => { const v = modal({ wide: true, title: `#${r.id}`, body: '<img style="max-width:100%">' }); $('img', v.el).src = u; };
+  if (img) $('#fo-img', m.el).onclick = () => big(img);
+  const bubble = (me, who, at, text, id) => `<div class="fb-m ${me ? 'me' : ''}"><div class="fb-mh">${esc(who)} · ${esc(dtShort(at))}</div><div dir="auto" class="fb-mt">${esc(text)}</div>${id ? `<img class="fb-pic" data-mp="${id}" alt="📷">` : ''}</div>`;
+  const load = async first => {
+    const { data, error } = await S.sb.from('feedback_msgs').select('*').eq('fb_id', r.id).order('id'); if (error) { if (first) fail(error); return; }
+    if (!document.body.contains(box)) return clearInterval(timer);
+    const top = data.length ? data[data.length - 1].id : 0; if (!first && top === last) return;
+    const low = first || box.scrollHeight - box.scrollTop - box.clientHeight < 60; last = top;
+    box.innerHTML = (r.ceo_note ? bubble(boss && !mine, L('رد المدير', 'CEO'), r.updated_at, r.ceo_note) : '') + data.map(x => bubble(x.user_id === S.user.id, x.from_ceo ? `${x.user_name || ''} (CEO)` : x.user_name || '', x.created_at, x.body, x.file_path ? x.id : 0)).join('') || `<div class="muted">${L('لسه مفيش رسايل', 'No messages yet')}</div>`;
+    for (const x of data.filter(y => y.file_path)) { const i = $(`[data-mp="${x.id}"]`, box); urls[x.id] = urls[x.id] || await fbPic(x.file_path); if (urls[x.id]) { i.src = urls[x.id]; i.onclick = () => big(urls[x.id]); } }
+    if (low) box.scrollTop = box.scrollHeight;
+    if (top) await S.sb.rpc('fb_read', { p_id: r.id, p_msg: top }).then(() => {}, () => {}); };
+  const name = () => { $('#fo-fn', m.el).textContent = pic ? `📎 ${pic.name || L('صورة', 'Picture')}` : ''; };
+  $('#fo-f', m.el).onchange = e => { pic = e.target.files[0] || null; name(); };
+  m.el.addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])].find(x => /^image\/(png|jpeg)$/.test(x.type)); if (f) { pic = f; name(); } });
+  const send = async () => { const t = $('#fo-t', m.el), body = t.value.trim(); if (!body && !pic) return toast(L('اكتب الرسالة', 'Write the message'), true);
+    try { let file_path = null; if (pic) { file_path = `${S.user.id}/m${r.id}_${Date.now()}.${/png/.test(pic.type) ? 'png' : 'jpg'}`; const { error: e1 } = await S.sb.storage.from('feedback').upload(file_path, pic, { contentType: pic.type }); if (e1) throw e1; }
+      const { error } = await S.sb.from('feedback_msgs').insert({ fb_id: r.id, user_id: S.user.id, body, file_path }); if (error) throw error;
+      t.value = ''; pic = null; $('#fo-f', m.el).value = ''; name(); box.scrollTop = box.scrollHeight; await load(); } catch (e) { fail(e); } };
+  $('#fo-send', m.el).onclick = send; $('#fo-t', m.el).onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.repeat) { e.preventDefault(); $('#fo-send', m.el).click(); } };
+  if (boss) $('#fo-s', m.el).onchange = async e => { const st = e.target.value; const { error } = await S.sb.from('feedback').update({ status: st, updated_at: new Date().toISOString() }).eq('id', r.id); if (error) { e.target.value = r.status; return fail(error); }
+    r.status = st; toast('✔'); if (r.user_id && !mine) await notify('user:' + r.user_id, `🛠 ${L('ملاحظتك على البرنامج', 'Your note on the ERP')} #${r.id}: ${FB_ST[st][1]}`, { kind: 'fb', ref: r.id }); };
+  await load(true); timer = setInterval(() => { if (!document.hidden) load().catch(() => {}); }, 7000);
 }
-{ const base = loadMaster; loadMaster = async function (...a) { const r = await base(...a); fbLoadFlag(); return r; }; }
+// a notice about an entry opens the entry itself
+NOTICE_OPEN.fb = async n => { const { data } = await S.sb.from('feedback').select('*').eq('id', Number(n.ref)).maybeSingle(); if (!data) return toast(L('الرسالة مش موجودة', 'The entry was not found'), true);
+  if (isCEO() && S.page !== 'feedback') await go('feedback'); return fbOpenOne(data, () => { if (S.page === 'feedback') pageFeedback(); }); };
+{ const base = loadMaster; loadMaster = async function (...a) { const r = await base(...a); fbLoadFlag().then(fbBadge); clearInterval(S._fbT); S._fbT = setInterval(() => { if (!document.hidden) fbBadge(); }, 60000); return r; }; }
