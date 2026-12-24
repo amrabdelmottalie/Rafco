@@ -293,7 +293,9 @@ async function readHrContract(e) {
     const patch = { basic_salary: x.basic_salary || null, allowances: al, salary: (nz(x.basic_salary) + Object.values(al).reduce((a, v) => a + v, 0)) || x.total_salary || null,
       contract_terms: { annual_leave_days: x.annual_leave_days || null, eos: x.eos || null, allowances_note: x.allowances_note || null, notes: x.notes || null }, contract_status: 'read' };
     if (x.start_date && !e.hire_date) patch.hire_date = x.start_date; if (x.position && !e.position) patch.position = x.position;
-    await S.sb.from('employees').update(patch).eq('id', e.id); toast(L('اتقرا العقد واتملت البدلات ✔ — راجعها', 'Contract read and allowances filled ✔ — please review'));
+    const was = wageOf(e), other = !isCEO() && was && (alwSum(e) || Math.abs(nz(patch.salary) - was) > 0.005); if (other) ['basic_salary', 'allowances', 'salary'].forEach(k => delete patch[k]);   // a pay that is already set changes by a raise request only
+    const { error } = await S.sb.from('employees').update(patch).eq('id', e.id); if (error) throw error;
+    toast(other ? `${L('اتقرا العقد. المرتب المتسجل ما اتغيرش، والعقد فيه', 'Contract read. The recorded pay was not changed; the contract says')} ${money(nz(x.basic_salary) + Object.values(al).reduce((a, v) => a + v, 0) || x.total_salary)} SAR. ${L('لو مختلف ابعت طلب زيادة.', 'If it differs, send a raise request.')}` : L('اتقرا العقد واتملت البدلات ✔ — راجعها', 'Contract read and allowances filled ✔ — please review'));
   } catch (err) { await S.sb.from('employees').update({ contract_status: 'manual_needed' }).eq('id', e.id);
     await notify('hr', `📄 ${e.name}: ${L('مقدرتش أقرا العقد / الجوب أوفر — ادخل الراتب والبدلات يدوي', 'could not read the contract / job offer — enter salary and allowances manually')}`, { kind: 'hr' }); toast(L('مقدرتش أقرا العقد — ادخل البدلات يدوي', 'Could not read the contract — enter the allowances manually'), true); }
 }
