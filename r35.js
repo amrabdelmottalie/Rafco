@@ -116,17 +116,28 @@ function rf75TextRows(k, t) {   // the engine's text form → rows (best effort,
       const st = x.match(/stair\s+(\S+)/i); if (st) r.stair = st[1]; }
     return r; });
 }
+// A floor length or a stair place that was set freely in the 3D preview (RAFCO-Frame 1.0.11.3). The length wins
+// over the lines, and the place of the stair counts only while "stair" is AUTO or empty. 0 and false are values
+const RF75_FREE = { from: ['y_from', 'y_to'], to: ['y_from', 'y_to'], stair: ['stair_x', 'stair_y', 'stair_rot', 'stair_mirror'] }, rf75Set = v => String(v ?? '').trim() !== '', rf75Auto = r => /^(auto)?$/i.test(String(r.stair ?? '').trim());
+const rf75Free = rows => rows.map((r, i) => { const m = v => `<bdi dir="ltr">${rf75Set(v) ? esc(v) : '—'}</bdi>`, l = RF75_FREE.from.some(c => rf75Set(r[c])), s = rf75Auto(r) && ['stair_x', 'stair_y'].some(c => rf75Set(r[c]));
+  return l || s ? `<div>${L('صف', 'Row')} ${i + 1}: ${[l ? `${L('الطول من', 'the length is from')} ${m(r.y_from)} ${L('لـ', 'to')} ${m(r.y_to)} ${L('م، زي ما اتحدد في المعاينة 3D، مش من الخطوط. لو غيّرت "من خط" أو "لخط" هيرجع على الخطوط', 'm, as set in the 3D preview, not by the lines. Changing "From line" or "To line" puts it back on the lines')}` : '', s ? `${L('السلم مكانه من المعاينة 3D', 'the stair stands where the 3D preview put it')} (x ${m(r.stair_x)}، y ${m(r.stair_y)}). ${L('لو غيّرت خانة السلم هيرجع مكانه أوتوماتيك', 'Changing the stair box takes that place away')}` : ''].filter(Boolean).join('. ')}.</div>` : ''; }).join('');
+// RAFCO-Frame before 1.0.11.3 passes over all of these without a word: the floor goes back to the lines and the stair to its automatic place
+const RF75_FREE_MIN = '1.0.11.3', rf75Old = v => { const n = x => { const p = String(x || '0').split('.').map(y => parseInt(y, 10) || 0); return [0, 1, 2, 3].map(i => p[i] || 0); }, a = n(v), b = n(RF75_FREE_MIN), i = [0, 1, 2, 3].find(k => a[k] !== b[k]); return i !== undefined && a[i] < b[i]; };
+const rf75IsFree = r => !!r && typeof r === 'object' && (RF75_FREE.from.some(c => rf75Set(r[c])) || (!/^(none|no|0)$/i.test(String(r.stair ?? '').trim()) && (/^side$/i.test(String(r.stair_type ?? '').trim()) || ['stair_riser', 'stair_going'].some(c => rf75Set(r[c])) || (rf75Auto(r) && (['stair_x', 'stair_y', 'stair_rot'].some(c => rf75Set(r[c])) || /^(true|yes|1)$/i.test(String(r.stair_mirror ?? '').trim()))))));
+const rf75HasFree = (fields, buildings) => [fields, ...(Array.isArray(buildings) ? buildings : [])].some(b => (Array.isArray(b?.mezzanine) ? b.mezzanine : rf75Parse(b?.mezzanine) || []).some(rf75IsFree));
+const rf75OldText = v => L(`المبنى ده فيه ميزانين أو سلم متحدد بحرية في المعاينة 3D، ونسخة RAFCO-Frame ${v || 'دي'} ما بتقراش ده وبترجّعه لمكانه الأوتوماتيك. حدّث RAFCO-Frame لنسخة ${RF75_FREE_MIN} أو أحدث وصمّم تاني.`, `This building has a mezzanine or a stair that was set freely in the 3D preview. RAFCO-Frame ${v || 'of this PC'} does not read that and puts it back in its automatic place. Update RAFCO-Frame to ${RF75_FREE_MIN} or later and design again.`);
 function rf75Table(k, input) {
   const T = RF75_TBL[k]; let rows = rf75Parse(input.value) || rf75TextRows(k, input.value);
   const ro = input.disabled;
   const cell = (c, v, ri) => { const [key, , kind] = c; const val = v ?? '';
     if (kind.startsWith('l:')) { const o = kind.slice(2).split(','); return `<select data-c="${key}" data-r="${ri}" ${ro ? 'disabled' : ''}>${o.concat(val !== '' && !o.includes(String(val)) ? [String(val)] : []).map(x => `<option ${String(x) === String(val) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`; }
     return `<input data-c="${key}" data-r="${ri}" class="${kind === 'n' ? 'num' : 'ltr'}" style="width:74px" value="${esc(val)}" ${ro ? 'disabled' : ''}>`; };
-  const m = modal({ wide: true, title: `▦ ${T.title}`, body: `<div class="muted">${T.note}</div><div class="tbl-wrap" style="margin-top:6px"><table class="erows" id="rf75-t"></table></div>
+  const m = modal({ wide: true, title: `▦ ${T.title}`, body: `<div class="muted">${T.note}</div><div class="tbl-wrap" style="margin-top:6px"><table class="erows" id="rf75-t"></table></div><div class="msg info" id="rf75-free" style="display:none"></div>
       ${ro ? '' : `<button class="btn ghost sm" id="rf75-add" style="margin-top:6px">➕ ${L('صف', 'Row')}</button>`}`,
     foot: ro ? '' : `<button class="btn" data-ok>${L('تمام', 'OK')}</button><button class="btn ghost" data-no>${L('إلغاء', 'Cancel')}</button>` });
-  const draw = () => { $('#rf75-t', m.el).innerHTML = `<thead><tr><th>#</th>${T.cols.map(c => `<th>${esc(c[1])}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map((r, ri) => `<tr><td>${ri + 1}</td>${T.cols.map(c => `<td>${cell(c, r[c[0]], ri)}</td>`).join('')}<td>${ro ? '' : `<span class="link neg" data-x="${ri}">✕</span>`}</td></tr>`).join('') || `<tr><td colspan="${T.cols.length + 2}" class="muted">${L('مفيش صفوف', 'No rows')}</td></tr>`}</tbody>`;
-    $$('[data-c]', m.el).forEach(x => x.onchange = () => { const v = x.value.trim(); rows[+x.dataset.r][x.dataset.c] = x.classList.contains('num') && v !== '' && isFinite(+v) ? +v : v; });
+  const free = () => { const h = k === 'mezzanine' ? rf75Free(rows) : '', b = $('#rf75-free', m.el); b.innerHTML = h; b.style.display = h ? '' : 'none'; };
+  const draw = () => { free(); $('#rf75-t', m.el).innerHTML = `<thead><tr><th>#</th>${T.cols.map(c => `<th>${esc(c[1])}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map((r, ri) => `<tr><td>${ri + 1}</td>${T.cols.map(c => `<td>${cell(c, r[c[0]], ri)}</td>`).join('')}<td>${ro ? '' : `<span class="link neg" data-x="${ri}">✕</span>`}</td></tr>`).join('') || `<tr><td colspan="${T.cols.length + 2}" class="muted">${L('مفيش صفوف', 'No rows')}</td></tr>`}</tbody>`;
+    $$('[data-c]', m.el).forEach(x => x.onchange = () => { const v = x.value.trim(); rows[+x.dataset.r][x.dataset.c] = x.classList.contains('num') && v !== '' && isFinite(+v) ? +v : v; if (k === 'mezzanine' && RF75_FREE[x.dataset.c]) { for (const c of RF75_FREE[x.dataset.c]) delete rows[+x.dataset.r][c]; free(); } });
     $$('[data-x]', m.el).forEach(x => x.onclick = () => { rows.splice(+x.dataset.x, 1); draw(); }); };
   draw();
   if (ro) return;
@@ -297,6 +308,8 @@ async function rf75Open(jobId, f, pcode) {
 }
 
 // ---------- A3: result cards ----------
+// the lines are only those that the floor touches; its real length is "extent", or the first and last of y, in m from the first line
+const rf75Extent = i => { const y = Array.isArray(i.y) && i.y.length > 1 && i.y.every(v => typeof v === 'number') ? i.y : null, t = i.extent || (i.lines && y ? `${y[0].toFixed(2)} TO ${y[y.length - 1].toFixed(2)} m FROM GL 1` : ''); return typeof t === 'string' && t ? `<div class="muted">${esc(t)}</div>` : ''; };
 const rf75T = (h, rows) => `<div class="tbl-wrap"><table class="erows"><thead><tr>${h.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${h.length}" class="muted">—</td></tr>`}</tbody></table></div>`;
 const rf75W = ws => (ws || []).length ? `<ul class="rf75-warn">${ws.map(w => `<li>⚠ ${esc(w)}</li>`).join('')}</ul>` : '';
 const rf75Ur = u => `<span style="${nz(u) > 1 ? 'color:#c00;font-weight:bold' : ''}">${u == null ? '' : fmt(u, 3)}</span>`;
@@ -319,7 +332,7 @@ function rf75Cards(res, R) {
   const mz = s.mezzanine; const mzi = mz ? (Array.isArray(mz.items) ? mz.items : [mz]) : [];
   if (mz) out.push(rf75Card('🪜', L('الميزانين', 'Mezzanine') + (res.mezz ? ` — ${esc(mz.where === 'outside' ? L('برة لوحده', 'standalone outside') : L('جوه مبنى موجود', 'inside an existing building'))}` : ''),
     rf75T([L('الرمز', 'Tag'), L('المنسوب', 'Level'), L('الخطوط / المحاور', 'Lines / grid'), 'm²', L('الأرضية', 'Floor'), L('الرئيسية', 'Main'), L('الثانوية', 'Secondary'), L('العمود', 'Column'), 'UR', 'kg', 'Hz'],
-      mzi.map(i => `<tr><td>${esc(i.tag || 'MZ1')}</td><td class="num">${fmt(i.level, 2)}</td><td class="ltr">${esc(Array.isArray(i.lines) ? i.lines.join('–') : i.lines || [i.x, i.y].filter(Boolean).join(' / '))}</td><td class="num">${fmt(i.area, 1)}</td><td>${esc(i.floor || '')}</td><td class="ltr">${esc(i.main || '')}</td><td class="ltr">${esc(i.secondary || '')}</td><td class="ltr">${esc(i.column || '')}</td><td class="num">${rf75Ur(i.ur)}</td><td class="num">${fmt(i.kg)}</td><td class="num">${i.fn == null ? '—' : fmt(i.fn, 1)}</td></tr>`))
+      mzi.map(i => `<tr><td>${esc(i.tag || 'MZ1')}</td><td class="num">${fmt(i.level, 2)}</td><td class="ltr">${esc(Array.isArray(i.lines) ? i.lines.join('–') : i.lines || [i.x, i.y].filter(Boolean).join(' / '))}${rf75Extent(i)}</td><td class="num">${fmt(i.area, 1)}</td><td>${esc(i.floor || '')}</td><td class="ltr">${esc(i.main || '')}</td><td class="ltr">${esc(i.secondary || '')}</td><td class="ltr">${esc(i.column || '')}</td><td class="num">${rf75Ur(i.ur)}</td><td class="num">${fmt(i.kg)}</td><td class="num">${i.fn == null ? '—' : fmt(i.fn, 1)}</td></tr>`))
     + ((mz.connections || []).length ? rf75T([L('الوصلة', 'Connection'), 'UR'], mz.connections.map(c => `<tr><td class="ltr">${esc(c.name)}</td><td class="num">${rf75Ur(c.ur)}</td></tr>`)) : '') + rf75W(mz.warnings)));
   const fd = (res.buildings || []).some(b => b.foundations) ? res.buildings.filter(b => b.foundations).map((b, i) => ({ name: b.name || b.zone || `${L('مبنى', 'Building')} ${i + 1}`, f: b.foundations })) : s.foundations ? [{ name: '', f: s.foundations }] : [];
   fd.forEach(({ name, f }) => { const q = f.quantities || {};

@@ -517,12 +517,17 @@ function pdMezz(s, f, g) {
   const items = (s.mezzanine || {}).items || [], raw = pdText(typeof f.mezzanine === 'object' ? JSON.stringify(f.mezzanine) : f.mezzanine); if (!items.length && !raw) return null;
   const no = (ar, en) => ({ why: [{ ar: 'الميزانين: ' + ar, en: 'mezzanine: ' + en }] }); let rows; try { rows = JSON.parse(raw); } catch (e) { rows = null; }
   if (!Array.isArray(rows) || rows.length !== items.length || rows.some(r => /beside/i.test(`${r.where} ${r.support}`))) return no('الجدول مش مطابق للنتيجة', 'the table does not match the result');
+  // set freely in the 3D preview (RAFCO-Frame 1.0.11.3): this reading knows only the frame lines and the automatic place of the stair, and would draw both in the wrong place
+  const set = v => pdText(v) !== ''; if (rows.some(r => set(r?.y_from) || set(r?.y_to))) return no('طوله متحدد بحرية في المعاينة 3D مش على خطوط الفريمات، والرسم ده لسه ما بيقراهوش', 'its length was set freely in the 3D preview and not by the frame lines, which these drawings cannot read yet');
+  if (rows.some(r => /^side$/i.test(pdText(r?.stair_type)) || ['stair_x', 'stair_y', 'stair_rot'].some(c => set(r?.[c])) || /^(true|yes|1)$/i.test(pdText(r?.stair_mirror)))) return no('مكان السلم متحدد بحرية في المعاينة 3D، والرسم ده لسه ما بيقراهوش', 'its stair was placed freely in the 3D preview, which these drawings cannot read yet');
   const o = { sections: {}, columns: [], plans: [], elevations: [], stairs: [], issues: [], grids: [], carried: [] }, near = (a, b, e) => Math.abs(a - b) <= e, blank = v => v == null || /^(auto|)$/i.test(pdText(v));
   const bu = t => { const m = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(t)); return m && { kind: 'built_up', top: { b: +m[1], t: +m[2] }, bottom: { b: +m[1], t: +m[2] }, web_t: +m[4], depth: [+m[3]] }; };
   for (const [i, it] of items.entries()) {
     const r = rows[i], T = it.tag, F = PD_FLOOR[it.floor], m = /^GL (\d+)-(\d+)$/.exec(it.lines || ''), q = t => (s.quantities || []).find(v => v.item === `Mezzanine ${T} ${t}`), level = pdMm(it.level), across = it.main_dir === 'across';
     const MB = bu(it.main), SB = bu(it.secondary), MC = bu(it.column); if (!F || !m || !MB || !SB || !MC || !g.gl[m[2] - 1]) return no('بيانات النتيجة مش مقروءة', 'the result cannot be read');
     const k0 = m[1] - 1, k1 = m[2] - 1, ys = g.y.slice(k0, k1 + 1), [x0, x1] = it.x.map(pdMm), onF = x => it.support === 'frame' && g.mainX.some(v => near(v, x, 50));
+    // the result's own lines along the building (1.0.11.3), in m from the first line: a free length shows here even when the form does not hold it
+    if (Array.isArray(it.y) && (it.y.length !== ys.length || it.y.some((v, n) => !near(Number(v) * 1000, ys[n], 50)))) return no('طوله في النتيجة مش على خطوط الفريمات، والرسم ده لسه ما بيقراهوش', 'its length in the result is not on the frame lines, which these drawings cannot read yet');
     // column lines across
     let xs = [];
     if (!blank(r.col_grid)) xs = [...new Set([x0, x1, ...pdText(r.col_grid).split(/[,;\s]+/).map(v => pdMm(v)).filter(v => v > x0 && v < x1)])].sort((a, b) => a - b);

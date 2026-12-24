@@ -119,6 +119,7 @@ async function rfWaitMsg(d) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     if (!base || !url.startsWith(base + '/')) return nativeFetch(input, init);
     const p = url.slice(base.length).split('?')[0], off = p.match(/^\/jobs\/off:(\d+)(?:\/files\/(.+))?$/);
+    if (p === '/jobs' && RF_FV && rf75Old(RF_FV) && /y_from|y_to|stair_/.test(String(init?.body || ''))) { let b = {}; try { b = JSON.parse(init.body); } catch (e) { /* the engine says so itself */ } if (rf75HasFree(b.fields, b.options?.buildings)) return J(409, { error: rf75OldText(RF_FV) }); }
     if (!off && (RF_MODE !== 'office' || p === '/health')) {
       try { const r = await nativeFetch(input, init); if (p === '/health') RF_MODE = 'local'; return r; }
       catch (e) { if (p !== '/health') throw e; const o = await rfOffice(true); if (!o) { RF_MODE = 'local'; throw e; } RF_MODE = 'office'; return health(o); }
@@ -134,6 +135,8 @@ async function rfWaitMsg(d) {
         const { data, error } = await S.sb.from('rf_jobs').select('*').eq('id', Number(off[1])).maybeSingle(); if (error) throw error;
         if (!data) return J(404, { error: L('طلب التصميم مش موجود', 'Design request not found') });
         const st = data.status === 'cancelled' ? 'error' : data.status, log = [...(data.log || [])];
+        // any office PC may take a request, also one that has not updated itself yet: its answer is not the building that was asked for
+        if (st === 'done' && rf75Old(data.result?.version) && rf75HasFree(data.fields, data.options?.buildings)) return J(200, { id: 'off:' + data.id, status: 'error', refused: true, log, result: null, error: rf75OldText(data.result?.version), fields: data.fields });
         if (st === 'queued' || st === 'running') { const m = await rfWaitMsg(data); if (m) log.push(...m.split('\n')); }
         return J(200, { id: 'off:' + data.id, status: st, log, result: data.result, error: data.error || (data.status === 'cancelled' ? L('اتلغى', 'Cancelled') : null), fields: data.fields });
       }
