@@ -557,7 +557,8 @@ async function renderEstimation(B, r, blds) {
           <label class="chk"><input type="radio" name="ai-m" value="data"> <b>📝 املا البيانات بس</b> — المباني ومواصفاتها من غير تسعير (لو انت عامل الدراسة بره) — أسرع وأرخص</label></div>
         <div class="field"><label>المباني (${names0.length ? 'من الـ Charter' : 'لو فاضي RAFCO AI هيحددها'})</label><input id="ai-b" class="ltr" value="${esc(names0.join(', '))}" placeholder="B01, B02"></div>
         <div class="field"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً "استخدم 28 kg/m² للفريمات" أو "المبنى B02 بدون تغطية حوائط"</label><input id="ai-h"></div>
-        <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp"></div>
+        <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple></div>
+        <div class="muted" style="font-size:12px">أي نوع ملف: أوتوكاد، PDF، صور، إكسل، وورد، إيميلات، ZIP.</div>
         <div class="muted" style="font-size:12px">كل مبنى بيتسعّر لوحده في الخلفية — تقدر تقفل الشاشة دي وتكمل شغلك، والنتيجة بتتملي لوحدها أول ما تخلص.</div><div id="ai-st" style="margin-top:10px"></div>`,
       foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
     $('#ai-go', m.el).onclick = async () => {
@@ -567,10 +568,13 @@ async function renderEstimation(B, r, blds) {
         let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
         const hint = $('#ai-h', m.el).value, schema = estSchema(eng || Est.create(defaults));
         if (mode === 'frame') { const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: 'Design with RAFCO-Frame: ' + names.join(', ') + (hint ? ' — ' + hint : '') }); if (error) throw error; await logEvent(r, 'ai:salesman', 'RAFCO-Frame ' + names.join(', ')); }
-        const jobs = [];
+        // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
+        st.innerHTML = `<div class="loading">${L('بيقرا ملفات الطلب…', 'Reading the order files…')}</div>`;
+        const got = await rfAiItems(rfAiFiles(await listFiles(r.pcode).catch(() => []))), pk = await aiPack(got.items), body = await aiBody(pk), fl = { read: pk.read, skipped: pk.skipped.concat(got.failed) };
+        const jobs = []; jobs.files = fl;
         st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
         for (const nm of names) {
-          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], hint, schema, mode: mode === 'frame' ? 'data' : mode, async: true } });
+          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], hint, schema, mode: mode === 'frame' ? 'data' : mode, async: true, files: body, files_note: fl } });
           if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
           if (data?.error) throw new Error(data.error);
           jobs.push({ id: data.job_id, name: nm || L('كل المباني', 'All buildings') });
@@ -586,7 +590,7 @@ async function renderEstimation(B, r, blds) {
       tries++;
       const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').in('id', ids)).catch(() => []);
       const done = rows.filter(x => x.status !== 'running');
-      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>`;
+      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>${aiFilesHtml(jobs.files)}`;
       if (done.length < ids.length && tries < 200) return setTimeout(tick, 5000);
       const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
       if (!ok.length) {   // 2.35 (N80): never silent — say why nothing was filled

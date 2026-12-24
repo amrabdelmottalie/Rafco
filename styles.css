@@ -286,6 +286,11 @@ table.res tr.g td { font-weight: 800; font-size: 15px; color: #86efac; border-bo
 #ai-chat .ac-f { border-top: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 #ai-chat .ac-f textarea { width: 100%; resize: none; min-height: 44px; max-height: 120px; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 #ai-chat .ac-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+#ai-chat .ac-quick, #ai-chat .ac-chips { display: flex; flex-wrap: wrap; gap: 6px; } #ai-chat .ac-chips:empty { display: none; }
+#ai-chat .ac-chips { max-height: 84px; overflow: auto; }
+.ac-chip { background: #f1f4f9; border: 1px solid var(--line); border-radius: 12px; padding: 2px 9px; font-size: 12px; max-width: 100%; overflow-wrap: anywhere; } .ac-chip b { cursor: pointer; padding: 0 3px; }
+.ac-svg { display: block; width: 100%; max-width: 340px; margin-top: 6px; background: #fff; border-radius: 8px; }
+.aif { white-space: normal; font-size: 12px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); overflow-wrap: anywhere; } .aif ul { margin: 2px 16px; padding: 0; }
 
 #nav-back { margin: -8px 0 10px; }
 #nav-back:disabled { opacity: .35; }

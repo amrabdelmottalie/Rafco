@@ -7,6 +7,7 @@
     try {
       if (m.op === 'open') { v = await window.RCad.open(document.getElementById('s'), m.bytes, { name: m.name, onProgress: t => parent.postMessage({ rcad: 1, progress: t }, '*') }); return reply(m.id, { layouts: v.layouts(), layers: v.layers() }); }
       if (!v) throw new Error('not open');
+      if (m.op === 'read') { const x = await window.RCadRead(v, { ...(m.opt || {}), onProgress: t => parent.postMessage({ rcad: 1, progress: t }, '*') }); return parent.postMessage({ rcad: 1, id: m.id, data: x, err: null }, '*', x.pics.map(p => p.bytes.buffer)); }
       if (m.op === 'fit') { v.fit(); return reply(m.id, true); }
       if (m.op === 'layout') { v.layout(m.name); return reply(m.id, { layers: v.layers() }); }
       if (m.op === 'find') { hits = m.q ? v.find(m.q) : []; return reply(m.id, hits.length); }

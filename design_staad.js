@@ -420,19 +420,21 @@ async function stSources(job) {
 // it never touches rf_ai_models or estimations, which belong to Estimation. The designer checks the values before they go into the form.
 async function stFromFiles(ctx, box) {
   const { job } = ctx, files = rfAiFiles(await listFiles(job.project_no));
-  if (!files.length) return toast(L('مفيش ملفات عميل (PDF أو صور أو Excel أو Word) في فولدر الطلب', 'No client files (PDF, images, Excel or Word) in the RFQ folder'), true);
+  if (!files.length) return toast(L('مفيش ملفات عميل في فولدر الطلب', 'No client files in the RFQ folder'), true);
   const tk = toast(`${L('بيقرا الموديل من', 'Reading the model from')} ${files.length} ${L('ملف…', 'files…')}`), skipped = [];
-  let m = null, err = '';
+  let m = null, err = '', fl = null;
   try {
     const items = []; for (const f of files) { try { items.push(await getBlob(f.path)); } catch (e) { skipped.push(f.name); } }
     if (!items.length) err = L('الملفات ما اتفتحتش', 'The files could not be opened');
+    const hint0 = `${job.project_no}\n\n${RF_AI_RULES}`;
     for (let t = 0; t < 2 && !m && items.length; t++) {
-      const j = await aiRead('rf_model', items, t ? `${job.project_no}\nYour previous answer was rejected: ${err}. Fix it and answer with the full JSON again.` : job.project_no).catch(e => ({ _e: e.message }));
+      const j = await aiRead('rf_model', items, t ? `${hint0}\nYour previous answer was rejected: ${err}. Fix it and answer with the full JSON again.` : hint0).catch(e => ({ _e: e.message }));
       if (j?._e) { err = j._e; if (/صلاحية|kind\?/.test(err)) break; continue; }
+      fl = j?._files; if (j?.found === false && !j.buildings) { err = String(j.notes || ''); if (err || !fl?.files.length) break; continue; }
       err = rfAiCheck(j); if (!err) m = rfAiTidy(j);
     }
   } finally { tk?.remove?.(); }
-  if (!m) return modal({ title: L('موديل من ملفات العميل', 'Model from client files'), body: `<div class="msg err">${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p>` });
+  if (!m) return modal({ title: L('موديل من ملفات العميل', 'Model from client files'), body: `<div class="msg err">${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p>${aiFilesHtml(fl)}` });
   if (!box.isConnected) return toast(L('اتقفلت شاشة المبنى قبل ما القراية تخلص. افتحه واقرا تاني.', 'The building was closed before the reading ended. Open it and read again.'), true);
   const blds = m.buildings.map((b, i) => rfClean(i ? b : { ...(m.fields || {}), ...b })), lost = new Set();
   const row = (i, k, v) => { const d = rfDef(k); if (!d && k !== 'building') lost.add(k); return `<tr><td>${i + 1}</td><td>${esc(d ? L(d.ar, d.en) : k)}</td><td class="ltr">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`; };
@@ -440,7 +442,7 @@ async function stFromFiles(ctx, box) {
   const md = modal({ wide: true, title: L('راجع القيم اللي اتقرت من ملفات العميل', 'Check the values read from the client files'), body: `
     ${m.uncertain.length ? `<div class="msg wait"><b>${L('قيم مش مؤكدة', 'Uncertain values')}</b>${list(m.uncertain)}</div>` : ''}
     ${lost.size ? `<div class="msg wait">${L('القيم دي مالهاش خانة في الفورم ومش هتتنقل', 'These have no field in the form and will not be carried over')}: <span class="ltr">${esc([...lost].join(', '))}</span></div>` : ''}
-    ${skipped.length ? `<div class="msg err">${L('ملفات ما اتفتحتش', 'Files that could not be opened')}: ${esc(skipped.join(', '))}</div>` : ''}
+    ${skipped.length ? `<div class="msg err">${L('ملفات ما اتفتحتش', 'Files that could not be opened')}: ${esc(skipped.join(', '))}</div>` : ''}${aiFilesHtml(fl)}
     <div class="tbl-wrap"><table class="erows"><thead><tr><th>${L('مبنى', 'Building')}</th><th>${L('القيمة', 'Item')}</th><th>${L('الرقم', 'Value')}</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${m.openings.length ? `<p>${L('الفتحات', 'Openings')}: ${m.openings.length}</p>` : ''}${m.notes.length ? list(m.notes) : ''}
     ${m.sources.length ? `<details><summary>${L('مصادر القيم', 'Where the values came from')}</summary>${list(m.sources.map(x => [x.item, x.value, x.from].filter(Boolean).join(' · ')))}</details>` : ''}
