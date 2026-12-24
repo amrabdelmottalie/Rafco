@@ -61,12 +61,13 @@ const PERM_BTN_EDIT = /طلب شراء|طلب معدّة|رفع النسخة ا�
 function posDialog(u, { activate } = {}) {
   const st = { pos: u.pos || '', depts: [...(u.depts || [])], view: [...(u.view_depts || [])] };
   const boxes = (id, sel) => Object.keys(POS_DEPTS).map(d => `<label class="chk"><input type="checkbox" data-${id}="${d}" ${sel.includes(d) ? 'checked' : ''}> ${esc(posDeptName(d))}</label>`).join('');
+  const opt = { ...posOptOf(u.id) }, canOpt = S._posOpt && (u.active || activate) && isOwner() && !S._permAs;
   const m = modal({ title: `👤 ${activate ? L('تفعيل حساب', 'Activate account') : L('البوزيشن', 'Position')}: ${u.full_name || u.email}`, body: `<p class="ltr muted">${esc(u.email || '')}</p>
     <div class="pos-list">${Object.keys(POS_AR).map(k => `<label class="card" style="display:block;margin:6px 0;padding:8px 12px;cursor:pointer"><input type="radio" name="pos-r" value="${k}" ${st.pos === k ? 'checked' : ''}> <b>${esc(POS_AR[k])}</b> <span class="muted">${esc(POS_HELP[k])}</span></label>`).join('')}</div>
     <div id="pos-d"><h3 class="sec">${L('الأقسام', 'Departments')}</h3><div class="pos-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px">${boxes('pd', st.depts)}</div></div>
-    <div id="pos-v"><h3 class="sec">${L('أقسام يتفرج عليها بس (اختياري)', 'Departments to look at only (optional)')}</h3><div class="pos-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px">${boxes('pv', st.view)}</div></div>`,
+    <div id="pos-v"><h3 class="sec">${L('أقسام يتفرج عليها بس (اختياري)', 'Departments to look at only (optional)')}</h3><div class="pos-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px">${boxes('pv', st.view)}</div></div>${canOpt ? posOptHtml(opt) : ''}`,
     foot: `${activate ? `<button class="btn red" id="pos-x">✖ ${L('رفض', 'Reject')}</button>` : ''}<button class="btn green" id="pos-ok">✔ ${activate ? L('تفعيل', 'Activate') : L('حفظ', 'Save')}</button>` });
-  const paint = () => { $('#pos-d', m.el).style.display = ['head', 'employee'].includes(st.pos) ? '' : 'none'; $('#pos-v', m.el).style.display = st.pos === 'head' ? '' : 'none';
+  const paint = () => { $('#pos-d', m.el).style.display = ['head', 'employee'].includes(st.pos) ? '' : 'none'; $('#pos-v', m.el).style.display = st.pos === 'head' ? '' : 'none'; if ($('#pos-o', m.el)) $('#pos-o', m.el).style.display = st.pos && st.pos !== 'ceo' ? '' : 'none';
     $$('[data-pv]', m.el).forEach(c => { const own = st.depts.includes(c.dataset.pv); c.disabled = own; if (own) c.checked = false; }); };
   $$('[name=pos-r]', m.el).forEach(r => r.onchange = () => { st.pos = r.value; paint(); });
   $$('[data-pd]', m.el).forEach(c => c.onchange = () => { st.depts = st.depts.filter(d => d !== c.dataset.pd); if (c.checked) st.depts.push(c.dataset.pd); paint(); });
@@ -76,25 +77,29 @@ function posDialog(u, { activate } = {}) {
     if (['head', 'employee'].includes(st.pos) && !st.depts.length) return toast(L('اختار قسم واحد على الأقل', 'Pick at least one department'), true);
     const view = st.pos === 'head' ? $$('[data-pv]', m.el).filter(c => c.checked).map(c => c.dataset.pv) : [];
     const patch = { pos: st.pos, depts: ['head', 'employee'].includes(st.pos) ? st.depts : [], view_depts: view }; if (activate) patch.active = true;
+    const want = canOpt && st.pos !== 'ceo' ? { add_order: $('#po-add', m.el).checked, full_sys: $('#po-full', m.el).checked } : null;
+    if (want?.full_sys && !opt.full_sys && !(await confirmBox(posOptAsk(u)))) return;
     const { data, error } = await S.sb.from('profiles').update(patch).eq('id', u.id).select('id'); if (error || !data?.length) return fail(error || new Error('permission denied'));
+    if (want && (want.add_order !== !!opt.add_order || want.full_sys !== !!opt.full_sys)) { const { error: e2 } = await S.sb.rpc('pos_option_set', { p_user: u.id, p_add_order: want.add_order, p_full: want.full_sys }); if (e2) return fail(e2); await posOptLoad(); }
     m.close(); toast(L('تم الحفظ', 'Saved')); if (typeof refreshInbox === 'function') refreshInbox(); if (S.page === 'users') go('users'); };
   $('#pos-x', m.el)?.addEventListener('click', async () => { if (!(await confirmBox(L('رفض الحساب ده؟ (مش هيقدر يدخل)', 'Reject this account? (no access)')))) return;
     const { error } = await S.sb.from('profiles').update({ active: false }).eq('id', u.id); if (error) return fail(error); m.close(); refreshInbox(); if (S.page === 'users') go('users'); });
 }
 activateUser = async function (u) { return posDialog(u, { activate: true }); };
-{ const base = pageUsers; pageUsers = async function () { await base(); if (!isCEO() || S.page !== 'users') return;
+{ const base = pageUsers; pageUsers = async function () { await base(); if (!isCEO() || S.page !== 'users') return; await posOptLoad();
     const [us, sv] = await Promise.all([fetchAll(() => S.sb.from('profiles').select('*')), S.sb.rpc('pos_programs').then(r => (r.data || []).map(x => x.id || x), () => [])]);
     sv.forEach(id => $(`#page [data-au="${id}"]`)?.parentElement.remove());   // a program's account is never activated or rejected from here
     const T = $('#page table.grid'); if (!T) return; const ths = $$('thead th', T); ths[2].textContent = L('البوزيشن', 'Position'); ths[3].style.display = 'none';
     const h = $('#page p.muted'); if (h) h.innerHTML = Object.keys(POS_AR).map(k => `<b>${esc(POS_AR[k])}</b>: ${esc(POS_HELP[k])}`).join('<br>');
     $$('tr[data-id]', T).forEach(tr => { const u = us.find(x => x.id === tr.dataset.id); if (!u) return; const c = tr.children[2], prog = sv.includes(u.id); tr.children[3].style.display = 'none';
       c.innerHTML = prog ? `<span class="pill gray">⚙ ${L('حساب برنامج', 'Program account')}</span>`
-        : `<div><b>${esc(posLabel(u))}</b>${u.pos ? '' : ` <span class="pill ret">${L('لسه على النظام القديم', 'still on the old role')}</span>`}${u.view_depts?.length ? `<div class="muted">👁 ${esc(u.view_depts.map(posDeptName).join('، '))}</div>` : ''}</div>${u.id === S.user.id || u.role === 'pending' ? '' : `<button class="btn ghost sm" data-pos="${u.id}">✎ ${L('تغيير', 'Change')}</button>`}`; });
+        : `<div><b>${esc(posLabel(u))}</b>${u.pos ? '' : ` <span class="pill ret">${L('لسه على النظام القديم', 'still on the old role')}</span>`}${u.view_depts?.length ? `<div class="muted">👁 ${esc(u.view_depts.map(posDeptName).join('، '))}</div>` : ''}${posOptPills(u)}</div>${u.id === S.user.id || u.role === 'pending' ? '' : `<button class="btn ghost sm" data-pos="${u.id}">✎ ${L('تغيير', 'Change')}</button>`}`; });
+    posOptBanner(us);
     $$('[data-pos]', T).forEach(b => b.onclick = () => posDialog(us.find(x => x.id === b.dataset.pos))); }; }
 
 // ---------- the head hands out work ----------
 PAGES.pos_team = { t: L('فريق القسم', 'My team'), ico: '👥', r: () => pagePosTeam(), g: 'home', sub: true };
-const posCanGive = () => isCEO() || posIs('head');
+const posCanGive = () => isOwner() || ownProfile()?.pos === 'head';
 { const base = buildNav; buildNav = function () { base(); if (!posCanGive() || $('#nav-links [data-p="pos_team"]')) return;
     const at = $('#nav-links a[data-p="inbox"]') || $('#nav-links a[data-p="home"]'); if (!at) return;
     at.insertAdjacentHTML('afterend', `<a data-p="pos_team" class="${S.page === 'pos_team' ? 'active' : ''}"><span class="ico">👥</span><span class="t">${PAGES.pos_team.t}</span></a>`);

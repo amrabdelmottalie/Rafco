@@ -31,7 +31,9 @@ async function editCharter(r) {
   r = r && r.id ? r : { charter: newCharter(), received_date: today(), ...(r || {}) };
   const C = { ...newCharter(), ...(r.charter || {}) }; if (!C.buildings?.length) C.buildings = newCharter().buildings;
   S.page = 'rfqs'; buildNav();
-  const ed = can.sales();
+  const add = !!r._add;   // somebody outside Sales who may add an order (person_options.js): the server saves it, and it is closed once Estimation takes it
+  if (add) { S.page = 'add_order'; buildNav(); }
+  const ed = add ? isNew || ['new', 'est_rejected'].includes(r.status) : can.sales();
   const chk = (grp, k, l) => `<label class="chk"><input type="checkbox" data-c="${grp}.${k}" ${C[grp]?.[k] ? 'checked' : ''} ${ed ? '' : 'disabled'}> ${esc(l)}</label>`;
   function draw() {
     $('#page').innerHTML = `<div class="page-head"><span class="link" id="ch-back">→ ${isNew ? L('الأوردرات', 'Orders') : esc(r.pcode)}</span>
@@ -46,7 +48,7 @@ async function editCharter(r) {
         <div class="field"><label>Project Location *</label><input id="q-loc" value="${esc(r.location || '')}"></div>
         <div class="field span2"><label>The Client *</label><div style="display:flex;gap:6px"><select id="q-client" style="flex:1">${clientOptions(r.client_id)}</select>${ed ? `<button class="btn ghost sm" type="button" id="q-newc">+</button>` : ''}</div></div>
         <div class="field"><label>End User</label><input id="q-eu" value="${esc(r.end_user || '')}"></div>
-        <div class="field"><label>Sales Engineer</label><input id="q-eng" value="${esc(r.engineer || S.profile.full_name || '')}"></div>
+        <div class="field"><label>Sales Engineer</label><input id="q-eng" value="${esc(r.engineer || (add ? '' : S.profile.full_name) || '')}"></div>
         <div class="field"><label>Quotation due date</label><input type="date" id="q-due" value="${esc(r.due_date || '')}"></div>
         <div class="field span2"><label>${L('إرفاق ملفات المشروع (رسومات، مواصفات، BOQ، إيميل العميل)', 'Attach project files (drawings, specs, BOQ, e-mail)')}</label>${ed ? `<div class="up-row"><input type="file" id="q-files" multiple><label class="btn ghost sm">📁 ${L('Attach folder', 'Attach folder')}<input type="file" id="q-dir" webkitdirectory directory multiple hidden></label><span class="muted" id="q-dirn"></span></div>
           <label style="margin-top:8px">📋 ${L('Attach BOQ (لو موجودة) — RAFCO AI بيقراها أوتوماتيك', 'Attach BOQ (if exists) — read automatically by RAFCO AI')}</label><input type="file" id="q-boq" accept=".xlsx,.xls,.csv,.pdf">` : ''}<div class="muted" style="font-size:12px">${L('بتترفع أوتوماتيك على جوجل درايف في فولدر المشروع', 'Uploaded automatically to the project folder on Google Drive')}</div></div></div></div>
@@ -69,9 +71,10 @@ async function editCharter(r) {
     if (typeof miscCollect === 'function') miscCollect(C);
   }
   function wire() {
-    $('#ch-back').onclick = () => isNew ? go('rfqs') : openRfq(r.id, 'info');
+    $('#ch-back').onclick = () => add ? go('add_order') : isNew ? go('rfqs') : openRfq(r.id, 'info');
     if (!ed) { $$('#page input,#page textarea,#page select').forEach(i => i.disabled = true); return; }
-    $('#q-newc').onclick = () => editClient(null, async c => { await reloadClients(); $('#q-client').innerHTML = clientOptions(c.id); });
+    if (add) $('#q-newc').onclick = () => posOrderClient(id => { $('#q-client').innerHTML = clientOptions(id); });
+    else $('#q-newc').onclick = () => editClient(null, async c => { await reloadClients(); $('#q-client').innerHTML = clientOptions(c.id); });
     $('#ch-badd').onclick = () => { collect(); C.buildings.push({ name: 'B' + String(C.buildings.length + 1).padStart(2, '0'), ...CH_BLD_DEF }); draw(); };
     $$('[data-bdel]').forEach(x => x.onclick = () => { collect(); C.buildings.splice(Number(x.dataset.bdel), 1); draw(); });
     $('#ch-save').onclick = save;
@@ -90,6 +93,7 @@ async function editCharter(r) {
     if (save._busy) return; save._busy = true;
     $('#ch-save').disabled = true; const wasNew = isNew;
     try {
+      if (add) { const bad = await posOrderSave(r, d, C); await go('add_order'); if (bad.length) uploadFailedBox(r.pcode, 'rfq', bad); return; }
       let row;
       if (isNew) {
         let { data, error } = await S.sb.from('rfqs').insert({ ...d, ...(r.var_of ? { var_of: r.var_of, var_no: r.var_no, pcode: r.pcode, job_no: r.pcode } : {}), status: 'new' }).select().single();
