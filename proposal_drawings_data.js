@@ -47,6 +47,9 @@ const pdToolNew2 = v => !!pdText(v) && !PD_OLD_TOOLS_2.includes(pdText(v));
 // the client sets of these draw straight members (hot rolled, corner posts) tapered. The version after them draws the right shape, and knows a hot rolled member by the name on its segments
 const PD_OLD_TOOLS_3 = [...PD_OLD_TOOLS_2, '696d73351bdd'];
 const pdToolNew3 = v => !!pdText(v) && !PD_OLD_TOOLS_3.includes(pdText(v));
+/** and these have no sheet for the column reactions */
+const PD_OLD_TOOLS_4 = [...PD_OLD_TOOLS_3, '34d02679fa10'];
+const pdToolNew4 = v => !!pdText(v) && !PD_OLD_TOOLS_4.includes(pdText(v));
 const PD_NEWER_2 = { ar: 'محتاج نسخة أحدث من برنامج الرسم على اللابتوب', en: 'needs a later version of the drawing program on the laptop' };
 const PD_NEWER = { ar: 'محتاج نسخة برنامج الرسم الجديدة: اقفل شباك برنامج الرسم على اللابتوب وافتحه تاني', en: 'needs the new version of the drawing program: close its window on the laptop and open it again' };
 const pdNewer = (ar, en, of = PD_NEWER) => ({ ar: `${ar} (${of.ar})`, en: `${en} (${of.en})`, newer: true });
