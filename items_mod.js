@@ -20,6 +20,8 @@ function itemSec(i) {
   return hit ? hit[0] : i.category === 'consumable' || SEC_CONS.test(t) ? 'consumable' : i.category === 'material' && (i.type || i.thk || /\b(plates?|beam|angle|pipe|tube|channel|rod|bar|ipe|hea|heb|upn|shs|rhs|chs)\b|حديد|صاج|زاوية|ماسورة|كمرة/i.test(t)) ? 'steel' : 'other';
 }
 const secOptions = () => `<option value="">${L('كل الأقسام', 'All sections')}</option>${Object.entries(ITEM_SEC).map(([k, v]) => `<option value="${k}">${esc(L(v[0], v[1]))}</option>`).join('')}`;
+// the section of every stock line, from its catalog card (the same answer as in the catalog), or from its own description when it has none
+function stockSecs(rows, cards) { const by = Object.fromEntries(cards.map(c => [c.mat_code || c.code, c])); rows.forEach(r => { const c = by[r.code]; r.card = c || null; r.sec = itemSec(c || { name: r.descr, type: r.type, thk: r.thk, category: 'material' }); }); return rows; }
 let ITEMS = null;
 async function itemsLoad(force) { if (!ITEMS || force) ITEMS = await fetchAll(() => S.sb.from('items').select('*').order('code')).catch(() => []); return ITEMS; }
 const canItems = () => isCEO() || hasR(['admin', 'accountant', 'storekeeper', 'procurement']);

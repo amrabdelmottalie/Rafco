@@ -25,8 +25,8 @@ async function storeDocHtml(d) {
   let rows = '';
   if (d.kind === 'miv') rows = `<table class="sd-t"><thead><tr><th>#</th><th>Item / الصنف</th><th>Asked</th><th>Decision / القرار</th><th>Qty issued</th><th>Note</th></tr></thead><tbody>${(D.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td class="ltr">${e(l.code || '')} ${e(l.txt || '')}</td><td class="num">${fmt(l.qty)} ${e(l.unit || '')}</td>
       <td>${l.dec === 'approve' ? '✔ Approved / موافقة' : l.dec === 'transfer' ? `⇄ From / من ${e(l.from)}` : l.dec === 'reject' ? '✖ Rejected / مرفوض' : e(l.dec)}</td><td class="num">${l.dec === 'reject' ? '—' : fmt(l.dq)}</td><td>${e(l.note || '')}</td></tr>`).join('')}</tbody></table>`;
-  if (d.kind === 'grn') rows = `<table class="sd-t"><thead><tr><th>#</th><th>Item / الصنف</th><th>Delivered</th><th>Accepted</th><th>Rejected</th><th>Heat No.</th><th>Note</th></tr></thead><tbody>${(D.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td class="ltr">${e(l.code || '')} ${e(l.descr || '')}</td><td class="num">${fmt(l.qty)} ${e(l.unit || '')}</td>
-      <td class="num">${l.acc == null ? '—' : fmt(l.acc)}</td><td class="num">${nz(l.rej) ? `<b>${fmt(l.rej)}</b>` : '—'}</td><td class="ltr">${e(l.heat || '')}</td><td>${e(l.note || '')}</td></tr>`).join('')}</tbody></table>`;
+  if (d.kind === 'grn') rows = `<table class="sd-t"><thead><tr><th>#</th><th>Item / الصنف</th><th>Delivered</th><th>Accepted</th><th>Rejected</th><th>Heat No.</th><th>QC Name</th><th>Note</th></tr></thead><tbody>${(D.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td class="ltr">${e(l.code || '')} ${e(l.descr || '')}</td><td class="num">${fmt(l.qty)} ${e(l.unit || '')}</td>
+      <td class="num">${l.acc == null ? '—' : fmt(l.acc)}</td><td class="num">${nz(l.rej) ? `<b>${fmt(l.rej)}</b>` : '—'}</td><td class="ltr">${e(l.heat || '')}</td><td>${e(l.qc_by || '')}</td><td>${e(l.note || '')}</td></tr>`).join('')}</tbody></table>`;
   if (d.kind === 'ret') rows = `<table class="sd-t"><thead><tr><th>#</th><th>Item / الصنف</th><th>Size</th><th>Qty</th><th>Note</th></tr></thead><tbody>${(D.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td class="ltr">${e(l.code || '')} ${e(l.txt || '')}</td><td class="ltr">${e(l.size || '')}</td><td class="num">${fmt(l.qty)} ${e(l.unit || '')}</td><td>${e(l.note || '')}</td></tr>`).join('')}</tbody></table>`;
   const head = `<h2 class="sd-h">${e(SD_KIND[d.kind]?.[0])} — ${e(d.kind === 'miv' ? 'Material Issue Voucher' : d.kind === 'grn' ? 'Goods Received Note' : 'Return Note')}</h2>
     <table class="sd-i"><tr><td>No. / الرقم</td><td class="ltr"><b>${e(d.doc_no)}</b></td><td>Date / التاريخ</td><td class="ltr">${e(dtSign(d.created_at))}</td></tr>
@@ -227,21 +227,24 @@ async function newConsReq() {
 
 // ---------- N32 QC inspection of a factory receipt ----------
 async function grnQc(d) {
-  if (!d || d.status !== 'wait_qc') return; const D = d.data || {};
+  if (!d || d.status !== 'wait_qc') return; const D = d.data || {}; await qcTeamLoad();
   const m = modal({ wide: true, title: `🔍 ${d.doc_no} — ${D.po_no} — ${L('فحص استلام', 'Receipt inspection')}`, body: `<p>${esc(D.supplier || '')} — <span class="ltr">${esc(d.project_no || '')}</span> ${esc(pname(d.project_no) || '')} — DN ${esc(D.dn || '')} — ${L('استلمه', 'Received by')} ${esc(d.s1_name || '')}</p>
       <div class="mq-bar">${D.dn_path ? `<button class="btn ghost sm" data-of="${esc(D.dn_path)}">📄 ${L('إشعار التسليم', 'Delivery note')}</button>` : ''}${D.mtc_path ? `<button class="btn ghost sm" data-of="${esc(D.mtc_path)}">📜 MTC</button>` : `<span class="pill out">${L('مفيش شهادة مطحنة MTC', 'No MTC')}</span>`}
         <button class="btn ghost sm" id="gq-allok">✔ ${L('قبول الكل', 'Accept all')}</button></div>
-      <table class="lines"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('اتسلم', 'Delivered')}</th><th>Heat No.</th><th style="width:100px">${L('مقبول', 'Accepted')}</th><th style="width:100px">${L('مرفوض', 'Rejected')}</th><th>${L('ملاحظة', 'Note')}</th></tr></thead><tbody>
+      ${qcNameField('gq-by', L('مين من الجودة استلم (للكل)', 'Who in Quality received (all lines)'))}
+      <table class="lines"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('اتسلم', 'Delivered')}</th><th>Heat No.</th><th style="width:100px">${L('مقبول', 'Accepted')}</th><th style="width:100px">${L('مرفوض', 'Rejected')}</th><th>QC Name</th><th>${L('ملاحظة', 'Note')}</th></tr></thead><tbody>
       ${(D.lines || []).map((l, i) => `<tr><td class="ltr">${esc(l.code || '')} ${esc(l.descr || '')}</td><td class="num">${fmt(l.qty)} ${esc(l.unit || '')}</td><td><input data-h="${i}" class="ltr" value="${esc(l.heat || '')}" style="width:110px"></td>
-        <td><input data-a="${i}" type="number" step="0.01" value="${l.qty}"></td><td><input data-r="${i}" type="number" step="0.01" value="0"></td><td><input data-n="${i}"></td></tr>`).join('')}</tbody></table>
+        <td><input data-a="${i}" type="number" step="0.01" value="${l.qty}"></td><td><input data-r="${i}" type="number" step="0.01" value="0"></td><td><select data-by="${i}">${qcNameOpts()}</select></td><td><input data-n="${i}"></td></tr>`).join('')}</tbody></table>
       <div class="field"><label>📷 ${L('صور (اختياري)', 'Photos (optional)')}</label><input type="file" id="gq-ph" multiple accept="image/*"></div>
       <div class="field"><label>${L('تقرير عدم مطابقة / سبب الرفض (مطلوب لو فيه مرفوض)', 'NCR / reject reason (required when something is rejected)')}</label><textarea id="gq-ncr" rows="2"></textarea></div>`,
     foot: `<button class="btn green" id="gq-ok">✔ ${L('اعتمد ووقّع — يدخل المخزن', 'Approve and sign — into the stock')}</button>` });
   $$('[data-of]', m.el).forEach(b => b.onclick = () => sdOpenPath(b.dataset.of));
+  qcNameBind(m.el); $('#gq-by', m.el).addEventListener('change', e => { if (e.target.value !== '+') $$('[data-by]', m.el).forEach(x => { x.value = e.target.value; }); });
   $$('[data-a]', m.el).forEach(x => x.oninput = () => { const i = x.dataset.a, q = nz(D.lines[i].qty); $(`[data-r="${i}"]`, m.el).value = Math.max(0, Math.round((q - nz(x.value)) * 1000) / 1000); });
   $('#gq-allok', m.el).onclick = () => (D.lines || []).forEach((l, i) => { $(`[data-a="${i}"]`, m.el).value = l.qty; $(`[data-r="${i}"]`, m.el).value = 0; });
   $('#gq-ok', m.el).onclick = async () => {
-    const res = (D.lines || []).map((l, i) => ({ ...l, acc: nz($(`[data-a="${i}"]`, m.el).value), rej: nz($(`[data-r="${i}"]`, m.el).value), heat: $(`[data-h="${i}"]`, m.el).value.trim() || null, note: $(`[data-n="${i}"]`, m.el).value.trim() || null }));
+    const res = (D.lines || []).map((l, i) => ({ ...l, acc: nz($(`[data-a="${i}"]`, m.el).value), rej: nz($(`[data-r="${i}"]`, m.el).value), heat: $(`[data-h="${i}"]`, m.el).value.trim() || null, note: $(`[data-n="${i}"]`, m.el).value.trim() || null, qc_by: $(`[data-by="${i}"]`, m.el).value || null }));
+    if (qcTeam().length && res.some(x => !x.qc_by || x.qc_by === '+')) return toast(L('اختار مين من الجودة استلم كل بند', 'Choose who in Quality received each line'), true);
     if (res.some(x => x.acc < 0 || x.rej < 0 || x.acc + x.rej > nz(x.qty) + 1e-9)) return toast(L('المقبول + المرفوض أكبر من اللي اتسلم', 'Accepted + rejected is more than delivered'), true);
     const ncr = $('#gq-ncr', m.el).value.trim(); if (res.some(x => x.rej > 0) && !ncr) return toast(L('اكتب سبب الرفض / تقرير عدم المطابقة', 'Write the reject reason / NCR'), true);
     const sign = await mySign(); if (!sign) return; $('#gq-ok', m.el).disabled = true;
@@ -273,8 +276,9 @@ async function grnQc(d) {
 PAGES.qc_grn = { t: 'استلامات مستنية فحص QC', ico: '📥', g: 'qa', r: async () => {
   const ds = await fetchAll(() => S.sb.from('store_docs').select('*').eq('kind', 'grn').order('id', { ascending: false })).catch(() => []);
   $('#page').innerHTML = `<div class="page-head"><h1>📥 ${L('استلامات المخزن — فحص QC', 'Store receipts — QC inspection')}</h1></div><p class="muted">${L('أي خامة بتوصل المصنع على أمر شراء مش بتدخل الرصيد غير بعد فحص الجودة وتوقيعها.', 'Material delivered to the factory on a PO enters the stock only after QC inspects and signs.')}</p><div id="qg-g"></div>`;
+  if (qaCan() && !posIs('viewer')) { $('#page .page-head').insertAdjacentHTML('beforeend', `<div class="grow"></div><button class="btn ghost" id="qg-t">👷 ${L('أسماء فريق الجودة', 'Quality team names')}</button>`); $('#qg-t').onclick = qcTeamEdit; }
   grid($('#qg-g'), { rows: ds, footer: false, onRow: d => d.status === 'wait_qc' && canQC() ? grnQc(d) : storeDocOpen(d), cols: [{ key: 'doc_no', label: L('الرقم', 'No.'), f: d => `<b class="ltr">${esc(d.doc_no)}</b>` },
-    { key: 'po', label: 'PO', v: d => d.data?.po_no || '' }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'sup', label: L('المورد', 'Supplier'), v: d => d.data?.supplier || '' },
+    { key: 'po', label: 'PO', v: d => d.data?.po_no || '' }, { key: 'project_no', label: L('المشروع', 'Project') }, { key: 'sup', label: L('المورد', 'Supplier'), v: d => d.data?.supplier || '' }, { key: 'by', label: L('استلمها من الجودة', 'Received by (QC)'), v: d => [...new Set((d.data?.lines || []).map(l => l.qc_by).filter(Boolean))].join('، ') },
     { key: 'status', label: L('الحالة', 'Status'), f: d => `<span class="pill ${SD_ST[d.status]?.[1]}">${esc(SD_ST[d.status]?.[0] || d.status)}</span>` }, { key: 'created_at', label: L('التاريخ', 'Date'), f: d => `<span class="num">${esc(String(d.created_at).slice(0, 10))}</span>` }] }); } };
 if (typeof NOTICE_GO !== 'undefined') NOTICE_GO.grnqc = 'qc_grn'; if (typeof NOTICE_MOD !== 'undefined') NOTICE_MOD.grnqc = 'qa';
 
@@ -285,7 +289,7 @@ PAGES.store_docs = { t: 'مستندات المخازن', ico: '🗂', g: 'store'
   const rows = sd.map(d => ({ t: d.kind, no: d.doc_no, pno: d.project_no, at: d.created_at, st: SD_ST[d.status]?.[0] || d.status, cls: SD_ST[d.status]?.[1], ref: d.data?.po_no || d.data?.mr_no || '', go: () => storeDocOpen(d) }))
     .concat(dns.map(d => ({ t: 'dn', no: d.dn_no, pno: d.project_no, at: d.issued_at || d.created_at, st: d.status === 'received' ? L('اتستلم في الموقع', 'Received at site') : L('في الطريق', 'In transit'), cls: d.status === 'received' ? 'in' : 'ret', ref: d.truck_no || '', go: () => printDN(d) })))
     .concat(rc.filter(x => !sd.some(d => d.kind === 'grn' && d.data?.dn && d.data.dn === x.dn_no)).map(x => ({ t: 'rcv', no: x.dn_no || '#' + x.id, pno: x.project_no || '', at: x.rcv_date || x.created_at, st: L('استلام قديم', 'Older receipt'), cls: 'gray', ref: x.po_no || '', go: () => sdOpenPath(x.dn_path) })));
-  const T = { miv: L('صرف (MIV)', 'Issue (MIV)'), grn: L('استلام (GRN)', 'Receipt (GRN)'), ret: L('مرتجع', 'Return'), dn: L('ديليفري نوت (للموقع)', 'Delivery note (to site)'), rcv: L('استلام من مورد (قبل 2.26)', 'Supplier delivery (before 2.26)') };
+  const T = { miv: L('صرف (MIV)', 'Issue (MIV)'), grn: L('استلام (GRN)', 'Receipt (GRN)'), ret: L('مرتجع', 'Return'), sdn: L('دليفري من المخزن للموقع (SDN)', 'Store delivery to site (SDN)'), dn: L('ديليفري نوت (للموقع)', 'Delivery note (to site)'), rcv: L('استلام من مورد (قبل 2.26)', 'Supplier delivery (before 2.26)') };
   $('#page').innerHTML = `<div class="page-head"><h1>🗂 ${L('مستندات المخازن', 'Store documents')}</h1></div>
     <div class="filters"><div><select id="sdc-t"><option value="">${L('كل الأنواع', 'All types')}</option>${Object.entries(T).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <div><input id="sdc-p" placeholder="${L('المشروع', 'Project')}"></div><div><input type="date" id="sdc-f"></div><div><input type="date" id="sdc-to"></div><div><input type="search" id="sdc-q" placeholder="${L('بحث بالرقم', 'Search no.')}"></div></div><div id="sdc-g"></div>`;

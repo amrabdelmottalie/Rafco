@@ -196,13 +196,16 @@ async function pageStock() {
       <div><label>النوع</label><select id="s-type">${typeOptions()}</select></div>
       <div><label>الرتبة</label><input id="s-grade" list="dl-sg">${datalist('dl-sg', S.lookups.grade)}</div>
       <div><label>بحث بالكود أو الوصف</label><input type="search" id="s-q"></div>
+      <div><label>${L('قسم المخزن', 'Store section')}</label><select id="s-sec">${secOptions()}</select></div>
       <label class="chk"><input type="checkbox" id="s-nz" checked> الأصناف التي لها رصيد فقط</label>
       <label class="chk"><input type="checkbox" id="s-neg"> الأرصدة السالبة فقط</label>
     </div><div class="kpis" id="s-kpi"></div><div id="s-grid"></div>`;
-  const all = await fetchAll(() => S.sb.from('v_stock').select('*').order('code'));
+  const [all, cards] = await Promise.all([fetchAll(() => S.sb.from('v_stock').select('*').order('code')), itemsLoad(true)]);
+  stockSecs(all, cards);
   const cols = [
     { key: 'code', label: 'كود المادة', f: r => `<span class="ltr">${esc(r.code)}</span>` },
     { key: 'descr', label: 'الوصف', f: r => `<span class="ltr">${esc(r.descr || '')}</span>` },
+    { key: 'sec', label: L('قسم المخزن', 'Store section'), v: r => L(...ITEM_SEC[r.sec]) },
     { key: 'type', label: 'النوع' }, { key: 'grade', label: 'الرتبة' },
     { key: 'thk', label: 'السمك', num: true }, { key: 'size', label: 'المقاس', f: r => `<span class="ltr">${esc(r.size || '')}</span>` }, { key: 'length', label: 'الطول', num: true },
     { key: 'qty_in', label: 'إجمالي الوارد', num: true, sum: true }, { key: 'qty_out', label: 'إجمالي المنصرف', num: true, sum: true }, { key: 'qty_ret', label: 'إجمالي المرتجع', num: true, sum: true },
@@ -221,13 +224,13 @@ async function pageStock() {
       <div class="kpi"><div class="v neg">${rs.filter(r => nz(r.balance) < 0).length}</div><div class="l">أصناف رصيدها سالب</div></div>`; };
   const g = grid($('#s-grid'), { cols, rows: [], onRow: r => showItem(r.code), sortKey: 'code', filters: true, onView: kpis });
   function filter() {
-    const t = $('#s-type').value, gr = $('#s-grade').value.trim().toLowerCase(), q = $('#s-q').value.trim().toLowerCase();
-    cur = all.filter(r => (!t || r.type === t) && (!gr || String(r.grade || '').toLowerCase() === gr) &&
+    const t = $('#s-type').value, sec = $('#s-sec').value, gr = $('#s-grade').value.trim().toLowerCase(), q = $('#s-q').value.trim().toLowerCase();
+    cur = all.filter(r => (!t || r.type === t) && (!sec || r.sec === sec) && (!gr || String(r.grade || '').toLowerCase() === gr) &&
       (!q || String(r.code).toLowerCase().includes(q) || String(r.descr || '').toLowerCase().includes(q)) &&
       (!$('#s-nz').checked || nz(r.balance) !== 0) && (!$('#s-neg').checked || nz(r.balance) < 0));
     g.set(cur);
   }
-  ['s-type', 's-nz', 's-neg'].forEach(id => $('#' + id).onchange = filter);
+  ['s-type', 's-sec', 's-nz', 's-neg'].forEach(id => $('#' + id).onchange = filter);
   $('#s-q').oninput = filter; $('#s-grade').oninput = filter;
   $('#s-xl').onclick = () => exportXlsx(shown, cols, 'Stock');
   filter();

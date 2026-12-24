@@ -46,14 +46,14 @@ async function qcProject(pno, el, kind = 'assembly') {
     // the check form: note (required on reject) + photos of the problem; date and time are set automatically
     const form = await qcCheckForm(b.dataset.qv, sel, k); if (!form) return; const note = form.note || null;
     if (k === 'ship' && b.dataset.qv === 'ok' && !(await mySign())) return;   // 2.16: QC signs the delivery note electronically
-    const rec = { st: b.dataset.qv, by: myName(), at: new Date().toISOString(), note };
+    const rec = { st: b.dataset.qv, by: myName(), at: new Date().toISOString(), note, ...(form.inspector ? { inspector: form.inspector } : {}) };
     let photos = []; try { for (const f of form.files) photos.push(await putFile(pno, 'qa', `QC_${k}_${today()}_${f.name}`, f)); } catch (e) { return fail(e); }
     if (photos.length) rec.photos = photos.length;
     try { for (const i of sel) { const qc = { ...(i.qc || {}), [k]: rec }; const patch = { qc, updated_at: new Date().toISOString() };
         if (rec.st === 'rej') { if (k === 'cut') Object.assign(patch, { cut: false, cut_at: null }); else if (k === 'ship') Object.assign(patch, { ready_ship: false, ready_at: null, location: 'factory' }); else Object.assign(patch, { [k]: 'no', [k + '_at']: null }); }
         const { error } = await S.sb.from('fab_items').update(patch).eq('id', i.id); if (error) throw error; }
       // the permanent record of every check (the item keeps only the latest one)
-      const hist = sel.map(i => ({ item_id: i.id, project_no: pno, mark: i.mark, piece_no: i.piece_no || null, kind: i.kind || kind, stage: k, result: rec.st, note, photos, checked_by: S.user.id, checked_by_name: myName(), checked_at: rec.at }));
+      const hist = sel.map(i => ({ item_id: i.id, project_no: pno, mark: i.mark, piece_no: i.piece_no || null, kind: i.kind || kind, stage: k, result: rec.st, note, photos, checked_by: S.user.id, checked_by_name: myName(), checked_at: rec.at, ...(form.inspector ? { inspector: form.inspector } : {}) }));
       for (let x = 0; x < hist.length; x += 300) { const { error } = await S.sb.from('qc_checks').insert(hist.slice(x, x + 300)); if (error) throw error; }
       const lbl = L(QC_ST.find(x => x[0] === k)[2], QC_ST.find(x => x[0] === k)[1]);
       await logEvent({ pcode: pno }, 'note', `QC ${lbl}: ${rec.st === 'ok' ? 'OK' : 'Reject — ' + note} — ${sel.length} ${L('قطعة', 'pcs')} (${myName()})`);
@@ -66,15 +66,16 @@ function qcCheckForm(st, sel, k) {
   return new Promise(res => {
     const lbl = (QC_ST.find(x => x[0] === k) || [k, k, k]);
     const m = modal({ title: `${st === 'ok' ? '✔ QC OK' : '✖ QC Reject'} — ${L(lbl[2], lbl[1])} — ${sel.length} ${L('قطعة', 'pcs')}`,
-      body: `<p class="ltr muted">${esc(sel.slice(0, 12).map(i => i.mark + (i.kind === 'part' ? '' : '-' + (i.piece_no || 1))).join('، '))}${sel.length > 12 ? ' …' : ''}</p>
+      body: `${qcNameField('qf-by', L('مين من الجودة فحص واستلم', 'Who in Quality checked and received'))}<p class="ltr muted">${esc(sel.slice(0, 12).map(i => i.mark + (i.kind === 'part' ? '' : '-' + (i.piece_no || 1))).join('، '))}${sel.length > 12 ? ' …' : ''}</p>
         <div class="field"><label>${st === 'rej' ? L('المشكلة / سبب الرفض *', 'Problem / reject reason *') : L('ملاحظة (اختياري)', 'Note (optional)')}</label><textarea id="qf-n" rows="3"></textarea></div>
         <div class="field"><label>📷 ${L('صور (اختياري)', 'Photos (optional)')}</label><input type="file" id="qf-f" accept="image/*" multiple capture="environment"><div id="qf-pv" class="qc-thumbs"></div></div>
         <div class="muted" style="font-size:12px">🕘 ${L('التاريخ والوقت بيتسجلوا أوتوماتيك', 'Date and time are recorded automatically')}: <span class="num">${esc(dtShort(new Date().toISOString()))}</span> — ${esc(myName())}</div>`,
       foot: `<button class="btn ${st === 'ok' ? 'green' : 'red'}" id="qf-ok">${st === 'ok' ? '✔ QC OK' : '✖ Reject'}</button>` });
     let done = false; const fin = v => { if (done) return; done = true; res(v); };
     $('#qf-f', m.el).onchange = e => { $('#qf-pv', m.el).innerHTML = [...e.target.files].map(f => `<img src="${URL.createObjectURL(f)}">`).join(''); };
-    $('#qf-ok', m.el).onclick = () => { const note = $('#qf-n', m.el).value.trim(); if (st === 'rej' && !note) return toast(L('اكتب المشكلة', 'Describe the problem'), true);
-      const files = [...$('#qf-f', m.el).files]; m.close(); fin({ note, files }); };
+    qcNameBind(m.el);
+    $('#qf-ok', m.el).onclick = () => { const inspector = qcNameGet(m.el, 'qf-by'); if (inspector === null) return; const note = $('#qf-n', m.el).value.trim(); if (st === 'rej' && !note) return toast(L('اكتب المشكلة', 'Describe the problem'), true);
+      const files = [...$('#qf-f', m.el).files]; m.close(); fin({ note, files, inspector }); };
     new MutationObserver((_, o) => { if (!document.body.contains(m.el)) { o.disconnect(); fin(null); } }).observe(document.body, { childList: true, subtree: true });
   });
 }
@@ -137,7 +138,7 @@ async function itemHistory(id) {
     const state = d === 'na' ? '<span class="muted">N/A</span>' : last ? (last.result === 'ok' ? '<span class="pill in">QC ✔</span>' : '<span class="pill out">✖ ' + L('مرفوضة', 'Rejected') + '</span>') : d ? '<span class="pill ret">' + L('مستنية QC', 'Waiting QC') + '</span>' : '<span class="muted">—</span>';
     return `<div class="ih-st"><div class="ih-h"><b>${L(ar, en)}</b> ${state}${d && d !== 'na' && d !== true ? ` <span class="muted num">${L('اتعمل', 'done')} ${esc(String(d).slice(0, 10))}</span>` : ''}
         ${ws.length ? `<span class="muted"> — ${esc([...new Set(ws.map(w => w.person_name))].join('، '))} · ${fmt(ws.reduce((a, w) => a + nz(w.hours), 0), 1)}h</span>` : ''}</div>
-      ${cs.length ? `<div class="ih-cs">${cs.map((c, n) => `<div class="ih-c ${c.result}"><span class="num">${n + 1}.</span> ${c.result === 'ok' ? '✔ OK' : '✖ Reject'} — <span class="num">${esc(dtShort(c.checked_at))}</span> — ${esc(c.checked_by_name || '')}
+      ${cs.length ? `<div class="ih-cs">${cs.map((c, n) => `<div class="ih-c ${c.result}"><span class="num">${n + 1}.</span> ${c.result === 'ok' ? '✔ OK' : '✖ Reject'} — <span class="num">${esc(dtShort(c.checked_at))}</span> — ${esc(c.inspector ? c.inspector + ' (' + L('سجّلها', 'recorded by') + ' ' + (c.checked_by_name || '') + ')' : c.checked_by_name || '')}
           ${c.note ? `<div>${esc(c.note)}</div>` : ''}${(c.photos || []).length ? `<div class="qc-thumbs">${c.photos.map(p => `<img data-ph="${esc(p)}" alt="📷" title="${L('دوس للتكبير', 'click to enlarge')}">`).join('')}</div>` : ''}</div>`).join('')}</div>` : ''}</div>`; }).join('');
   const ship = dn ? `<div class="ih-st"><div class="ih-h"><b>🚚 ${L('الشحن', 'Shipping')}</b> <span class="pill in">DN ${esc(dn.dn_no || '')}</span> <span class="muted">${esc(dn.truck_no || '')} — ${esc(dn.driver_name || '')} — <span class="num">${esc(dtShort(dn.issued_at || dn.created_at))}</span>${(dn.received_at || dn.recv_at) ? ` — ${L('اتستلمت في الموقع', 'received at site')} <span class="num">${esc(dtShort(dn.received_at || dn.recv_at))}</span>` : ''}</span></div></div>` : '';
   const m = modal({ wide: true, title: `🕘 ${L('سجل القطعة', 'Item history')} — ${i.project_no} — ${tag}`,
