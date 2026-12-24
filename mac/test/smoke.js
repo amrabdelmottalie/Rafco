@@ -1,5 +1,5 @@
 // Opens the built program on a real Mac and checks what can be checked without signing in.
-//   node test/smoke.js "/Applications/RAFCO ERP.app"
+//   node test/smoke.js "/Applications/RAFCO ERP.app" arm64|x64
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { _electron } = require('playwright-core');
 
-const bundle = process.argv[2], SHOTS = path.join(__dirname, '..', 'shots');
+const bundle = process.argv[2], ARCH = process.argv[3], SHOTS = path.join(__dirname, '..', 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 let bad = 0;
 const check = (name, ok, info = '') => { if (!ok) bad++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (info !== '' ? '  ' + info : '')); };
@@ -25,14 +25,14 @@ async function open(executablePath, args) {
 async function installedApp() {
   const { app, page, errors } = await open(path.join(bundle, 'Contents/MacOS/RAFCO ERP'), ['--user-data-dir=' + freshDir()]);
   await page.reload(); await page.waitForTimeout(3000);
-  await page.screenshot({ path: path.join(SHOTS, `login-${process.arch}.png`) });
+  await page.screenshot({ path: path.join(SHOTS, `login-${ARCH}.png`) });
   const r = await page.evaluate(async () => ({
     ver: await desktop.version(), shell: await desktop.shellVersion(), cfg: await desktop.getConfig(), word: 'docxToPdf' in desktop,
     login: !!document.querySelector('input[type=password]')?.offsetParent,
     pdf: new TextDecoder().decode((await desktop.pdfBytes()).slice(0, 5)), png: [...(await desktop.capturePage()).slice(1, 4)],
     server: await fetch((await desktop.getConfig()).supabaseUrl + '/auth/v1/health', { headers: { apikey: (await desktop.getConfig()).supabaseKey } }).then(x => x.status)
   }));
-  check('runs as ' + process.arch, (await app.evaluate(() => process.arch)) === process.arch);
+  check('runs as ' + ARCH, (await app.evaluate(() => process.arch)) === ARCH);
   check('sign-in screen shows', r.login);
   check('screens version', /^\d+\.\d+\.\d+$/.test(r.ver), r.ver + ', shell ' + r.shell);
   check('reaches the server', r.server === 200, r.server);
@@ -47,7 +47,27 @@ async function installedApp() {
   check('a PDF opens in its own window', w.url().startsWith('blob:'), w.url().slice(0, 20));
   check('that window has no bridge', await w.evaluate(() => !window.desktop));
   await app.evaluate(async ({ BrowserWindow }) => { const p = BrowserWindow.getAllWindows().find(b => b.webContents.getURL().startsWith('blob:')); return (await p.webContents.capturePage()).toPNG().toString('base64'); })
-    .then(b => fs.writeFileSync(path.join(SHOTS, `pdf-${process.arch}.png`), Buffer.from(b, 'base64')));
+    .then(b => fs.writeFileSync(path.join(SHOTS, `pdf-${ARCH}.png`), Buffer.from(b, 'base64')));
+  // what the screens use besides plain pages: background workers, WebAssembly, live messages, saving a file, writing Excel
+  const more = await page.evaluate(async () => {
+    const cfg = await desktop.getConfig(), wait = (p, ms = 20000) => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), ms))]);
+    const worker = await wait(new Promise(r => { const w = new Worker(new URL('nest/nestworker.js', location.href).href); w.onerror = e => r('error ' + e.message); setTimeout(() => { w.terminate(); r('ok'); }, 2000); }));
+    const wasm = await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => 'ok', e => String(e));
+    const live = await wait(new Promise(r => { const w = new WebSocket(cfg.supabaseUrl.replace('https', 'wss') + '/realtime/v1/websocket?vsn=1.0.0&apikey=' + cfg.supabaseKey); w.onopen = () => { w.close(); r('ok'); }; w.onerror = () => r('error'); }));
+    const signIn = await fetch(cfg.supabaseUrl + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: cfg.supabaseKey, 'content-type': 'application/json' }, body: '{}' }).then(x => x.status);
+    localStorage.setItem('mac-test', '1');
+    return { worker, wasm, live, signIn, kept: localStorage.getItem('mac-test'), mic: !!navigator.mediaDevices?.getUserMedia };
+  });
+  check('nesting worker starts', more.worker === 'ok', more.worker);
+  check('WebAssembly runs', more.wasm === 'ok', more.wasm);
+  check('live messages connect', more.live === 'ok', more.live);
+  check('sign-in service answers', more.signIn >= 400 && more.signIn < 500, more.signIn);
+  check('keeps its data', more.kept === '1');
+  check('microphone and camera can be asked for', more.mic);
+  const saved = path.join(freshDir(), 'file.txt');
+  await app.evaluate(({ session }, to) => { global.saved = new Promise(r => session.defaultSession.once('will-download', (e, item) => { item.setSavePath(to); item.once('done', (x, state) => r(state)); })); }, saved);
+  await page.evaluate(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['رافكو'])); a.download = 'file.txt'; a.click(); });
+  check('saves a file', (await app.evaluate(() => global.saved)) === 'completed' && fs.readFileSync(saved, 'utf8') === 'رافكو');
   check('no script errors', !errors.length, errors.join(' | '));
   await app.close();
 }

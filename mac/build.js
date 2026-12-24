@@ -1,4 +1,4 @@
-// Builds dist/RAFCO-ERP-Mac.dmg on a Mac, from the web copy at the root of this repository.
+// Builds the two .dmg files in dist/ (Apple silicon and Intel) on a Mac, from the web copy at the root of this repository.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -42,8 +42,8 @@ function makeIcon() {
   for (const d of [WORK, DIST]) fs.rmSync(d, { recursive: true, force: true });
   const dir = prepareApp(), icon = makeIcon();
   const { packager } = await import('@electron/packager');
-  const [out] = await packager({
-    dir, icon, out: path.join(WORK, 'out'), platform: 'darwin', arch: 'universal', asar: true, prune: false,
+  const outs = await packager({
+    dir, icon, out: path.join(WORK, 'out'), platform: 'darwin', arch: ['arm64', 'x64'], asar: true, prune: false,
     electronVersion: require('./package.json').devDependencies.electron,
     appBundleId: 'com.rafcosteel.erp', appCategoryType: 'public.app-category.business',
     extendInfo: {
@@ -51,17 +51,18 @@ function makeIcon() {
       NSCameraUsageDescription: 'RAFCO ERP uses the camera for video calls and photos.'
     }
   });
-  const bundle = path.join(out, 'RAFCO ERP.app');
-  // No Apple Developer account yet, so this is only a local signature. Apple silicon
-  // refuses to start a program without one. macOS still warns on the first opening.
-  run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
-  run('codesign', ['--verify', '--deep', '--strict', bundle]);
-
-  const disk = path.join(WORK, 'disk');
-  fs.mkdirSync(disk);
-  run('ditto', [bundle, path.join(disk, 'RAFCO ERP.app')]);
-  fs.symlinkSync('/Applications', path.join(disk, 'Applications'));
-  fs.copyFileSync(path.join(__dirname, 'first-open.txt'), path.join(disk, 'اقرأني - أول مرة.txt'));
   fs.mkdirSync(DIST);
-  run('hdiutil', ['create', '-volname', 'RAFCO ERP', '-srcfolder', disk, '-fs', 'HFS+', '-format', 'ULFO', path.join(DIST, 'RAFCO-ERP-Mac.dmg')]);
+  for (const out of outs) {
+    const bundle = path.join(out, 'RAFCO ERP.app'), name = out.endsWith('arm64') ? 'AppleSilicon' : 'Intel';
+    // No Apple Developer account yet, so this is only a local signature. Apple silicon
+    // refuses to start a program without one. macOS still warns on the first opening.
+    run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
+    run('codesign', ['--verify', '--deep', '--strict', bundle]);
+    const disk = path.join(WORK, 'disk-' + name);
+    fs.mkdirSync(disk);
+    run('ditto', [bundle, path.join(disk, 'RAFCO ERP.app')]);
+    fs.symlinkSync('/Applications', path.join(disk, 'Applications'));
+    fs.copyFileSync(path.join(__dirname, 'first-open.txt'), path.join(disk, 'اقرأني - أول مرة.txt'));
+    run('hdiutil', ['create', '-volname', 'RAFCO ERP', '-srcfolder', disk, '-fs', 'HFS+', '-format', 'UDZO', path.join(DIST, `RAFCO-ERP-Mac-${name}.dmg`)]);
+  }
 })().catch(e => { console.error(e); process.exit(1); });

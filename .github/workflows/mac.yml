@@ -6,8 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: macos-15-intel   # Apple silicon machines are often fully booked; this one builds both kinds
+  # Every machine builds both files and tests what it can run, so one free machine is enough.
+  mac:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26, macos-15, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -17,40 +21,30 @@ jobs:
         working-directory: mac
       - run: node build.js
         working-directory: mac
-      - run: |
-          APP="work/out/RAFCO ERP-darwin-universal/RAFCO ERP.app"
-          lipo -archs "$APP/Contents/MacOS/RAFCO ERP"
-          plutil -p "$APP/Contents/Info.plist" | grep -E 'LSMinimumSystemVersion|CFBundleIdentifier|CFBundleShortVersion'
-          ls -l dist; shasum -a 256 dist/*.dmg
-          spctl --assess --type execute -v "$APP" || true
+      - run: ls -l dist; shasum -a 256 dist/*.dmg
         working-directory: mac
       - uses: actions/upload-artifact@v4
-        with: { name: dmg, path: mac/dist/*.dmg, compression-level: 0, retention-days: 14 }
-      - uses: actions/upload-artifact@v4
-        with: { name: app-source, path: mac/work/app, retention-days: 1 }
-  test:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix: { os: [macos-26, macos-15-intel] }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: npm ci
+        with: { name: 'dmg-${{ matrix.os }}', path: mac/dist/*.dmg, compression-level: 0, retention-days: 14 }
+      - name: Install from the .dmg and test
         working-directory: mac
-      - uses: actions/download-artifact@v4
-        with: { name: dmg, path: mac/dist }
-      - uses: actions/download-artifact@v4
-        with: { name: app-source, path: mac/work/app }
-      - run: |
-          hdiutil attach dist/RAFCO-ERP-Mac.dmg -mountpoint /tmp/dmg -nobrowse
-          ls -la /tmp/dmg
-          ditto "/tmp/dmg/RAFCO ERP.app" "/Applications/RAFCO ERP.app"
-          node test/smoke.js "/Applications/RAFCO ERP.app"
-        working-directory: mac
+        run: |
+          bad=0
+          try() {
+            hdiutil attach "dist/RAFCO-ERP-Mac-$1.dmg" -mountpoint "/tmp/$1" -nobrowse
+            ls -la "/tmp/$1"
+            APP="/Applications/RAFCO ERP.app"
+            rm -rf "$APP"; ditto "/tmp/$1/RAFCO ERP.app" "$APP"; hdiutil detach "/tmp/$1"
+            codesign --verify --deep --strict "$APP" && echo "PASS signature $1"
+            file "$APP/Contents/MacOS/RAFCO ERP"; plutil -p "$APP/Contents/Info.plist" | grep -E 'LSMinimumSystemVersion|Usage'
+            spctl --assess --type execute -v "$APP" || true
+            node test/smoke.js "$APP" "$2" || bad=1
+          }
+          if [ "$(uname -m)" = arm64 ]; then
+            try AppleSilicon arm64
+            softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          fi
+          try Intel x64
+          exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'shots-${{ matrix.os }}', path: mac/shots, retention-days: 7 }
