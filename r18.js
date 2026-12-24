@@ -42,7 +42,7 @@
 //  N4 + N5. site team: workers grouped by category (daily / sponsored / monthly not sponsored) with chips + search;
 //           a person is on one project at a time — the app asks to move him from the other project
 // ======================================================================
-const CAT3 = { daily: L('عمالة يومية', 'Daily workers'), staff: L('على كفالة الشركة', 'Company-sponsored'), monthly: L('شهرية (مش على الكفالة)', 'Monthly (not sponsored)') };
+const CAT3 = { daily: L('عمالة يومية', 'Daily workers'), staff: L('موظفو الشركة', 'Company employees'), monthly: L('عقود أجير', 'Ajeer contracts') };
 { const base = teamEditor; teamEditor = async function (pno, el, unlocked) {
     await base(pno, el, unlocked);
     const list = $('.tm-list', el); if (!list) return;

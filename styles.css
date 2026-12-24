@@ -218,6 +218,8 @@ h1.pcode-big { color: var(--red); }
 .timeline .tl { padding: 7px 4px; border-bottom: 1px dashed var(--line); }
 .timeline .tl .num { margin-inline-end: 10px; font-size: 12px; }
 .charter .sec { color: var(--navy2); }
+.field label.chk { display: flex; color: var(--text); font-size: 13px; margin: 0; padding: 7px 0; }
+.field .chk input { width: auto; }
 .chks { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .chks.col { flex-direction: column; gap: 6px; }
 .chks.sub { padding-inline-start: 26px; font-style: italic; }
