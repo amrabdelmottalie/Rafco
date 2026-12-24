@@ -44,6 +44,7 @@ jobs:
             softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
           fi
           try Intel x64
+          node test/screens.js || bad=1
           exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
