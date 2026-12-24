@@ -124,28 +124,28 @@ async function rfAiItems(files, say) {
     try { const x = await getBlob(f.path); items.push({ blob: x.blob, name: String(f.name || x.name).split('/').pop() }); } catch (e) { console.warn(f.name, e); failed.push({ name: f.name, why: L('ما نزلش من السيرفر', 'It did not download from the server') }); } }
   return { items, failed };
 }
-// o.manual: asked by the user; o.items: files attached in the chat; o.ask: what the user wrote; o.chat: the answer goes back to the chat; o.say(i, n): progress of the download → { row } or { err, files }
+// o.manual: asked by the user; o.items: files attached in the chat; o.ask: what the user wrote; o.chat: the answer goes back to the chat; o.read(): the download ended → { row } or { err, files }
 async function rfAiMake(r, o = {}) {
   if (!r?.id || !r.pcode) return;
   const old = await rfAiRow(r.id).catch(() => null);
   if (old?.status === 'edited' && !(await confirmBox(L('فيه موديل rafco ai اتعدل في المعاينة 3D. تستبدله بقراية جديدة من ملفات العميل؟', 'There is a rafco ai model that was edited in the 3D preview. Replace it with a new reading of the client files?')))) return { err: L('سيبت الموديل المتعدل زي ما هو.', 'The edited model was kept as it is.'), kept: true };
-  const files = rfAiFiles(await listFiles(r.pcode).catch(() => []));
+  const files = o.got ? o.got.items.concat(o.got.failed) : rfAiFiles(await listFiles(r.pcode).catch(() => []));   // o.got: already downloaded by the chat
   if (!files.length && !o.items?.length && !/[\d\u0660-\u0669]/.test(o.ask || '')) {   // the user's own words are enough when they carry numbers
     const err = L('مفيش ملفات عميل في فولدر الطلب', 'No client files in the RFQ folder'); if (o.manual && !o.chat) toast(err, true); return { err }; }
   const tk = o.chat ? null : toast(`✨ rafco ai ${L('بيعمل موديل 3D من', 'is making a 3D model from')} ${files.length + (o.items?.length || 0)} ${L('ملف…', 'files…')}`);
   try {
-    const got = await rfAiItems(files, o.say); o.read?.(); const mine = o.ask ? [{ name: 'user_message.txt', blob: new Blob([o.ask], { type: 'text/plain' }) }] : [], items = mine.concat(o.items || [], got.items), pk = await aiPack(items), fl = { read: pk.read.filter(x => x.name !== 'user_message.txt'), skipped: pk.skipped.concat(got.failed) };
+    const got = o.got || await rfAiItems(files); o.read?.(); const mine = o.ask ? [{ name: 'user_message.txt', blob: new Blob([o.ask], { type: 'text/plain' }) }] : [], items = mine.concat(o.items || [], got.items), pk = await aiPack(items), fl = { read: pk.read.filter(x => x.name !== 'user_message.txt'), skipped: pk.skipped.concat(got.failed) };
     const hint0 = `${r.pcode} ${r.project_name || ''}`.trim() + '\n\n' + RF_AI_RULES + (o.ask ? `\n\nWHAT THE USER WROTE (it wins over the files; its source is "user"):\n${String(o.ask).slice(0, 6000)}` : '');
-    let m = null, err = '';
+    let m = null, err = '', miss = '';
     for (let t = 0; t < 2 && !m; t++) {
       const j = await aiRead('rf_model', items, t ? `${hint0}\nYour previous answer was rejected: ${err}. Fix it and answer with the full JSON again.` : hint0).catch(e => ({ _e: e.message }));
       if (j?._e) { err = j._e; if (/صلاحية|kind\?/.test(err)) break; continue; }
-      if (j?.found === false && !j.buildings) { err = String(j.notes || ''); if (err || !pk.files.length) break; continue; }
+      if (j?.found === false && !j.buildings) { err = miss = String(j.notes || ''); if (err || !pk.files.length) break; continue; }
       err = rfAiCheck(j); if (!err) m = rfAiTidy(j);
     }
     if (!m && o.chat) return { err: `${RF_AI_FAIL}${err ? `\n${err}` : ''}`, files: fl };
     if (m) m.files = fl;
-    if (!m) { console.warn('rf_model:', err); if (!o.manual) return toast(RF_AI_FAIL, true);   // 2.35 (N80): a box that stays, with the reason
+    if (!m) { console.warn('rf_model:', err); if (!o.manual) return toast(RF_AI_FAIL + (miss ? `: ${miss}` : ''), true);   // 2.35 (N80): a box that stays, with the reason
       return modal({ title: '✨ rafco ai — ' + r.pcode, body: `<div class="msg err">⚠ ${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p>${aiFilesHtml(fl)}` }); }
     const row = { rfq_id: r.id, job_no: r.pcode, revision: (old?.revision ?? -1) + 1, model: m, status: 'new', updated_at: new Date().toISOString() };
     const { data: saved, error } = await S.sb.from('rf_ai_models').upsert(row, { onConflict: 'rfq_id' }).select().single(); if (error) throw error;

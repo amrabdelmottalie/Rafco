@@ -2,7 +2,7 @@
    It reads the order (charter, estimation, quotation) and its files, and its estimate proposal is applied with one button. */
 'use strict';
 
-const AI = { msgs: [], files: [], busy: false, step: '', rfqKey: null, filesOff: false };   // files: attached in this chat
+const AI = { msgs: [], files: [], busy: false, step: '', rfqKey: null, filesOff: false, readSig: '', got: null };   // files: attached in this chat
 function aiCtx() { return S.curRfq || null; }
 // RAFCO AI shows only in Estimation (the estimator's helper) — not in the other modules
 const aiAllowed = () => !!S.profile && can.est() && S.page === 'estim';
@@ -20,12 +20,12 @@ function aiInit() {
   box.innerHTML = `<div class="ac-h"><b>✨ RAFCO AI — ${L('السيلزمان', 'Salesman')}</b><span id="ac-new" title="${L('محادثة جديدة', 'New chat')}">⟲</span><span id="ac-x">✕</span></div>
     <div class="ac-ctx" id="ac-ctx"></div><div class="ac-body" id="ac-body"></div>
     <div class="ac-f"><div class="ac-quick"><button class="btn ghost sm" type="button" id="ac-att">📎 ${L('أرفق أي ملف', 'Attach any file')}</button><button class="btn ghost sm" type="button" id="ac-req">📋 ${L('متطلبات العميل', 'Client requirements')}</button><button class="btn ghost sm" type="button" id="ac-model">🧊 ${L('ارسم الموديل', 'Draw the model')}</button><input type="file" id="ac-pick" multiple hidden></div><div class="ac-chips" id="ac-chips"></div><textarea id="ac-in" placeholder="${L('اكتب لـ RAFCO AI… مثلاً: ادرس المشروع ده وقولي التفاصيل، أو: سعّر المبنى B01', 'Ask RAFCO AI… e.g. study this order, or: price building B01')}"></textarea>
-      <div class="ac-row"><label id="ac-fl"><input type="checkbox" id="ac-files"> ${L('يقرأ ملفات الأوردر', 'read the order files')}</label><div class="grow"></div><button class="btn green sm" id="ac-send">${L('إرسال', 'Send')}</button></div></div>`;
+      <div class="ac-row"><label id="ac-fl"><input type="checkbox" id="ac-files" checked> ${L('يستخدم ملفات الأوردر', 'use the order files')}</label><div class="grow"></div><button class="btn green sm" id="ac-send">${L('إرسال', 'Send')}</button></div></div>`;
   document.body.appendChild(fab); document.body.appendChild(box);
   fab.onclick = () => { box.classList.toggle('hidden'); if (!box.classList.contains('hidden')) { aiDraw(); $('#ac-in').focus(); } };
   $('#ac-x').onclick = () => box.classList.add('hidden');
-  $('#ac-new').onclick = () => { if (AI.busy) return; AI.msgs = []; AI.files = []; AI.filesOff = false; aiDraw(); aiChips(); };
-  // 2.37.1: the user cleared the box himself → never tick it again by itself in this chat
+  $('#ac-new').onclick = () => { if (AI.busy) return; AI.msgs = []; AI.files = []; AI.filesOff = false; AI.readSig = ''; aiDraw(); aiChips(); };
+  // ticked by itself in every chat; the user clears it to leave the order files out of this chat
   $('#ac-files').addEventListener('change', e => { AI.filesOff = !e.target.checked; });
   $('#ac-send').onclick = aiSend;
   $('#ac-att').onclick = () => $('#ac-pick').click();
@@ -40,11 +40,11 @@ function aiInit() {
 }
 function aiDraw() {
   const c = aiCtx(), key = c ? c.id : null;
-  if (key !== AI.rfqKey) { if (AI.rfqKey != null) AI.files = []; AI.rfqKey = key; AI.msgs = []; AI.filesOff = false; aiChips(); }          // a new order starts a new chat (files attached before any order was open stay)
+  if (key !== AI.rfqKey) { if (AI.rfqKey != null) AI.files = []; AI.rfqKey = key; AI.msgs = []; AI.filesOff = false; AI.readSig = ''; AI.got = null; aiChips(); }          // a new order starts a new chat (files attached before any order was open stay)
   $('#ac-ctx').innerHTML = c ? `${L('الأوردر المفتوح', 'Open order')}: <b class="ltr">${esc(c.pcode || '')}</b> — ${esc(c.project_name || '')}` : L('مفيش أوردر مفتوح — افتح أوردر عشان RAFCO AI يشتغل عليه', 'No order open — open an order so RAFCO AI works on it');
-  $('#ac-fl').style.display = c ? '' : 'none';
+  $('#ac-fl').style.display = c ? '' : 'none'; $('#ac-files').checked = !AI.filesOff;
   const B = $('#ac-body');
-  B.innerHTML = (AI.msgs.length ? '' : `<div class="ac-m a">${L('أهلاً 👋 أنا RAFCO AI (السيلزمان). افتح أي أوردر وقولي: "ادرس المشروع"، "سعّر المباني"، "إيه الناقص في الـ Charter؟"، أو اسألني أي حاجة عن الشغل.', 'Hi 👋 I am RAFCO AI (Salesman). Open an order and ask: "study the project", "price the buildings", "what is missing in the charter?" — or ask anything.')}</div>`) +
+  B.innerHTML = (AI.msgs.length ? '' : `<div class="ac-m a">${L('أهلاً 👋 أنا RAFCO AI (السيلزمان). افتح أي أوردر واسأل، وأنا هرجع لملفاته لوحدي: "ادرس المشروع"، "سعّر المباني"، "إيه الناقص في الـ Charter؟"، أو اسألني أي حاجة عن الشغل.', 'Hi 👋 I am RAFCO AI (Salesman). Open an order and ask, I use its files by myself: "study the project", "price the buildings", "what is missing in the charter?" — or ask anything.')}</div>`) +
     AI.msgs.map((m, i) => `<div class="ac-m ${m.role === 'user' ? 'u' : m.err ? 'e' : 'a'}">${esc(m.content)}${m.proposal ? `<div style="margin-top:8px"><button class="btn green sm" data-ap="${i}">${L('طبّق الاقتراح على الاستيميشن', 'Apply to the estimation')}</button> <span class="muted">${(m.proposal.buildings || []).length} ${L('مبنى', 'buildings')}</span></div>` : ''}${m.model ? `${(m.model.model?.buildings || []).slice(0, 4).map(aiModelSvg).join('')}<div style="margin-top:8px"><button class="btn green sm" data-md="${i}">🧊 ${L('افتح الموديل 3D', 'Open the 3D model')}</button></div>` : ''}${aiFilesHtml(m.files)}</div>`).join('') +
     (AI.busy ? `<div class="ac-m a" id="ac-step">… ${esc(AI.step || L('RAFCO AI بيفكر', 'RAFCO AI is thinking'))}</div>` : '');
   $$('[data-ap]', B).forEach(b => b.onclick = () => {
@@ -123,7 +123,7 @@ async function aiMakeModel(c, att, M, say) {
   if (!c) return say({ content: L('عشان أرسم الموديل وأحفظه، افتح الطلب الأول وبعدين اكتب "ارسم الموديل". الملفات اللي أرفقتها هتفضل معايا.', 'Open the order first so that the model is saved in it, then write "draw the model". The attached files stay here.') });
   const ask = M.filter(m => m.role === 'user').map(m => m.content).join('\n');
   aiStep(L('بيقرا الملفات ويرسم الموديل (دقيقة أو اتنين)', 'Reading the files and making the model (a minute or two)'));
-  const x = await rfAiMake(c, { chat: true, manual: true, ask, items: att.map(f => ({ name: f.name, blob: f.blob })), say: (i, n) => aiStep(`${L('بينزل ملفات الطلب', 'Downloading the order files')} ${i}/${n}`), read: () => aiStep(L('بيقرا الملفات ويرسم الموديل (دقيقة أو اتنين)', 'Reading the files and making the model (a minute or two)')) });
+  const x = await rfAiMake(c, { chat: true, manual: true, ask, items: att.map(f => ({ name: f.name, blob: f.blob })), got: AI.filesOff ? { items: [], failed: [] } : await aiOrderItems(await aiOrderList(c)), read: () => aiStep(L('بيقرا الملفات ويرسم الموديل (دقيقة أو اتنين)', 'Reading the files and making the model (a minute or two)')) });
   if (!x?.row) return say({ content: `${x?.kept ? '' : '⚠ '}${x?.err || RF_AI_FAIL}`, files: x?.files });
   aiMarkSent(att, x.row.model.files);
   say({ content: aiModelText(x.row.model), files: x.row.model.files, model: x.row });
@@ -131,25 +131,45 @@ async function aiMakeModel(c, att, M, say) {
 async function aiAnswer(c, t, req, att, M, say) {
   let schema = [];
   if (c && can.est() && !req && /سعر|سعّر|تسعير|price|estimat|شيت|sheet|اقتراح|propos|املا|fill/i.test(t)) { try { await needEstLibs(); schema = estSchema(Est.create({})); } catch (e) { /* chat still works without the sheet */ } }
-  // 2.37 (N106): asking it to read / study the files or drawings ticks the box by itself
+  // the files of the open order are used without being asked for. They go with the message when its words need them, or when the AI
+  // answers that it needs them (AI_NEED); a message that needs no files, or was answered from what is already in the chat, stays cheap
+  const o = c && !AI.filesOff ? await aiOrderList(c) : null, unread = !!o?.files.length && AI.readSig !== o.sig;
+  const words = /ملف|رسوم|رسمة|درو[ءي]ن|اكسل|إكسل|bo?q|مواصف|spec|file|drawing|excel|sheet|pdf|(ا|إ|أ)?قر[اأىي]|ذاكر|ادرس|راجع|سعر|سعّر|تسعير|price|estimat|study|read|المشروع|المبنى|المباني|العميل|الكلاينت|client|project|building/i;
   const asks = /ملف|رسوم|رسمة|درو[ءي]ن|اكسل|إكسل|bo?q|مواصف|file|drawing|excel|pdf/i;
-  if (c && !AI.filesOff && (req || (/(ا|إ|أ)?قر[اأىي]|يقر|ذاكر|ادرس|شوف|افتح|ملف|رسوم|رسمة|درو[ءي]ن|اكسل|إكسل|bo?q|spec|مواصف|file|drawing|read|study|excel|sheet|pdf/i.test(t) && (asks.test(t) || /المشروع|الطلب|العميل|الكلاينت|client/i.test(t))))) $('#ac-files').checked = true;
-  const order = !!(c && $('#ac-files').checked), mine = att.filter(f => !f.sent || req || asks.test(t));
-  // the files are read on this device first (ai_files.js), so that AutoCAD, Word, Excel … reach the AI as text and pictures
-  let pk = null, body = [], failed = [];
-  if (order || mine.length) {
-    const items = mine.map(f => ({ name: f.name, blob: f.blob }));
-    if (order) { const got = await rfAiItems(rfAiFiles(await listFiles(c.pcode).catch(() => [])), (i, n) => aiStep(`${L('بينزل ملفات الطلب', 'Downloading the order files')} ${i}/${n}`)); items.push(...got.items); failed = got.failed; }
-    if (items.length) { pk = await aiPack(items, { onProgress: (i, n, name) => aiStep(`${L('بيقرا', 'Reading')} ${i}/${n}: ${name}`) }); body = await aiBody(pk); }
+  const mine = att.filter(f => !f.sent || req || asks.test(t));
+  const base = { rfq_id: c ? c.id : null, schema, messages: M.filter(m => !m.err && m.content).map(m => ({ role: m.role, content: m.ask || m.content })) };
+  const later = [...new Set([...(o?.files || []).map(f => f.name), ...att.map(f => f.name)])].slice(0, 60);
+  let withFiles = req || mine.length > 0 || (unread && words.test(t));
+  if (!withFiles) {
     aiStep(L('RAFCO AI بيفكر', 'RAFCO AI is thinking'));
+    const d = await aiChatRun({ ...base, read_files: false, ...(later.length ? { files_note: { later } } : {}) });
+    if (!later.length || !AI_NEED.test(d.text || '')) return say({ content: (d.text || '').replace(AI_NEED, '').trim() || '—', proposal: d.proposal || null });
+    withFiles = true;
   }
-  const fl = { read: pk?.read || [], skipped: (pk?.skipped || []).concat(failed) }, some = fl.read.length || fl.skipped.length;
-  const data = await aiChatRun({ rfq_id: c ? c.id : null, read_files: order, schema, ...(some ? { files: body, files_note: fl } : {}), messages: M.filter(m => !m.err && m.content).map(m => ({ role: m.role, content: m.ask || m.content })) });
-  if (body.length && data.files_in == null && mine.length) throw new Error(L('السيرفر لسه ما اتحدثش عشان يستقبل الملفات المرفقة', 'The server is not updated yet to take attached files'));
+  // the files are read on this device first (ai_files.js), so that AutoCAD, Word, Excel … reach the AI as text and pictures
+  const send = att, got = o ? await aiOrderItems(o) : { items: [], failed: [] }, items = send.map(f => ({ name: f.name, blob: f.blob })).concat(got.items);
+  let pk = null, body = [];
+  if (items.length) { pk = await aiPack(items, { onProgress: (i, n, name) => aiStep(`${L('بيقرا', 'Reading')} ${i}/${n}: ${name}`) }); body = await aiBody(pk); }
+  aiStep(L('RAFCO AI بيفكر', 'RAFCO AI is thinking'));
+  const fl = { read: pk?.read || [], skipped: (pk?.skipped || []).concat(got.failed) }, some = fl.read.length || fl.skipped.length;
+  const data = await aiChatRun({ ...base, read_files: !!o?.files.length, ...(some ? { files: body, files_note: fl } : {}) });
+  if (body.length && data.files_in == null && send.length) throw new Error(L('السيرفر لسه ما اتحدثش عشان يستقبل الملفات المرفقة', 'The server is not updated yet to take attached files'));
   const old = data.files_in == null && ((data.read || []).length || (data.skipped || []).length) ? `\n\n📎 ${L('قريت', 'Read')}: ${(data.read || []).join('، ') || '—'}${(data.skipped || []).length ? ` — ⚠ ${L('ما قدرتش أقرا', 'Could not read')}: ${data.skipped.join('، ')}` : ''}` : '';
-  say({ content: ((data.text || '').trim() || '—') + old, proposal: data.proposal || null, files: data.files_in != null && some ? fl : null });
-  aiMarkSent(mine, fl);
-  if (data.files_read || data.files_in) $('#ac-files').checked = false;   // the files were read once in this chat
+  say({ content: ((data.text || '').replace(AI_NEED, '').trim() || '—') + old, proposal: data.proposal || null, files: data.files_in != null && some ? fl : null });
+  aiMarkSent(send, fl); if (o && AI.msgs === M) AI.readSig = o.sig;
+}
+const AI_NEED = /\[\[READ_FILES\]\]/;
+// the files of the open order: the list is asked for with every message (a new upload is noticed), the content is downloaded once
+async function aiOrderList(c) {
+  try { const files = rfAiFiles(await listFiles(c.pcode)); return { files, sig: c.id + '|' + files.map(f => `${f.name}:${f.size || ''}:${f.path}`).join('|') }; }
+  catch (e) { console.warn(e); return { files: [], sig: '', bad: true }; }
+}
+async function aiOrderItems(o) {
+  if (o.bad) return { items: [], failed: [{ name: L('ملفات الأوردر', 'The order files'), why: L('القائمة ما نزلتش من السيرفر. جرّب تاني', 'The list did not come from the server. Try again') }] };
+  if (AI.got?.sig === o.sig) return AI.got;
+  const g = await rfAiItems(o.files, (i, n) => aiStep(`${L('بينزل ملفات الأوردر', 'Downloading the order files')} ${i}/${n}`));
+  if (!g.failed.length && g.items.reduce((a, x) => a + x.blob.size, 0) < 150 * 1048576) AI.got = { ...g, sig: o.sig };
+  return g;
 }
 // 2.37.1: the chat runs as a background job on the server (ai_jobs) and the app polls for the answer,
 // so a phone that drops a long request (mobile data, screen locked) still gets it

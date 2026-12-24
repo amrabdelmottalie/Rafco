@@ -225,5 +225,7 @@ aiRead = async function (kind, items, hint) {
   const p = await aiPack(items || []); if (!p.files.length) return { found: false, notes: p.skipped.map(x => `${x.name}: ${x.why}`).join(' — ') || 'unsupported', _files: p };
   const { data, error } = await S.sb.functions.invoke('ai-read', { body: { kind, files: await aiBody(p), hint, ...(kind === 'rf_model' ? { async: true } : {}) } });
   if (error) throw new Error(await aiReadErr(error)); if (data?.error) throw new Error(data.error);
-  const r = (data?.job_id ? await aiJobWait(data.job_id) : data?.result) || { found: false }; Object.defineProperty(r, '_files', { value: p, enumerable: false }); return r;
+  const r = (data?.job_id ? await aiJobWait(data.job_id) : data?.result) || { found: false };
+  if (data?.job_id) S.sb.from('ai_jobs').update({ result: null }).eq('id', data.job_id).then(() => {}, () => {});   // other accounts can read that table: what came from the client's files does not stay there
+  Object.defineProperty(r, '_files', { value: p, enumerable: false }); return r;
 };
