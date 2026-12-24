@@ -45,7 +45,9 @@ function ewDraw(root, ctx) {
   if (!ctx.design) { ewDraw(root, ctx); box.addEventListener('change', () => ewDraw(root, ctx)); $$('[data-md]', box).forEach(c => c.addEventListener('click', () => setTimeout(() => ewDraw(root, ctx)))); }
 }; }
 // what each answer means with the programs as they are now. "Expandable" already lets the column head slide; only a rigid end wall from an engine without ewc_role holds the rafter up
-const ewNote = (v, known) => (v === 'carry' ? `<div style="margin-top:6px">${L('برنامج الرسم لسه مش بيرسم البوست آند بيم، فمش هيبقى فيه رسومات كاد للمبنى ده.', 'The drawing program cannot draw post and beam yet, so this building gets no CAD drawings.')}</div>`
+const ewNote = (v, known) => (v === 'carry' ? `<div style="margin-top:6px">${typeof pdToolNew2 === 'function' && pdToolNew2(PD.tool)
+    ? L('رسومات الكاد للبوست آند بيم بتطلع مسودة، لأن RAFCO-Frame مش بيبعت مقاس بليتة الكاب بليت ومساميرها.', 'The CAD drawings of a post and beam end wall stay a draft, because RAFCO-Frame does not give the cap plate’s plate and bolts.')
+    : L('برنامج الرسم المتصل مش بيرسم البوست آند بيم، فمش هيبقى فيه رسومات كاد للمبنى ده.', 'The connected drawing program cannot draw post and beam, so this building gets no CAD drawings.')}</div>`
   : v === 'wind' && !known ? `<div style="margin-top:6px"><b>${L('خد بالك', 'Note')}:</b> ${L('موديل STAAD اللي بيطلع من RAFCO-Frame دلوقتي لسه بيخلّي العمود ده يسند الرافتر رأسيًا. لحد ما ده يتصلح هناك، نتيجة الفريم الطرفي ممكن تطلع أخف من اللازم.', 'The STAAD model that RAFCO-Frame makes now still lets this column hold the rafter up. Until that is corrected there, the end frame may come out too light.')}</div>` : '');
 // the other ways a design goes out end here too
 { const base = stSend; stSend = async function (ctx, j, kind, parent) { if (kind === 'design' && !ewAnswer(ctx, document)) throw new Error(EW_ASK); return base(ctx, j, kind, parent); }; }
