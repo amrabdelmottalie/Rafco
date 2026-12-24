@@ -96,7 +96,10 @@ async function peopleAll(force) { if (force || !S._pplAll || Date.now() - (S._pp
 // ── from r4d.js ──
 const ALW = { housing: L('سكن', 'Housing'), transport: L('مواصلات', 'Transportation'), comm: L('اتصالات', 'Communication'), food: L('أكل', 'Food'), other: L('أخرى', 'Other') };
 const wageOf = e => (e.emp_type === 'staff' ? nz(e.basic_salary || e.salary) + (e.basic_salary ? alwSum(e) : 0) : nz(e.salary));
-const yearsBetween = (a, b) => a ? Math.max(0, (new Date(b || today()) - new Date(a)) / (365.25 * 864e5)) : 0;
+// by the calendar, the last day included: ten full years are ten, not 9.998 (the same as settle_figures on the server)
+const yearsBetween = (a, b) => { if (!a) return 0; const s = new Date(String(a).slice(0, 10) + 'T00:00:00Z'), z = new Date(String(b || today()).slice(0, 10) + 'T00:00:00Z'); z.setUTCDate(z.getUTCDate() + 1); if (z <= s) return 0;
+  let m = (z.getUTCFullYear() - s.getUTCFullYear()) * 12 + z.getUTCMonth() - s.getUTCMonth(); const at = n => { const d = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + n, 1)), l = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); d.setUTCDate(Math.min(s.getUTCDate(), l)); return d; };
+  if (at(m) > z) m--; return m / 12 + (z - at(m)) / 864e5 / 365; };
 const LIC_TYPES = ['Private', 'Public / heavy (عمومي)', 'Heavy equipment', 'Motorcycle', 'Light transport'];
 const TERM = { resign: L('استقالة', 'Resignation'), probation: L('انتهاء فترة التجربة (3 شهور)', 'End of probation period (3 months)'), transfer: L('نقل كفالة لشركة أخرى', 'Transfer of sponsorship to another company'), termination: L('إنهاء من الشركة', 'Terminated by the company'), contract_end: L('انتهاء العقد', 'Contract end'), absconded: L('تغيب / هروب', 'Absconded'), other: L('أخرى', 'Other') };
 function eosCalc(e, end, kind) {

@@ -41,8 +41,9 @@ async function buildPayroll(mon, ex) {
   await raisesDue();
   const [emps, att, raises] = await Promise.all([fetchAll(() => S.sb.from('employees').select('*').in('emp_type', ['staff', 'monthly'])), fetchAll(() => S.sb.from('attendance_days').select('*').eq('month', mon)).catch(() => []),
     fetchAll(() => S.sb.from('emp_raises').select('*').eq('status', 'approved'))]);
+  const settled = await settledIn(mon);   // whose last month is paid with the final settlement
   const m0 = mon + '-01', m1 = new Date(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)), 0).toYMD();
-  const live = emps.filter(e => (e.active || (e.terminated_at && e.terminated_at >= m0)) && (!startOf(e) || startOf(e) <= m1) && (!e.end_date || e.end_date >= m0));
+  const live = emps.filter(e => !settled.has(e.id) && (e.active || (e.terminated_at && e.terminated_at >= m0)) && (!startOf(e) || startOf(e) <= m1) && (!e.end_date || e.end_date >= m0));
   const lines = live.map(e => { const a = att.filter(r => r.employee_id === e.id), s = startOf(e), t = e.terminated_at || e.end_date;
     const from = s && s > m0 ? s : m0, to = t && t < m1 ? t : m1, days = Math.min(30, Math.round((new Date(to) - new Date(from)) / 864e5) + 1), f = days >= 28 ? 1 : days / 30;
     const rp = remotePay(e), rk = rp?.sar == null ? 0 : rp.rate * f, own = rp?.instead && rk ? 0 : 1;   // remote pay enters only with a rate to SAR; "instead" replaces the salary
@@ -73,7 +74,7 @@ async function openPayroll(id) {
   const on = (s, f) => { const b = $(s, m.el); if (b) b.onclick = f; };
   on('#py-sl', () => downloadPath(p.slip_path));
   on('#py-re', async () => { await buildPayroll(p.month, p); m.close(); openPayroll(id); });
-  on('#py-hr', () => set({ status: 'hr_ok', hr_by_name: myName(), hr_at: new Date().toISOString() }, L('محتاج اعتماد الحسابات', 'needs accounts approval'), 'accountant'));
+  on('#py-hr', async () => { const st = await settledIn(p.month), x = ls.filter(l => st.has(l.employee_id)); if (x.length) return toast(`${L('الموظفين دول راتب الشهر ده داخل تصفيتهم النهائية. اضغط إعادة الحساب الأول', 'The salary of this month is in the final settlement of these employees. Press Recompute first')}: ${x.map(l => l.name).join('، ')}`, true); return set({ status: 'hr_ok', hr_by_name: myName(), hr_at: new Date().toISOString() }, L('محتاج اعتماد الحسابات', 'needs accounts approval'), 'accountant'); });
   on('#py-acc', () => set({ status: 'acc_ok', acc_by_name: myName(), acc_at: new Date().toISOString() }, L('محتاج اعتماد الـ CEO', 'needs CEO approval'), 'ceo'));
   on('#py-ceo', () => set({ status: 'approved', ceo_by_name: myName(), ceo_at: new Date().toISOString() }, L('اتعتمد — اصرف', 'approved — pay it'), 'accountant'));
   on('#py-x', async () => { const n = await prompt2(L('السبب', 'Reason'), ''); if (!n) return; set({ status: p.status === 'hr_ok' ? 'draft' : 'rejected', note: n }, L('رجع', 'returned') + ': ' + n, 'hr'); });
