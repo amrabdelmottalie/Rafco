@@ -6,6 +6,18 @@ on:
 permissions:
   contents: read
 jobs:
+  # The screens on made-up data, in the same Electron version. Runs without a Mac.
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+        working-directory: mac
+      - run: node build.js --app-only && xvfb-run -a node test/screens.js
+        working-directory: mac
   # Every machine builds both files and tests what it can run, so one free machine is enough.
   mac:
     strategy:

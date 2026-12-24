@@ -40,7 +40,9 @@ function makeIcon() {
 
 (async () => {
   for (const d of [WORK, DIST]) fs.rmSync(d, { recursive: true, force: true });
-  const dir = prepareApp(), icon = makeIcon();
+  const dir = prepareApp();
+  if (process.argv.includes('--app-only')) return;
+  const icon = makeIcon();
   const { packager } = await import('@electron/packager');
   const outs = await packager({
     dir, icon, out: path.join(WORK, 'out'), platform: 'darwin', arch: ['arm64', 'x64'], asar: true, prune: false,
