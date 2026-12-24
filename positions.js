@@ -13,7 +13,7 @@ const POS_DEPTS = {   // the same list as the table pos_depts
 };
 const POS_AR = { ceo: 'CEO', head: L('رئيس قسم', 'Department head'), employee: L('موظف', 'Employee'), viewer: L('فيور', 'Viewer') };
 const POS_HELP = { ceo: L('كل حاجة مفتوحة، والاعتمادات النهائية.', 'Everything, and the final approvals.'), head: L('كل حاجة في الأقسام اللي هتختارها.', 'Everything in the departments you pick.'),
-  employee: L('مفيش حاجة مفتوحة لحد ما رئيس القسم يسندله شغل.', 'Nothing until the department head assigns work.'), viewer: L('بيتفرج بس ومابيغيّرش حاجة.', 'Looks only, changes nothing.') };
+  employee: L('بياخد صفحات قسمه لوحده من غير اعتماد، ورئيس القسم يقدر يشيل منها.', 'Gets the pages of the department, without approvals. The head can take pages away.'), viewer: L('بيتفرج بس ومابيغيّرش حاجة.', 'Looks only, changes nothing.') };
 const posDeptName = d => POS_DEPTS[d] ? L(POS_DEPTS[d].ar, POS_DEPTS[d].en) : d;
 function posLabel(p) {
   if (!p?.pos) return ROLE_AR[p?.role] || p?.role || '';
@@ -77,7 +77,8 @@ function posDialog(u, { activate } = {}) {
     const view = st.pos === 'head' ? $$('[data-pv]', m.el).filter(c => c.checked).map(c => c.dataset.pv) : [];
     const patch = { pos: st.pos, depts: ['head', 'employee'].includes(st.pos) ? st.depts : [], view_depts: view }; if (activate) patch.active = true;
     const { data, error } = await S.sb.from('profiles').update(patch).eq('id', u.id).select('id'); if (error || !data?.length) return fail(error || new Error('permission denied'));
-    m.close(); toast(L('تم الحفظ', 'Saved')); if (typeof refreshInbox === 'function') refreshInbox(); if (S.page === 'users') go('users'); };
+    let none = false; if (st.pos === 'employee') { const { data: up, error: e2 } = await S.sb.from('user_perms').select('perms,active').eq('user_id', u.id).maybeSingle(); none = !e2 && !(up?.active && Object.values(up.perms || {}).some(x => x?.g)); }
+    m.close(); if (none) toast(L('اتحفظ، بس الموظف ده مفيش عنده ولا صفحة مفتوحة. افتحله من "فريق القسم".', 'Saved, but this employee has no open page. Open pages from "My team".'), true); else toast(L('تم الحفظ', 'Saved')); if (typeof refreshInbox === 'function') refreshInbox(); if (S.page === 'users') go('users'); };
   $('#pos-x', m.el)?.addEventListener('click', async () => { if (!(await confirmBox(L('رفض الحساب ده؟ (مش هيقدر يدخل)', 'Reject this account? (no access)')))) return;
     const { error } = await S.sb.from('profiles').update({ active: false }).eq('id', u.id); if (error) return fail(error); m.close(); refreshInbox(); if (S.page === 'users') go('users'); });
 }
