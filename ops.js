@@ -8,8 +8,8 @@ Object.assign(EN, { 'رئيس قسم': 'Department head', 'مهندس': 'Enginee
 const DEPTS = { design: 'التصميم', detailing: 'الديتيلنج', estimation: 'الاستيميشن', fabrication: 'التصنيع', installation: 'التركيب', store: 'المخازن', procurement: 'المشتريات', accounts: 'الحسابات', hr: 'الموارد البشرية', sales: 'المبيعات' };
 const ME = () => S.profile || {};
 const isAdm = () => ME().role === 'admin';
-const isHead = d => isAdm() || (ME().role === 'dept_head' && (!ME().dept || ME().dept === d || (ME().dept === 'estimation' && ['design', 'engineering'].includes(d))));
-const isEngr = d => ['engineer', 'engineering'].includes(ME().role) && (!ME().dept || ME().dept === d);
+const isHead = d => isAdm() || (posIs('head') ? headOf(d) || (d === 'engineering' && (headOf('design') || headOf('estimation'))) : ME().role === 'dept_head' && (!ME().dept || ME().dept === d || (ME().dept === 'estimation' && ['design', 'engineering'].includes(d))));
+const isEngr = d => hasR(['engineer', 'engineering']) && (!ME().dept || ME().dept === d);
 for (const k of Object.keys(STAGES)) STAGES[k].role = [...new Set([...(STAGES[k].role || []), 'dept_head', 'engineer'])];
 MODULES.eng.roles = ['engineering', 'pm', 'dept_head', 'engineer'];
 MODULES.fab.roles = ['fabrication', 'pm', 'dept_head'];
@@ -242,7 +242,7 @@ async function fabProject(pno, el, kind = 'assembly') {
   const phases = [...new Set(items0.map(i => i.phase || 1))].sort((a, b) => a - b), fph = ((S._fph = S._fph || {})[pno]) || 'all';
   const items = fph === 'all' ? items0 : items0.filter(i => (i.phase || 1) === Number(fph));
   const ord = (fph === 'all' ? ords.find(o => ['started', 'issued'].includes(o.status)) || ords[0] : ords.find(o => (o.phase || 1) === Number(fph))) || null;
-  const f = fabProgress(items), head = isHead('fabrication') || ME().role === 'fabrication';
+  const f = fabProgress(items), head = isHead('fabrication') || hasR(['fabrication']);
   const started = ord && ['started', 'issued'].includes(ord.status);
   const asm = items.filter(i => i.kind === 'assembly' && !i.ready_ship), parts = items.filter(i => i.kind === 'part');
   el.innerHTML = `${!ord ? `<div class="msg wait">${L('مدير المشروع لسه ما بدأش أمر التصنيع للمشروع ده', 'The PM has not started the fabrication order yet')}</div>` : ord.status === 'hold' ? `<div class="msg err">⏸ ${L('أمر التصنيع عليه هولد', 'Fabrication order on hold')} — ${esc(ord.hold_reason || '')}</div>` : ''}
@@ -329,7 +329,7 @@ PAGES.store_dn = { t: 'إشعارات التسليم', ico: '🚚', r: () => pag
 async function instProject(pno, el) {
   const items = await fetchAll(() => S.sb.from('fab_items').select('*').eq('project_no', pno).eq('kind', 'assembly').order('mark').order('piece_no'));
   const site = items.filter(i => i.location === 'site'), t = instProgress(items);
-  const can2 = ['installation', 'admin', 'dept_head'].includes(ME().role);
+  const can2 = hasR(['installation', 'admin', 'dept_head']);
   el.innerHTML = `<div class="card"><b>${L('إجمالي التركيب', 'Total')}: ${pbar(t.total, 160)}</b> ${INST_ST.map(([k, en, ar]) => `<span style="margin-inline-start:14px">${L(ar, en)} ${pbar(t.st[k], 70)}</span>`).join('')}
       <span class="muted" style="margin-inline-start:14px">${site.length}/${items.length} ${L('في الموقع', 'on site')}</span>${t.missing ? ` <span class="pill out">${t.missing} ${L('ناقصة', 'missing')}</span>` : ''}</div>
     ${can2 ? `<div class="bulk"><select id="iw-st">${INST_ST.map(([k, en, ar]) => `<option value="${k}">${L(ar, en)}</option>`).join('')}</select><button class="btn green sm" data-sv="yes">✔ OK</button><button class="btn ghost sm" data-sv="no">— ${L('لأ', 'No')}</button>
@@ -354,7 +354,7 @@ delete PAGES.inst_orders;
 // ---------- Procurement: PO invoice / delivery note / ETA (note 15) ----------
 async function pagePoDocs() {
   const pos = await fetchAll(() => S.sb.from('v_pos').select('*').order('id', { ascending: false }));
-  const ed = ['procurement', 'admin', 'storekeeper'].includes(ME().role);
+  const ed = hasR(['procurement', 'admin', 'storekeeper']);
   $('#page').innerHTML = `<div class="page-head"><h1>${L('فواتير وإشعارات أوامر الشراء', 'PO invoices & delivery notes')}</h1></div><div id="pd-g"></div>`;
   grid($('#pd-g'), { rows: pos, footer: true, onRow: p => ed && poDocs(p), cols: [{ key: 'po_no', label: 'PO', f: p => `<b class="ltr">${esc(p.po_no)}</b>` }, { key: 'project_no', label: L('المشروع', 'Project'), f: p => `<span class="ltr">${esc(p.project_no || '')}</span>` },
     { key: 'supplier_name', label: L('المورد', 'Supplier') }, { key: 'total', label: L('الإجمالي', 'Total'), num: true, sum: true }, { key: 'eta', label: L('التوريد المتوقع', 'ETA'), f: p => `<span class="num">${esc(p.eta || p.required_date || '')}</span>` },
@@ -395,8 +395,8 @@ PAGES.po_docs = { t: 'فواتير أوامر الشراء', ico: '🧾', r: () 
       if (['released'].includes(j.status) && can.pm()) out.items.push(['pm', j.project_no, T + ' — Released: ' + (j.stage === 'detailing' && j.part === 'erec' ? '📐 ' + L('رسومات التركيب — اعتمدها للموقع', 'erection package — approve it for the site') : L('ابعته للعميل', 'send to the client')), 'project']);
     }
     const os = await q(() => fetchAll(() => S.sb.from('project_orders').select('project_no,stage,status').eq('status', 'issued').in('stage', ['fabrication', 'installation'])));
-    os.forEach(o => { if (isHead(o.stage) || ME().role === o.stage) out.items.push([o.stage === 'fabrication' ? 'fab' : 'inst', o.project_no, L('أمر ', 'Order: ') + L(STAGES[o.stage].ar, STAGES[o.stage].en), 'stage', o.stage]); });
-    if (['installation', 'admin', 'dept_head'].includes(ME().role)) (await q(() => fetchAll(() => S.sb.from('delivery_notes').select('dn_no,project_no').eq('status', 'issued')))).forEach(d => out.items.push(['inst', d.project_no, L('شحنة في الطريق ', 'Shipment ') + d.dn_no + ' — ' + L('سجّل الاستلام', 'record receipt'), 'stage', 'installation']));
+    os.forEach(o => { if (isHead(o.stage) || hasR([o.stage])) out.items.push([o.stage === 'fabrication' ? 'fab' : 'inst', o.project_no, L('أمر ', 'Order: ') + L(STAGES[o.stage].ar, STAGES[o.stage].en), 'stage', o.stage]); });
+    if (hasR(['installation', 'admin', 'dept_head'])) (await q(() => fetchAll(() => S.sb.from('delivery_notes').select('dn_no,project_no').eq('status', 'issued')))).forEach(d => out.items.push(['inst', d.project_no, L('شحنة في الطريق ', 'Shipment ') + d.dn_no + ' — ' + L('سجّل الاستلام', 'record receipt'), 'stage', 'installation']));
     for (const k of ['eng', 'pm', 'fab', 'inst']) out[k] = out.items.filter(i => i[0] === k).length;
     return out;
   };

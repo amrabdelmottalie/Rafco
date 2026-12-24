@@ -115,7 +115,7 @@ async function clientFilesModal(pcode) { const m = modal({ wide: true, title: `�
 //  A7. receiving: store + installation only (note 1) — "incoming to site" tab in installation
 // ======================================================================
 PAGES.inst_incoming = { t: 'وارد للموقع', ico: '📥', r: () => pageInstIncoming(), g: 'inst' };
-{ const _op = openPo; openPo = async function (id) { await _op(id); if (ME().role === 'procurement') ['#pw-rec', '#pw-rec2'].forEach(s => { const b = $(s); if (b) b.remove(); }); }; }
+{ const _op = openPo; openPo = async function (id) { await _op(id); if (hasR(['procurement'])) ['#pw-rec', '#pw-rec2'].forEach(s => { const b = $(s); if (b) b.remove(); }); }; }
 
 // ======================================================================
 //  A8. procurement progress (note 11): received ÷ requested (tons for steel, value for others), max 95% until the PM closes it

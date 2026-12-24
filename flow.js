@@ -9,7 +9,7 @@ Object.assign(ROLE_AR, { pm: 'مدير مشاريع', fabrication: 'تصنيع',
 Object.assign(EN, { 'أوردر جديد — بانتظار التسعير': 'New order — to be priced', 'العرض جاهز للإرسال': 'Quotation ready to send', 'عرض معدّل مُرسل': 'Revised quote sent',
   'العميل وافق — العقد': 'Client approved — contract', 'العقد للاعتماد': 'Contract for approval', 'مشروع (معتمد)': 'Project (approved)', 'مدير مشاريع': 'Project Manager', 'تصنيع': 'Fabrication', 'تركيب': 'Installation' });
 can.est = () => ['engineering', 'admin'].includes(estRole());
-can.pm = () => ['pm', 'admin'].includes(S.profile?.role);
+can.pm = () => hasR(['pm', 'admin']);
 const STAGES = { design: { ar: 'التصميم', en: 'Design', role: ['engineering'] }, detailing: { ar: 'الديتيلنج', en: 'Detailing', role: ['engineering'] },
   procurement: { ar: 'المشتريات', en: 'Procurement', role: ['procurement'] }, fabrication: { ar: 'التصنيع', en: 'Fabrication', role: ['fabrication'] },
   installation: { ar: 'التركيب', en: 'Installation', role: ['installation'] } };

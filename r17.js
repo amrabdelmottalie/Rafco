@@ -143,8 +143,8 @@ Object.assign(FOLDER_AR, { design: L('التصميم', 'Design'), detailing: L('
 // ======================================================================
 NOTICE_MOD.vinv = 'acc';
 NOTICE_OPEN.vinv = async n => { if (S.page !== 'acc_vendors') await go('acc_vendors'); return payableFile(Number(n.ref)); };
-const canInvReview = () => isCEO() || ['accountant'].includes(ME().role) || isHead('accounts');
-const canInvFinal = () => isCEO() || (ME().role === 'dept_head' && ME().dept === 'accounts');
+const canInvReview = () => isCEO() || hasR(['accountant']) || isHead('accounts');
+const canInvFinal = () => isCEO() || headOf('accounts');
 const PI2 = { pending: [L('مستنية مراجعة المحاسب', 'Waiting for the accountant review'), 'ret'], reviewed: [L('اتراجعت — مستنية اعتماد رئيس الحسابات', 'Reviewed — waiting for the head of accounts'), 'ret'],
   approved: [L('معتمدة نهائي — اتسجلت', 'Final approval — posted'), 'in'], rejected: [L('مرفوضة', 'Rejected'), 'out'] };
 Object.assign(PI_ST, { reviewed: PI2.reviewed });
@@ -195,6 +195,7 @@ async function postVendorInvoice(p, v, lines, note) {
     lines: [{ label: `${p.po_no}${t ? ' — ' + fmt(t.pct, 2) + '% ' + (t.text || '') : ''}`, account_id: acc, qty: 1, price: Math.round(nz(v.amount) / (1 + vat / 100) * 1e6) / 1e6, tax: vat }] };
   const u = r2(D.lines[0].price), tx = r2(nz(v.amount) - u);
   const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toYMD();
+  D.amount_tax = tx;   // the tax left after the net, so the payable is exactly the supplier's figure
   const jl = journalLines(D, false);
   const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
   const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
@@ -294,7 +295,7 @@ poInvSync = async function (poId) { const iv = await fetchAll(() => S.sb.from('p
     const pend = await fetchAll(() => S.sb.from('po_invoices').select('*').in('status', ['pending', 'reviewed']).order('id')).catch(() => []); if (!pend.length) return;
     const pos = await fetchAll(() => S.sb.from('v_pos').select('id,po_no,project_no,supplier_name,total').in('id', [...new Set(pend.map(v => v.po_id))])).catch(() => []);
     const rows = pend.map(v => ({ ...v, ...(pos.find(p => p.id === v.po_id) || {}), id: v.id, st: v.status }));
-    const mineFirst = canInvFinal() && !['accountant'].includes(ME().role) ? 'reviewed' : 'pending';
+    const mineFirst = canInvFinal() && !hasR(['accountant']) ? 'reviewed' : 'pending';
     $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="card"><h3 class="sec" style="margin-top:0">🧾 ${L('فواتير موردين وصلت', 'Supplier invoices received')}</h3>
       <div class="chips" style="margin-bottom:6px"><button class="chip" data-vt="pending">${L('مستنية مراجعة المحاسب', 'Waiting for the accountant')} (${rows.filter(r => r.st === 'pending').length})</button><button class="chip" data-vt="reviewed">${L('مستنية اعتماد رئيس الحسابات', 'Waiting for the head of accounts')} (${rows.filter(r => r.st === 'reviewed').length})</button></div><div id="vi-g3"></div></div>`);
     const show = st => { $$('[data-vt]').forEach(c => c.classList.toggle('on', c.dataset.vt === st));

@@ -117,7 +117,7 @@ function qaPicker(pno, last, after, { start = false } = {}) {
 }
 
 // ── from r12.js ──
-const canQC = () => isAdm() || ME().role === 'qa' || ME().dept === 'qa';
+const canQC = () => isAdm() || hasR(['qa']) || ME().dept === 'qa';
 const qcOf = (i, k) => (i.qc || {})[k] || null;
 const QC_PREV = { st_weld: 'st_fab', st_blast: 'st_weld', st_paint: 'st_blast' };
 function qcBlocked(i, k) { let p = QC_PREV[k]; while (p && i[p] === 'na') p = QC_PREV[p]; if (!p) return null; if (i[p] !== 'yes') return null; const q = qcOf(i, p); return q?.st === 'ok' ? null : p; }

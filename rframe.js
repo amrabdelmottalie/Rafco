@@ -33,6 +33,8 @@ async function rfTab(el, ctx) {
   if (R.summary) rfShowSaved(el, ctx, R);
 }
 
+// a saved table (mezzanine, attachments) is a list; in the form's box it is written as text
+const rfTxt = v => (Array.isArray(v) ? (v.length ? (v.some(x => x && typeof x === 'object') ? JSON.stringify(v) : v.join(', ')) : '') : v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
 function rfPrefill(ctx, R) {
   const r = ctx.r, est = ctx.est(), b = (ctx.blds || []).find(x => x.name === est.building) || {};
   const cell = a => ctx.eng.get('SUMMARY', a), n = v => { const x = Number(String(v ?? '').replace(/[^\d.]/g, '')); return isFinite(x) && x > 0 ? x : null; };
@@ -57,7 +59,7 @@ function rfForm(box, ctx, R, ro) {
   for (const f of RF_FIELDS) {
     if (f.section) { if (open) html += '</div></div>'; html += `<div class="panel"><h4>${esc(L(f.ar, f.en))}</h4><div class="efs">`; open = true; continue; }
     if (f.key === 'drawings') continue;
-    const v = F[f.key] ?? f.default ?? '', dis = ro ? 'disabled' : '';
+    const v = rfTxt(F[f.key] ?? f.default), dis = ro ? 'disabled' : '';
     const lab = `<label title="${esc(f.hint || '')}">${esc(L(f.ar, f.en))}${f.unit ? ` <span class="muted ltr">${esc(f.unit)}</span>` : ''}</label>`;
     if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); html += `<div class="ef">${lab}<select data-rf="${f.key}" ${dis}>${o.concat(o.includes(String(v)) ? [] : [String(v)]).map(x => `<option ${String(x) === String(v) ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>`; }
     else html += `<div class="ef">${lab}<input data-rf="${f.key}" class="${f.kind === 'n' ? 'num' : 'ltr'}" value="${esc(v ?? '')}" placeholder="${esc(f.hint || '')}" ${dis}></div>`;
@@ -80,10 +82,13 @@ function rfForm(box, ctx, R, ro) {
 
 async function rfPoll(root, ctx, id) {
   const run = $('#rf-run', root), go = $('#rf-go', root); if (go) go.disabled = true;
-  $('#rf-out', root).innerHTML = '';
+  $('#rf-out', root).innerHTML = ''; let lost = 0;
   for (;;) {
     if (!document.body.contains(root)) return;
-    let j; try { j = await rfGet('/jobs/' + id); } catch (e) { run.innerHTML = `<div class="ai-box">${esc(e.message)}</div>`; if (go) go.disabled = false; return; }
+    let j; try { j = await rfGet('/jobs/' + id); } catch (e) {
+      if (ctx.design && stNet(e) && ++lost <= 24) { run.innerHTML = `<div class="ai-box" data-rf-lost>${L('الاتصال قطع. RAFCO-Frame مكمل لوحده، والشاشة بتحاول تتصل تاني.', 'The connection dropped. RAFCO-Frame goes on by itself, and the screen is trying to connect again.')}</div>`; await new Promise(res => setTimeout(res, 5000)); continue; }   // two minutes; after that as before
+      run.innerHTML = `<div class="ai-box">${esc(ctx.design ? stWords(e) : e.message)}</div>`; if (go) go.disabled = false; return; }
+    lost = 0;
     run.innerHTML = `<div class="ai-box"><b>${j.status === 'queued' ? '⏳ ' + L('الطلب مستني دوره، والتصميم لسه ما بدأش', 'Waiting for its turn, the design has not started yet') : j.status === 'running' ? '⏳ ' + L('بيصمّم… (التصميم بياخد دقيقة أو اتنين، والرسومات والكالكوليشن نوت دقيقة كمان)', 'Designing… (design takes a minute or two, drawings and the calc note another minute)') : j.status === 'error' ? '⚠ ' + esc(j.error) : '✓ ' + L('خلص', 'Done')}</b>
       <pre class="ltr" style="max-height:160px;overflow:auto;font-size:11px;margin:6px 0 0">${esc((j.log || []).slice(-12).join('\n'))}</pre></div>`;
     if (j.status === 'done') { if (go) go.disabled = false; run.innerHTML = ''; return rfResult(root, ctx, j); }
@@ -98,7 +103,13 @@ function rfSummaryHtml(s) {
       ${(s.warnings || []).length ? `<ul class="ltr">${s.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       <div style="display:flex;gap:18px;margin-top:6px;flex-wrap:wrap"><span>${L('إجمالي الحديد بدون الوصلات', 'Steel excl. connections')}: <b>${fmt(s.total_kg)} kg</b></span><span>${fmt(s.kg_m2, 1)} kg/m²</span>
       <span>${L('الوصلات', 'Connections')}: ${Math.round((s.conn_pct || 0) * 100)}%</span><span>${L('المساحة', 'Area')}: ${fmt(s.area, 1)} m²</span></div></div>
-    ${s.members ? `<div class="panel wide"><h4>🏗 ${L('قطاعات الإطارات', 'Frame sections')}</h4>${t([L('الإطار', 'Frame'), L('العضو', 'Member'), L('من–إلى m', 'From–to m'), L('فلانشة علوية', 'Top flange'), L('الويب', 'Web'), L('فلانشة سفلية', 'Bottom flange'), 'UC', L('الحاكم', 'Governs'), 'kg'],
+    ${(s.buildings || []).length > 1 ? s.buildings.map((b, i) => `<h4 class="rf-each">🏢 ${rfEachName(b, i)}</h4>${rfTablesHtml(b, t)}`).join('') : rfTablesHtml(s, t)}`;
+}
+
+// with several buildings the summary holds the tables of the first one only, so each building shows its own
+const rfEachName = (b, i) => b.zone?.buildings ? `${L('المباني', 'Buildings')} ${esc([].concat(b.zone.buildings).join(' + '))}` : `${L('مبنى', 'Building')} ${esc(b.name || b.building || i + 1)}`;
+function rfTablesHtml(s, t) {
+  return `${s.members ? `<div class="panel wide"><h4>🏗 ${L('قطاعات الإطارات', 'Frame sections')}</h4>${t([L('الإطار', 'Frame'), L('العضو', 'Member'), L('من–إلى m', 'From–to m'), L('فلانشة علوية', 'Top flange'), L('الويب', 'Web'), L('فلانشة سفلية', 'Bottom flange'), 'UC', L('الحاكم', 'Governs'), 'kg'],
       s.members.map(u => `<tr><td>${esc(u.frame)}</td><td>${esc(u.member)} ${esc(u.seg)}</td><td class="ltr">${u.x0}–${u.x1}</td><td class="ltr">${esc(u.flange_top)}</td><td class="ltr">${esc(u.web)}</td><td class="ltr">${esc(u.flange_bot)}</td><td class="num" style="${u.uc > 1 ? 'color:#c00;font-weight:bold' : ''}">${u.uc}</td><td class="ltr">${esc(u.gov)}</td><td class="num">${fmt(u.kg)}</td></tr>`))}</div>` : ''}
     ${s.quantities ? `<div class="panel wide"><h4>⚖ ${L('الكميات', 'Quantities')}</h4>${t([L('البند', 'Item'), L('القطاع', 'Section'), L('العدد / الطول', 'Qty / length'), 'kg'],
       s.quantities.map(q => `<tr><td class="ltr">${esc(q.item)}</td><td class="ltr">${esc(q.section)}</td><td class="ltr">${esc(q.qty)}</td><td class="num">${fmt(q.kg)}</td></tr>`).concat([`<tr><td colspan="3"><b>TOTAL</b></td><td class="num"><b>${fmt(s.total_kg)}</b></td></tr>`]))}</div>` : ''}
@@ -146,7 +157,7 @@ function rfResult(root, ctx, j) {
   const res = j.result, s = res.summary, est = ctx.est(), ro = !ctx.ed, locked = est.status === 'approved';
   const R = (est.inputs || {})._rframe || {};
   const files = res.files.filter(f => f.kind !== 'results').concat(res.files.filter(f => f.kind === 'results'));
-  $('#rf-out', root).innerHTML = `${rfSummaryHtml(s)}
+  $('#rf-out', root).innerHTML = `${rfSummaryHtml({ ...s, buildings: res.buildings })}
     <div class="panel wide"><h4>💰 ${L('التسعير', 'Pricing')}</h4>
       <div class="muted">${L('الأوزان والكميات دي هتتحط في خانات الاستيميشن (الحديد الرئيسي، الوصلات، الرودز، البيرلين والجيرت، الأعمدة ونوع القاعدة)، وتراجعها في تاب التسعير قبل ما توافق.', 'These weights and quantities go into the estimation cells (main steel, connections, rods, purlins and girts, columns and base type); review them in Pricing before approving.')}</div>
       ${ro || locked ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
@@ -159,7 +170,7 @@ function rfResult(root, ctx, j) {
   $$('[data-rfd]', root).forEach(a => a.onclick = async () => {
     const f = files[Number(a.dataset.rfd)]; try { const b = await rfBlob(j.id, f.name); const u = URL.createObjectURL(b); const x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } catch (e) { fail(e); } });
   if (ro) return;
-  const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections } } }; return cur.inputs._rframe; };
+  const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections, buildings: res.buildings || undefined } } }; return cur.inputs._rframe; };
   if ($('#rf-apply', root)) $('#rf-apply', root).onclick = async () => {
     const cells = rfCells(res.estimate), eng = ctx.eng;
     for (const [a, v] of rfGeoCells(j.fields || R.fields)) cells.set(a, v);

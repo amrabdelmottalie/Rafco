@@ -38,7 +38,7 @@ function amountWordsAr(v) {
 async function printTaxInvoice(mv) {
   const co = await companyInfo(); if (!ACC.partners.length) await accLoad();
   const pt = ACC.partners.find(p => p.id === mv.partner_id) || {}, e = v => esc(v ?? ''), n2 = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const qr = mv.qr || zatcaQr({ ...mv, issued_at: mv.issued_at || mv.created_at }, co), due = nz(mv.amount_total) - nz(mv.retention) - nz(mv.advance) - nz(mv.deferred);
+  const qr = mv.qr || zatcaQr({ ...mv, issued_at: mv.issued_at || mv.created_at }, co), due = hal(nz(mv.amount_total) - nz(mv.retention) - nz(mv.advance)), later = nz(mv.deferred), av = advVat(mv);
   const lines = (mv.lines || []).filter(l => nz(l.qty) || nz(l.price));
   await printDoc(`<div class="tinv">
     <div class="ti-h"><div class="en"><b>${e(co.name_en)}</b><br>${e(co.addr_en)}<br>VAT No ${e(co.vat)}<br>C.R ${e(co.cr)}<br>mobil ${e(co.mobile)}</div>
@@ -54,9 +54,11 @@ async function printTaxInvoice(mv) {
     <table class="ti-items"><thead><tr><th>الرقم<br>SL</th><th>رقم الصنف<br>No</th><th>البيــــــان<br>DESCRIPTION</th><th>سعر الوحدة<br>Price</th><th>الكمية<br>Qty</th><th>الضريبة<br>VAT</th><th>القيمة الاجمالي<br>TOTAL</th></tr></thead><tbody>
       ${lines.map((l, i) => { const a = nz(l.qty) * nz(l.price), t = a * nz(l.tax) / 100; return `<tr><td>${i + 1}</td><td>${e(l.code || '')}</td><td class="d">${e(l.label)}</td><td>${n2(l.price)}</td><td>${fmt(l.qty)}</td><td>${n2(t)}</td><td>${n2(a + t)}</td></tr>`; }).join('')}</tbody></table>
     <table class="ti-sum"><tr><td class="v">${n2(mv.amount_untaxed)}</td><td class="k">Total VAT.Excl</td><td class="k ar">المجموع قبل الضريبة</td></tr>
-      <tr><td class="v">${n2(mv.retention)}</td><td></td><td class="k ar">ضمان الاعمال</td></tr><tr><td class="v">${n2(mv.deferred)}</td><td></td><td class="k ar">دفعات مؤجله</td></tr>
-      <tr><td class="v">${n2(mv.advance)}</td><td></td><td class="k ar">دفعات مقدمه</td></tr><tr><td class="v">${n2(mv.amount_tax)}</td><td class="k">VAT ( %15 )</td><td class="k ar">ضريبة القيمة المضافة</td></tr>
-      <tr class="tot"><td class="v">${n2(due)} <span class="words">${e(amountWordsAr(due))}</span></td><td class="k">Balance Due</td><td class="k ar">الاجمالي النهائي</td></tr></table>
+      <tr><td class="v">${n2(mv.retention)}</td><td></td><td class="k ar">ضمان الاعمال</td></tr>
+      <tr><td class="v">${n2(mv.advance)}</td><td></td><td class="k ar">دفعات مقدمه</td></tr><tr><td class="v">${n2(nz(mv.amount_tax) + av)}</td><td class="k">VAT ( %15 )</td><td class="k ar">ضريبة القيمة المضافة</td></tr>${av ? `
+      <tr><td class="v">- ${n2(av)}</td><td class="k">VAT on advance</td><td class="k ar">خصم ضريبة الدفعات المقدمه</td></tr>` : ''}
+      <tr class="tot"><td class="v">${n2(due)} <span class="words">${e(amountWordsAr(due))}</span></td><td class="k">Balance Due</td><td class="k ar">الاجمالي النهائي</td></tr>
+      ${later ? `<tr><td class="v">${n2(due - later)}</td><td class="k">Due now</td><td class="k ar">المستحق الان</td></tr><tr><td class="v">${n2(later)}</td><td class="k">Deferred</td><td class="k ar">دفعات مؤجله تحصل لاحقا</td></tr>` : ''}</table>
     <div class="ti-qr">${qrSvg(qr, 3)}</div>
     <div class="ti-sign"><div>دفعات مقدمة<br><b>Received By</b></div><div>توقيع البائع<br><b>Saler Signture</b></div></div></div>`, `${mv.name} - ${String(pt.name || pt.name_ar || '').replace(/[\\/:*?"<>|]+/g, ' ').trim()}.pdf`, { lh: false, cls: 'inv' });
 }

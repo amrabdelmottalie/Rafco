@@ -63,7 +63,7 @@ document.addEventListener('click', ev => {
 { const base = inboxCounts;
   inboxCounts = async function () {
     const out = await base(); const role = S.profile.role, adm = role === 'admin';
-    if (adm || role === 'sales') {
+    if (adm || hasR(['sales'])) {
       const rs = await fetchAll(() => S.sb.from('rfqs').select('id,pcode,status,project_name,created_by').in('status', ['quote_review', 'est_rejected', 'complaint'])).catch(() => []);
       rs.forEach(r => {
         if (r.status === 'quote_review' && adm) out.items.push(['sales', r.pcode, `📄 ${L('عرض سعر مستني اعتمادك', 'Quotation waiting for your approval')} — ${r.project_name || ''}`, 'rfq']);
@@ -73,7 +73,7 @@ document.addEventListener('click', ev => {
       if (adm) { const ps = await fetchAll(() => S.sb.from('pay_schedule').select('id,project_no,seq,event,amount').eq('status', 'near')).catch(() => []);
         ps.forEach(p => out.items.push(['pm', p.project_no, `⏳ ${L('دفعة', 'Payment')} ${p.seq} (${PAY_EV[p.event] || p.event}) ${L('قربت تستحق', 'is getting close')}: ${money(p.amount)}`, 'paysched', p.project_no])); }
     }
-    if (role === 'pm') { const ps = await fetchAll(() => S.sb.from('pay_schedule').select('id,project_no,seq,event,amount').eq('status', 'near')).catch(() => []);
+    if (hasR(['pm'])) { const ps = await fetchAll(() => S.sb.from('pay_schedule').select('id,project_no,seq,event,amount').eq('status', 'near')).catch(() => []);
       ps.forEach(p => out.items.push(['pm', p.project_no, `⏳ ${L('دفعة', 'Payment')} ${p.seq} (${PAY_EV[p.event] || p.event}) ${L('قربت تستحق', 'is getting close')}: ${money(p.amount)}`, 'paysched', p.project_no])); }
     for (const k of Object.keys(MODULES).concat(['admin'])) out[k] = out.items.filter(i => i[0] === k).length;
     return out;

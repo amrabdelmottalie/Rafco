@@ -1,8 +1,8 @@
 /* RAFCO ERP — HR (note 16) and Project / Cost Control (note 17) */
 'use strict';
 const HOURS_MONTH = 234;                       // 9 h × 6 days × 52 weeks / 12
-can.hr = () => ['hr', 'admin'].includes(S.profile?.role);
-can.pc = () => ['admin', 'pm', 'hr', 'accountant', 'dept_head'].includes(S.profile?.role);
+can.hr = () => hasR(['hr', 'admin']);
+can.pc = () => hasR(['admin', 'pm', 'hr', 'accountant', 'dept_head']);
 const daysTo = d => d ? Math.round((new Date(d) - new Date(today())) / 864e5) : null;
 
 MODULES.hr = { ar: 'الموارد البشرية', en: 'HR', ico: '👥', color: '#9d174d', roles: ['hr'], soon: [] };

@@ -5,7 +5,7 @@
 // ======================================================================
 //  1. Request equipment — on the Installation > Equipment page and the project's Equipment tab
 // ======================================================================
-const canReqEquip = () => isCEO() || ['installation', 'pm', 'dept_head'].includes(ME().role);
+const canReqEquip = () => isCEO() || hasR(['installation', 'pm', 'dept_head']);
 { const base = equipTab; equipTab = async function (el, pno, month) { await base(el, pno, month);
     if (!canReqEquip() || !pno || $('#eq-req', el)) return;
     const head = $('.card > div', el); if (!head) return;
@@ -25,8 +25,8 @@ const canReqEquip = () => isCEO() || ['installation', 'pm', 'dept_head'].include
 // ======================================================================
 //  3. Delivery-note approval: store issues + signs -> QC manager and factory manager sign (any order) -> approved to leave
 // ======================================================================
-const canDnQc = () => isCEO() || ME().role === 'qa' || (ME().role === 'dept_head' && ME().dept === 'qa');
-const canDnProd = () => isCEO() || ME().role === 'fabrication' || isHead('fabrication');
+const canDnQc = () => isCEO() || hasR(['qa']) || headOf('qa');
+const canDnProd = () => isCEO() || hasR(['fabrication']) || isHead('fabrication');
 const DN_APR = { pending: [L('مستنية اعتماد', 'Waiting approval'), 'ret'], approved: [L('معتمدة للخروج', 'Approved to leave'), 'ok'], rejected: [L('مرفوضة — عند المخزن', 'Rejected — back to store'), 'out'] };
 const dnPill = d => { const a = DN_APR[d.approval || 'approved'] || DN_APR.approved; return `<span class="pill ${a[1]}">${a[0]}</span>`; };
 Object.assign(TR_ST, { dn_approval: [L('الدليفري نوت مستنية اعتماد الجودة ومدير المصنع', 'Delivery notes waiting for QC & factory approval'), 'ret'] });

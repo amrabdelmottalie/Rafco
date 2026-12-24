@@ -101,7 +101,7 @@ async function prXlsx(pr, lines) {
 // ---------------- procurement: list of PRs → convert to PO ----------------
 async function openPR(id) {
   const { pr, lines } = await prLoad(id);
-  const proc = ['procurement', 'admin'].includes(ME().role);
+  const proc = hasR(['procurement', 'admin']);
   let stock = {}; try { stock = Object.fromEntries((await fetchAll(() => S.sb.from('v_stock').select('code,balance'))).map(r => [r.code, nz(r.balance)])); } catch (e) {}
   const pos = await fetchAll(() => S.sb.from('purchase_orders').select('id,po_no,status').eq('pr_id', id)).catch(() => []);
   const m = modal({ wide: true, title: `${pr.pr_no} — ${prCatName(pr.category, pr.sub)} — ${pr.project_no || ''} ${pname(pr.project_no)}`, body: `
@@ -143,7 +143,7 @@ PAGES.pr_requests = { t: 'طلبات الشراء من الأقسام', ico: '�
 // procurement inbox: new purchase requests
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base();
-    try { if (['procurement', 'admin'].includes(ME().role)) { const prs = await fetchAll(() => S.sb.from('purchase_requests').select('id,pr_no,project_no,category,sub,requested_by_name').in('status', ['submitted', 'partial']));
+    try { if (hasR(['procurement', 'admin'])) { const prs = await fetchAll(() => S.sb.from('purchase_requests').select('id,pr_no,project_no,category,sub,requested_by_name').in('status', ['submitted', 'partial']));
         prs.forEach(r => out.items.push(['proc', r.project_no || r.pr_no, `${r.pr_no} — ${prCatName(r.category, r.sub)} — ${r.requested_by_name || ''}: ${L('حوّله لأمر شراء', 'convert to a PO')}`, 'pr', r.id]));
         out.proc = out.items.filter(i => i[0] === 'proc').length; } } catch (e) {}
     return out; };

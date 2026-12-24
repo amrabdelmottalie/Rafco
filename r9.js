@@ -10,7 +10,7 @@
    31 manual opening stock is marked "رصيد افتتاحي" and the CEO can lock it per type */
 'use strict';
 
-const isFab = () => isCEO() || ME().role === 'fabrication' || (typeof isHead === 'function' && isHead('fabrication'));
+const isFab = () => isCEO() || hasR(['fabrication']) || (typeof isHead === 'function' && isHead('fabrication'));
 let OLOCK = {};
 async function loadOLock() { try { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'opening_lock').maybeSingle(); OLOCK = data?.value || {}; } catch (e) { OLOCK = {}; } return OLOCK; }
 const projSel = (id, cur = '') => `<select id="${id}"><option value=""></option>${(S.projects || []).filter(p => /^P\d+$/.test(p.project_no)).map(p => `<option value="${esc(p.project_no)}" ${p.project_no === cur ? 'selected' : ''}>${esc(p.project_no)} — ${esc(p.name || '')}</option>`).join('')}</select>`;
@@ -234,14 +234,14 @@ S._shortSet = new Set();
     const out = await base(); const role = ME().role, adm = isCEO(); const q = async fn => { try { return await fn(); } catch (e) { return []; } };
     const sh = await q(() => fetchAll(() => S.sb.from('mat_req_lines').select('id,code,descr,qty,issued,mat_requests!inner(project_no,mr_no)').eq('status', 'short')));
     sh.forEach(l => { l.mat_requests = l.mat_requests || {}; }); S._shortSet = new Set(sh.map(l => l.mat_requests.project_no).filter(Boolean));
-    if (adm || isFab() || role === 'pm') sh.forEach(l => out.items.push([role === 'pm' ? 'pm' : 'fab', l.mat_requests.project_no, `⚠ ${L('ناقص في المخزن', 'Short in the store')}: ${l.code || ''} ${l.descr || ''} (${fmt(nz(l.qty) - nz(l.issued))}) — ${l.mat_requests.mr_no}`, 'notice_mq', l.id]));
+    if (adm || isFab() || hasR(['pm'])) sh.forEach(l => out.items.push([hasR(['pm']) ? 'pm' : 'fab', l.mat_requests.project_no, `⚠ ${L('ناقص في المخزن', 'Short in the store')}: ${l.code || ''} ${l.descr || ''} (${fmt(nz(l.qty) - nz(l.issued))}) — ${l.mat_requests.mr_no}`, 'notice_mq', l.id]));
     if (adm || isStore()) { (await q(() => fetchAll(() => S.sb.from('mat_req_lines').select('id,mat_requests!inner(project_no,mr_no)').eq('status', 'pending')))).forEach(l => (l.mat_requests = l.mat_requests || {}) && out.items.push(['store', l.mat_requests.project_no, `📤 ${L('بند صرف مستني المخزن', 'Material line waiting for the store')} — ${l.mat_requests.mr_no}`, 'notice_mq', l.id]));
       const un = await q(() => fetchAll(() => S.sb.from('remnants').select('id').eq('status', 'in_stock').eq('labeled', false))); if (un.length) out.items.push(['store', '—', `♻ ${un.length} ${L('بواقي نستنج محتاجة ليبل', 'nesting remnants need a label')}`, 'go', 'store_remnants']); }
     const srs = await q(() => fetchAll(() => S.sb.from('site_requests').select('*').in('status', ['open', 'store', 'short', 'po', 'available'])));
     srs.forEach(r => { const t = `${r.kind === 'sheeting' ? '⚠ ' + L('الشيتنج ما وصلش', 'Sheeting not arrived') : '📦 ' + L('باقي من المخزن', 'Remainder from the store')} — ${SR_ST[r.status]?.[0] || r.status} (${r.sr_no || ''})`;
       if (r.status === 'store' && (adm || isStore())) out.items.push(['store', r.project_no, t, 'notice_sr', r.id]);
-      if (['open', 'short', 'po'].includes(r.status)) { if (adm || role === 'procurement') out.items.push(['proc', r.project_no, t, 'notice_sr', r.id]); if (role === 'pm') out.items.push(['pm', r.project_no, t, 'notice_sr', r.id]);
-        if (role === 'installation') out.items.push(['inst', r.project_no, t, 'notice_sr', r.id]); } });
+      if (['open', 'short', 'po'].includes(r.status)) { if (adm || hasR(['procurement'])) out.items.push(['proc', r.project_no, t, 'notice_sr', r.id]); if (hasR(['pm'])) out.items.push(['pm', r.project_no, t, 'notice_sr', r.id]);
+        if (hasR(['installation'])) out.items.push(['inst', r.project_no, t, 'notice_sr', r.id]); } });
     for (const k of Object.keys(MODULES).concat(['admin'])) out[k] = out.items.filter(i => i[0] === k).length;
     return out; };
   const ob = openByCode;

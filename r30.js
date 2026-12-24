@@ -4,7 +4,7 @@
 //   · proforma → the PI PDF · rejected → the reason · requested → accounts: issue it; others: still with accounts
 //   used by: Accounts → طلبات الفواتير, the project's طلبات الفواتير tab (PM / sales)
 // ======================================================================
-const irAccRole = () => ['admin', 'accountant'].includes(S.profile?.role);
+const irAccRole = () => hasR(['admin', 'accountant']);
 async function irOpen(r) {
   if (!r) return;
   if (r.status === 'requested') return irAccRole() && typeof openInvReq === 'function' ? openInvReq(r) : toast(L('الطلب لسه عند الحسابات — الفاتورة ما اتصدرتش', 'Still with accounts — not issued yet'));

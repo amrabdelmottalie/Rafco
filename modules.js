@@ -21,7 +21,7 @@ const MODULES = {
   acc: { ar: 'الحسابات', en: 'Accounting', ico: '🧾', color: '#334155', roles: [],
     soon: ['الفواتير الإلكترونية والربط مع الزكاة والضريبة — ZATCA e-Invoicing', 'العملاء والموردين (حسابات) — AR / AP', 'القيود ودليل الحسابات — Journal & Chart of Accounts', 'التقارير المالية والضريبة — Financial & VAT Reports'] }
 };
-const modVisible = k => ['admin', 'viewer'].includes(S.profile?.role) || (MODULES[k]?.roles || []).includes(S.profile?.role);
+const modVisible = k => hasR(['admin', 'viewer']) || (MODULES[k]?.roles || []).includes(S.profile?.role);
 
 PAGES.home = { t: 'الرئيسية', ico: '⌂', r: () => pageHome(), g: 'home' };
 for (const k of Object.keys(MODULES)) if (!Object.values(PAGES).some(p => p.g === k)) PAGES['m_' + k] = { t: MODULES[k].ar, ico: MODULES[k].ico, r: () => pageSoon(k), g: k };
@@ -73,7 +73,7 @@ async function pageHome() {
       <div class="tico">${m.ico}</div><div class="tname">${L(m.ar, m.en)}</div>
       <div class="tstat" id="ts-${k}">${!ok ? L('لا توجد صلاحية', 'No access') : soon ? `<span class="pill gray">${L('قريباً', 'Coming soon')}</span>` : ''}</div></div>`;
   }).join('');
-  $('#page').innerHTML = `<div class="page-head"><h1>RAFCO ERP</h1><div class="grow"></div><span class="muted">${esc(S.profile.full_name || '')} — ${ROLE_AR[S.profile.role]}</span></div>
+  $('#page').innerHTML = `<div class="page-head"><h1>RAFCO ERP</h1><div class="grow"></div><span class="muted">${esc(S.profile.full_name || '')} — ${posLabel(S.profile)}</span></div>
     <div class="tiles">${tiles}</div>`;
   $$('.tile', $('#page')).forEach(t => t.onclick = () => { const k = t.dataset.m; if (!modVisible(k)) return toast('ليس لديك صلاحية لهذا القسم', true); go(firstPage(k)); });
   // quick numbers on the panels

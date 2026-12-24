@@ -7,7 +7,7 @@
 // ======================================================================
 PO_LIM = null;
 poLimit = async function () { if (PO_LIM == null) { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'po_limits').maybeSingle(); PO_LIM = Number(data?.value?.ceo) || 5000; } return PO_LIM; };
-const procMgrOnly = () => ME().role === 'dept_head' && ME().dept === 'procurement';
+const procMgrOnly = () => headOf('procurement');
 // categories that never wait for the PM to open procurement (store, maintenance, tools, RAFCO 1001, rentals)
 // the gate is the PM's "Procurement" stage order of the project (Start this stage = open procurement)
 // the step a draft is waiting for: gate → substitution → procurement manager → CEO
@@ -149,6 +149,7 @@ reviewVendorInvoice = async function (poId, invId) {
         lines: [{ label: `${p.po_no}${t ? ' — ' + fmt(t.pct, 2) + '% ' + (t.text || '') : ''}`, account_id: acc, qty: 1, price: Math.round(nz(v.amount) / (1 + vat / 100) * 1e6) / 1e6, tax: vat }] };
       const u = r2(D.lines[0].price), tx = r2(nz(v.amount) - u);
       const due = new Date(D.move_date); due.setDate(due.getDate() + nz(p.due_days)); D.due_date = due.toYMD();
+      D.amount_tax = tx;   // the tax left after the net, so the payable is exactly the supplier's figure
       const jl = journalLines(D, false);
       const { data: nm } = await S.sb.rpc('next_move_name', { p_type: 'in_invoice' });
       const mv = await accPost({ name: nm, move_type: 'in_invoice', journal_id: ACC.jrn.find(j => j.type === 'purchase')?.id || null, move_date: D.move_date, due_date: D.due_date, partner_id: pt.id,
@@ -182,7 +183,7 @@ poNotifyApprover = async function (po, need, net) {
 };
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base();
-    try { if (ME().role === 'pm' || isAdm()) { const ls = await fetchAll(() => S.sb.from('po_lines').select('po_id,descr,sub_from,purchase_orders!inner(po_no,project_no)').eq('sub_status', 'pending')).catch(() => []);
+    try { if (hasR(['pm']) || isAdm()) { const ls = await fetchAll(() => S.sb.from('po_lines').select('po_id,descr,sub_from,purchase_orders!inner(po_no,project_no)').eq('sub_status', 'pending')).catch(() => []);
         const seen = new Set(); ls.forEach(l => { if (seen.has(l.po_id)) return; seen.add(l.po_id); out.items.push(['pm', l.purchase_orders?.project_no, `⇄ ${l.purchase_orders?.po_no}: ${L('تبديل صنف مستني موافقتك', 'item substitution waiting for you')} — ${l.sub_from} → ${l.descr}`, 'po_sub', l.po_id]); });
         out.pm = out.items.filter(i => i[0] === 'pm').length; } } catch (e) { console.warn(e); }
     return out; };

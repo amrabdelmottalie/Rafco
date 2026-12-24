@@ -3,7 +3,7 @@
    machine uptime + breakdown loop + spare parts, bolt list. */
 'use strict';
 
-const hasRole = (...r) => isCEO() || r.includes(ME().role);
+const hasRole = (...r) => isCEO() || hasR(r);
 const pmRole = () => (typeof can.pm === 'function' ? can.pm() : hasRole('pm'));
 const accRole = () => (typeof can.acc === 'function' ? can.acc() : hasRole('accountant'));
 const seqNo = async (tbl, pre) => { const { count } = await S.sb.from(tbl).select('id', { count: 'exact', head: true }); return `${pre}-${today().slice(0, 4)}-${String((count || 0) + 1).padStart(3, '0')}`; };

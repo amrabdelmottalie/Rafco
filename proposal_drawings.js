@@ -3,14 +3,19 @@
    Off until an admin turns it on (app_settings.proposal_drawings). Off = the screens work exactly as before.
    Building types the tool cannot draw yet keep the RAFCO-Frame drawings, and the screen says why. */
 'use strict';
-const PD = { on: false, flag: false, once: false, tick: 0 };
+const PD = { on: false, flag: false, once: false, tick: 0, tool: null };
 const PD_RF = /^drawings_(client|full)$/;                    // the files of RAFCO-Frame that this replaces
 const PD_SET = { client: L('نسخة العميل (من غير قطاعات)', 'Client copy (no sections)'), full: L('النسخة الكاملة بالقطاعات (داخلي)', 'Full set with sections (internal)') };
 /** the switch, and whether this user may order drawings (others keep the RAFCO-Frame drawings) */
 async function pdLoad() {
   try { const { data, error } = await S.sb.from('app_settings').select('value').eq('key', 'proposal_drawings').maybeSingle(); if (error) throw error;
     PD.flag = data?.value === true || data?.value === 'true'; PD.on = PD.flag && (await S.sb.rpc('draw_can_order')).data === true; } catch (e) { PD.on = false; }
-  return PD.on;
+  await pdTool(); return PD.on;
+}
+/** the version of the drawing program that is connected (the last one seen). It says which building types it can draw; when it cannot be read, only the types that every version draws are sent */
+async function pdTool() {
+  try { const { data, error } = await S.sb.from('draw_workers').select('version,last_seen').order('last_seen', { ascending: false, nullsFirst: false }).limit(1); if (error) throw error; PD.tool = data?.[0]?.last_seen ? data[0].version : null; } catch (e) { PD.tool = null; }
+  return PD.tool;
 }
 const pdWhy = why => (why || []).map(w => L(w.ar, w.en)).join(L('، ', ', '));
 
@@ -29,7 +34,7 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 // the design request: no drawings from RAFCO-Frame when the drawing tool will make them
 { const base = rfPostRaw; rfPostRaw = async function (p, body) {
     const o = body?.options, once = PD.once; if (p === '/jobs') PD.once = false;
-    if (p !== '/jobs' || !pdHere($('.rf')?._ctx) || once || !o?.drawings || RF75_ONCE || pdUnsupported(body.fields, o).length) return base(p, body);
+    if (p !== '/jobs' || !pdHere($('.rf')?._ctx) || once || !o?.drawings || RF75_ONCE || pdUnsupported(body.fields, o, false, PD.tool).length) return base(p, body);
     const out = await base(p, { ...body, options: { ...o, drawings: false } }), ctx = $('.rf')?._ctx;
     if (out.ok && out.j?.id && ctx) rf75Save(ctx, { pd_job: out.j.id });      // drawings were asked for with this design
     return out; }; }
@@ -62,10 +67,13 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
-  const info = { fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+  const info = { design: !!ctx.design, tool: PD.tool, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
       project: { job_no: r.pcode || r.job_no, name: r.project_name, building: e.building, client: client.name || r.client_name } };
   try {
-    const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (!own.design || !file) return own;
+    const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (own.check) return { design: true, file: async () => {      // shared columns: only the file has the whole frame, so there is nothing to fall back on
+      const d = pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), null, info); if (!own.check(d)) throw new Error(L('ملف بيانات الرسم مش مطابق لنتيجة التصميم', 'The drawing data file does not match the result of the design'));
+      pdAddIssues(d, own.issues); return d; } };
+    if (!own.design || !file) return own;
     // read only when the drawings are ordered; if it cannot be read, our own reading of the result is used
     return { design: own.design, file: async () => { try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), own.design, info); } catch (x) { console.warn('design_data', x); return own.design; } } };
   } catch (x) { console.error('proposal drawings', x); return { why: [{ ar: 'بيانات التصميم مش كاملة (' + x.message + ')', en: 'the design data is not complete (' + x.message + ')' }] }; }
@@ -88,7 +96,7 @@ async function pdOrder(ctx, j, design) {
 async function pdPanel(root, ctx, j, design) {
   const out = $('#rf-out', root), my = ++PD.tick, live = () => my === PD.tick && document.body.contains(root) && $('#rf-out', root) === out;
   if (!$('#pd-box', out)) pdBox(out, `<div class="muted">…</div>`);
-  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select('id,options,status,attempts,error_code,error,error_items,result,created_at,hold,released_at,release_reason').eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
+  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select('id,options,status,attempts,error_code,error,error_items,result,created_at,hold,released_at,release_reason,issues:design->issues').eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
     return ['client', 'full'].map(s => (data || []).find(d => d.options?.set === s)); };
   let shown = false;
   const show = async () => {
@@ -98,7 +106,7 @@ async function pdPanel(root, ctx, j, design) {
       pdBox(out, `<div class="msg warn">⚠ ${L('الرسومات ما اتطلبتش', 'The drawings were not ordered')}: ${esc(e.message)}</div>${pdAgainBtn(ctx, design, true)}`), pdWire(root, ctx, j, design, []); return; }
     if (!live()) return;
     shown = true; const open = rows.some(pdOpen), queued = open && !rows.some(d => d?.status === 'running'), off = !pdFresh(pc?.last_seen);
-    pdBox(out, `${rows[0] || rows[1] ? `<table class="erows"><tbody>${rows.map((d, i) => `<tr><td><b>${esc(PD_SET[['client', 'full'][i]])}</b></td><td>${pdState(d, rows[1])}</td></tr>`).join('')}</tbody></table>${pdHeld(rows[0], ctx)}` : `<div class="muted">${L('لسه ما اتطلبتش رسومات للتصميم ده', 'No drawings were ordered for this design yet')}</div>`}
+    pdBox(out, `${rows[0] || rows[1] ? `<table class="erows"><tbody>${rows.map((d, i) => `<tr><td><b>${esc(PD_SET[['client', 'full'][i]])}</b></td><td>${pdState(d, rows[1])}</td></tr>`).join('')}</tbody></table>${pdHeld(rows[0], ctx)}${pdNote(rows[1] || rows[0])}` : `<div class="muted">${L('لسه ما اتطلبتش رسومات للتصميم ده', 'No drawings were ordered for this design yet')}</div>`}
       ${queued && busy ? `<div class="msg wait">${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني، وممكن تاخد ساعة أو اتنين. هتترسم لوحدها بعده.', 'Waiting its turn: the drawing PC is busy with other work, which can take an hour or two. It is drawn by itself after that.')} <span class="muted">${esc(busy)}</span></div>` : ''}
       ${open && off && !busy ? `<div class="msg wait">${L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
       ${rows.some(pdDone) ? `<div class="muted" style="margin-top:4px">${L('الملفات اتحفظت في فولدر المشروع (estimation).', 'The files are in the project folder (estimation).')} ${pdFree(rows[0]) ? L('نسخة العميل بتتعلّم لوحدها مع الكوتيشن.', 'The client copy is ticked for the quotation by itself.') : L('نسخة العميل بتاعة التصميم ده لسه مش في الفولدر: النسخة اللي اسمها OLD COPY لتصميم أقدم، ومش بتتعلّم مع الكوتيشن.', 'The client copy of this design is not in the folder yet. A file named OLD COPY is of an earlier design and is not ticked for the quotation.')}</div>` : ''}
@@ -156,6 +164,12 @@ function pdHeld(d, ctx) {
     ${fails ? L('فيه قطاع أو وصلة مش مستحملة (نسبة أكبر من 1.00)، فنسخة العميل مش هتطلع. عدّل التصميم وارسم تاني.', 'A member or a connection fails (ratio over 1.00), so the client copy cannot go out. Change the design and draw again.') : L('افتح النسخة الكاملة وراجع النقط دي. لو فيه غلط، عدّل التصميم وارسم تاني. لو سليمة، اكتب السبب.', 'Open the full set and look at these points. If something is wrong, change the design and draw again. If it is right, write the reason.')}
     ${L('السطور دي داخلية، ما تتبعتش للعميل.', 'These lines are internal: do not send them to the client.')}
     ${ctx.ed && !fails ? `<div style="margin-top:6px"><input id="pd-why" maxlength="500" style="width:min(420px,100%)" placeholder="${L('ليه نسخة العميل تنفع تطلع؟', 'Why may the client copy go out?')}"> <button class="btn sm" id="pd-free" disabled>${L('اسمح بنسخة العميل', 'Allow the client copy')}</button></div>` : ''}</div>`;
+}
+/** purlins and girts that are heavier than the sheets say. It holds nothing here: the client copy shows none of their sections */
+function pdNote(d) {
+  const i = (Array.isArray(d?.issues) ? d.issues : []).find(q => q.id === PD_HEAVY); if (!i) return '';
+  return `<div class="msg wait" id="pd-heavy"><b>⚠ ${L('فيه مدادات أو جيرتات قطاعها غير المكتوب على اللوحات', 'Some purlins or girts have another section than the sheets say')}</b><div class="ltr">${esc(i.text)}</div>
+    ${L('خد القطاعات دي من كميات RAFCO-Frame، مش من لوحات النسخة الكاملة. نسخة العميل مش مكتوب فيها قطاعات المدادات والجيرتات.', 'Take these sections from the quantities of RAFCO-Frame, not from the sheets of the full set. The client copy does not show the sections of purlins and girts.')}</div>`;
 }
 function pdState(d, full) {
   if (!d) return '—';

@@ -38,8 +38,8 @@ if (typeof CH_WP !== 'undefined' && !CH_WP.some(x => x[0] === 'misc')) CH_WP.pus
 addProjTab('pay', () => '💰 ' + L('جدول الدفعات', 'Payment schedule'), (el, code) => paySchedTab(el, code));
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } }; const role = ME().role, adm = isCEO();
-    if (adm || role === 'pm') (await q(() => fetchAll(() => S.sb.from('pay_schedule').select('id,project_no,seq,event,amount').eq('status', 'due')))).forEach(r => out.items.push(['pm', r.project_no, `💰 ${L('دفعة', 'Payment')} ${r.seq} (${PAY_EV[r.event]}) ${L('مستحقة — اطلب الفاتورة', 'due — request the invoice')}: ${money(r.amount)}`, 'paysched', r.project_no]));
-    if (adm || role === 'sales') { const cs = await q(() => fetchAll(() => S.sb.from('contracts').select('id,pcode,schedule_status,status').eq('status', 'approved')));
+    if (adm || hasR(['pm'])) (await q(() => fetchAll(() => S.sb.from('pay_schedule').select('id,project_no,seq,event,amount').eq('status', 'due')))).forEach(r => out.items.push(['pm', r.project_no, `💰 ${L('دفعة', 'Payment')} ${r.seq} (${PAY_EV[r.event]}) ${L('مستحقة — اطلب الفاتورة', 'due — request the invoice')}: ${money(r.amount)}`, 'paysched', r.project_no]));
+    if (adm || hasR(['sales'])) { const cs = await q(() => fetchAll(() => S.sb.from('contracts').select('id,pcode,schedule_status,status').eq('status', 'approved')));
       const ps = await q(() => fetchAll(() => S.sb.from('pay_schedule').select('project_no,confirmed_by_name')));
       cs.filter(c => c.pcode && (!ps.some(p => p.project_no === c.pcode) || ps.some(p => p.project_no === c.pcode && !p.confirmed_by_name))).forEach(c => out.items.push(['sales', c.pcode, `💰 ${c.schedule_status === 'manual_needed' ? L('ادخل جدول الدفعات يدوي', 'enter the payment schedule manually') : L('راجع وأكد جدول الدفعات', 'review and confirm the payment schedule')}`, 'paysched', c.pcode])); }
     for (const k of Object.keys(MODULES).concat(['admin'])) out[k] = out.items.filter(i => i[0] === k).length; return out; };

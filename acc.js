@@ -1,7 +1,7 @@
 /* RAFCO ERP — Accounting (note 18), Odoo-style: chart of accounts, journals, customer invoices, vendor bills, payments,
    journal entries, VAT 15%, analytic (cost centre) per project, reports. Starting point — to be adapted later. */
 'use strict';
-can.acc = () => ['admin', 'accountant'].includes(S.profile?.role);
+can.acc = () => hasR(['admin', 'accountant']);
 MODULES.acc.roles = ['accountant']; MODULES.acc.soon = [];
 const ACC = { accs: [], jrn: [], partners: [] };
 async function accLoad() {
@@ -25,7 +25,7 @@ async function editMove(mv, type) {
   const ccs = (await ccCentres().catch(() => [])).filter(c => c.status === 'active');
   type = mv?.move_type || type;
   const inv = ['out_invoice', 'out_refund', 'in_invoice', 'in_refund'].includes(type), pay = ['in_payment', 'out_payment'].includes(type), sale = type.startsWith('out_') || type === 'in_payment';
-  const ro = mv && mv.state !== 'draft';
+  const ro = mv && mv.state !== 'draft', cust = ['out_invoice', 'out_refund'].includes(type);   // cust: retention and advance
   const D = mv ? JSON.parse(JSON.stringify(mv)) : { move_type: type, move_date: today(), state: 'draft', lines: inv ? [{ label: '', account_id: (accBy(sale ? '401000' : '501000') || {}).id, qty: 1, price: 0, tax: 15 }] : pay ? [] : [{ account_id: null, label: '', debit: 0, credit: 0 }, { account_id: null, label: '', debit: 0, credit: 0 }] };
   if (!D.lines) D.lines = [];
   const kindP = sale ? ['customer', 'both'] : ['vendor', 'both'];
@@ -36,11 +36,13 @@ async function editMove(mv, type) {
       <div class="field"><label>${L('المشروع (مركز التكلفة)', 'Project (cost centre)')}</label><select id="mv-pr" ${ro ? 'disabled' : ''}>${projOptions(D.project_no || '', false)}</select></div>
       <div class="field"><label>${L('المرجع', 'Reference')}</label><input id="mv-rf" value="${esc(D.ref || '')}" ${ro ? 'disabled' : ''}></div>
       ${type === 'in_invoice' && !ro ? `<div class="field span2"><label>${L('من أمر شراء (يملا البنود والديو)', 'From a purchase order (fills lines and due date)')}</label><select id="mv-po"><option value=""></option></select></div>` : ''}
-      ${type === 'out_invoice' ? `<div class="field"><label>${L('رقم أمر الشراء (العميل)', 'Customer PO')}</label><input id="mv-por" value="${esc(D.po_ref || '')}" ${ro ? 'disabled' : ''}></div>
+      ${type === 'out_refund' && !ro ? `<div class="field span2"><label>${L('رقم فاتورة المبيعات (يملا الإشعار ببياناتها وخصوماتها، وتقدر تعدّل)', 'Sales invoice number (fills the note with its data and deductions, you can edit)')}</label><div style="display:flex;gap:6px"><input id="mv-src" list="mv-srcl" autocomplete="off" class="ltr" style="flex:1" placeholder="INV/"><button class="btn ghost sm" id="mv-srcb" type="button">${L('هات الفاتورة', 'Fetch')}</button></div><datalist id="mv-srcl"></datalist><div id="mv-srcm"></div></div>` : ''}
+      ${cust ? `<div class="field"><label>${L('رقم أمر الشراء (العميل)', 'Customer PO')}</label><input id="mv-por" value="${esc(D.po_ref || '')}" ${ro ? 'disabled' : ''}></div>
         <div class="field"><label>${L('فاتورة توريد', 'Supply ref.')}</label><input id="mv-sup" value="${esc(D.supply_ref || '')}" ${ro ? 'disabled' : ''}></div>
         <div class="field"><label>${L('ضمان الأعمال %', 'Retention %')} <span class="muted" id="mv-retv"></span></label><input type="number" step="0.01" min="0" max="100" id="mv-ret" value="${esc(D.retention_pct != null ? D.retention_pct : (D.retention && D.amount_untaxed ? Math.round(D.retention / D.amount_untaxed * 1000000) / 10000 : 0))}" ${ro ? 'disabled' : ''}></div>
-        <div class="field"><label>${L('خصم دفعات مقدمة', 'Advance deduction')}</label><input type="number" id="mv-adv" value="${esc(D.advance || 0)}" ${ro ? 'disabled' : ''}></div>
-        <div class="field"><label>${L('دفعات مؤجلة', 'Deferred payments')}</label><input type="number" id="mv-def" value="${esc(D.deferred || 0)}" ${ro ? 'disabled' : ''}></div>` : ''}
+        <div class="field"><label>${L('خصم دفعات مقدمة (مبلغ أو % من قبل الضريبة)', 'Advance deduction (amount, or % before VAT)')}</label><div style="display:flex;gap:6px"><input type="number" step="0.01" min="0" id="mv-adv" style="flex:2" value="${esc(D.advance || 0)}" ${ro ? 'disabled' : ''}><input type="number" step="0.01" min="0" max="100" id="mv-advp" style="flex:1" placeholder="%" title="%" ${ro ? 'disabled' : ''}></div>
+          <label style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" id="mv-advv" style="width:auto" ${advVat(D) ? 'checked' : ''} ${ro ? 'disabled' : ''}> ${L('اخصم ضريبتها كمان', 'Deduct its VAT too')}</label></div>
+        ${type === 'out_invoice' ? `<div class="field"><label>${L('دفعات مؤجلة (تتحصل بعدين)', 'Deferred payments (collected later)')}</label><input type="number" id="mv-def" value="${esc(D.deferred || 0)}" ${ro ? 'disabled' : ''}></div>` : ''}` : ''}
       ${pay ? `<div class="field"><label>${L('الدفتر', 'Journal')}</label><select id="mv-j" ${ro ? 'disabled' : ''}>${ACC.jrn.filter(j => ['bank', 'cash'].includes(j.type)).map(j => `<option value="${j.id}" ${j.id === D.journal_id ? 'selected' : ''}>${esc(j.name)}</option>`).join('')}</select></div>
         <div class="field"><label>${L('المبلغ', 'Amount')}</label><input type="number" id="mv-am" value="${esc(D.amount_total || '')}" ${ro ? 'disabled' : ''}></div>` : ''}</div>
     ${pay ? '' : `<table class="lines" id="mv-l"><thead><tr>${inv ? `<th>${L('البيان', 'Description')}</th><th>${L('الحساب', 'Account')}</th><th>${L('الكمية', 'Qty')}</th><th>${L('السعر', 'Price')}</th><th>${L('الضريبة %', 'VAT %')}</th><th>${L('المبلغ', 'Amount')}</th>${sale ? '' : `<th>${L('مركز التكلفة', 'Cost centre')}</th>`}`
@@ -52,14 +54,22 @@ async function editMove(mv, type) {
       ${mv && D.state === 'posted' && inv && type !== 'in_invoice' && type !== 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-pay">${L('تسجيل دفعة', 'Register payment')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' && resid(D) > 0.01 ? `<button class="btn green" id="mv-coll">💰 ${L('التحصيل (السيلز يبلّغ والحسابات تأكد)', 'Collection (Sales report, Accounts confirm)')}</button>` : ''}
       ${mv && D.state === 'posted' && type === 'out_invoice' ? `<button class="btn ghost" id="mv-print">🖨 ${L('طباعة الفاتورة الضريبية', 'Print tax invoice')}</button>` : ''}
-      ${mv && D.state === 'posted' ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv?.id && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
+      ${mv && D.state === 'posted' && isCEO() ? `<button class="btn red" id="mv-cancel">${L('إلغاء (عكس القيد)', 'Cancel (reverse)')}</button>` : ''}${mv?.id && D.state === 'draft' ? `<button class="btn red" id="mv-del">${L('حذف', 'Delete')}</button>` : ''}` });
   if (D.attachment) $('#mv-att', m.el).onclick = () => downloadPath(D.attachment);
   const tb = $('#mv-l tbody', m.el);
   const totals = () => { if (!inv) { const d = D.lines.reduce((a, l) => a + nz(l.debit), 0), c = D.lines.reduce((a, l) => a + nz(l.credit), 0); return { d, c }; }
-    const u = hal(D.lines.reduce((a, l) => a + hal(nz(l.qty) * nz(l.price)), 0)), t = hal(D.lines.reduce((a, l) => a + hal(hal(nz(l.qty) * nz(l.price)) * nz(l.tax) / 100), 0)); return { u, t, g: hal(u + t) }; };
-  const drawTot = () => { const T = totals(); { const rv = $('#mv-retv', m.el); if (rv) rv.textContent = '= ' + money(ro ? nz(D.retention) : Math.round(nz($('#mv-ret', m.el).value) * T.u) / 100) + ' SAR'; } if (!$('#mv-tot', m.el)) return;
+    const u = hal(D.lines.reduce((a, l) => a + hal(nz(l.qty) * nz(l.price)), 0)), t = hal(D.lines.reduce((a, l) => a + hal(hal(nz(l.qty) * nz(l.price)) * nz(l.tax) / 100), 0)), av = u && $('#mv-advv', m.el)?.checked ? hal(nz($('#mv-adv', m.el).value) * t / u) : 0; return { u, t: hal(t - av), av, g: hal(u + t - av) }; };   // av: the VAT that comes off with the advance
+  const drawTot = () => { const T = totals(); { const rv = $('#mv-retv', m.el); if (rv) rv.textContent = '= ' + money(ro ? nz(D.retention) : Math.round(nz($('#mv-ret', m.el).value) * T.u) / 100) + ' SAR'; }
+    const ap = $('#mv-advp', m.el); if (ap && document.activeElement !== ap) ap.value = T.u ? hal(nz($('#mv-adv', m.el).value) / T.u * 100) : 0;
+    if (!$('#mv-tot', m.el)) return;
     $('#mv-tot', m.el).innerHTML = inv ? `${L('قبل الضريبة', 'Untaxed')}: <b class="num">${money(T.u)}</b> — ${L('الضريبة', 'VAT')}: <b class="num">${money(T.t)}</b> — ${L('الإجمالي', 'Total')}: <b class="num">${money(T.g)}</b>`
-      : `${L('مدين', 'Debit')}: <b class="num">${money(T.d)}</b> — ${L('دائن', 'Credit')}: <b class="num">${money(T.c)}</b> ${Math.abs(T.d - T.c) > 0.005 ? `<span class="pill out">${L('غير متوازن', 'Unbalanced')}</span>` : '<span class="pill in">✔</span>'}`; };
+      : `${L('مدين', 'Debit')}: <b class="num">${money(T.d)}</b> — ${L('دائن', 'Credit')}: <b class="num">${money(T.c)}</b> ${Math.abs(T.d - T.c) > 0.005 ? `<span class="pill out">${L('غير متوازن', 'Unbalanced')}</span>` : '<span class="pill in">✔</span>'}`;
+    if (cust) $('#mv-tot', m.el).insertAdjacentHTML('beforeend', dedHtml(T)); };
+  // the deductions, the net and the part collected later, the same figures as the printed invoice
+  const dedHtml = T => { const x = { move_type: type, retention: ro ? nz(D.retention) : Math.round(nz($('#mv-ret', m.el).value) * T.u) / 100, advance: nz($('#mv-adv', m.el).value), deferred: nz($('#mv-def', m.el)?.value) }, ded = invDeduct(x); if (!ded && !x.deferred) return '';
+    const it = (l, v) => v ? `${l}: <b class="num">${money(v)}</b> — ` : '', net = hal(T.g - ded);
+    return `<div id="mv-ded" style="margin-top:4px">${it(L('ضمان الأعمال', 'Retention'), x.retention)}${it(L('خصم دفعات مقدمة', 'Advance deduction'), x.advance)}${T.av ? `${L('الضريبة', 'VAT')} <b class="num">${money(hal(T.t + T.av))}</b> ${L('اتخصم منها ضريبة الدفعة المقدمة', 'less the VAT of the advance')} <b class="num">${money(T.av)}</b> — ` : ''}${L('الصافي بعد الخصومات', 'Net after deductions')}: <b class="num">${money(net)}</b></div>
+      ${x.deferred ? `<div id="mv-defn" style="margin-top:4px">${L('المستحق دلوقتي', 'Due now')}: <b class="num">${money(hal(net - x.deferred))}</b> — ${L('مؤجل يتحصل بعدين', 'Deferred, collected later')}: <b class="num">${money(x.deferred)}</b></div>` : ''}`; };
   // 2.22: an expense line with no project on the header needs a cost centre (checked on the server too)
   const ccSel = (l, i) => isExpense(ACC.accs.find(a => a.id === l.account_id)?.type || '') ? `<select data-i="${i}" data-k="cost_center" ${ro ? 'disabled' : ''}><option value="">${L('— المشروع اللي فوق —', '— header project —')}</option>${ccs.map(c => `<option value="dept:${esc(c.code)}" ${l.cost_center === 'dept:' + c.code ? 'selected' : ''}>${esc(c.code)} ${esc(ccName(c))}</option>`).join('')}</select>` : '';
   const draw = () => { if (!tb) return;
@@ -72,7 +82,22 @@ async function editMove(mv, type) {
     $$('[data-x]', tb).forEach(x => x.onclick = () => { D.lines.splice(Number(x.dataset.x), 1); draw(); });
     drawTot(); };
   draw();
-  $('#mv-ret', m.el)?.addEventListener('input', drawTot);
+  ['mv-ret', 'mv-adv', 'mv-def'].forEach(id => $('#' + id, m.el)?.addEventListener('input', drawTot));
+  $('#mv-advv', m.el)?.addEventListener('change', drawTot);
+  $('#mv-advp', m.el)?.addEventListener('input', () => { $('#mv-adv', m.el).value = hal(totals().u * Math.min(100, Math.max(0, nz($('#mv-advp', m.el).value))) / 100); drawTot(); });
+  // a credit note filled from its sales invoice; everything stays editable
+  if ($('#mv-src', m.el)) { const msg = (t, c = 'wait') => { $('#mv-srcm', m.el).innerHTML = `<div class="msg ${c}" style="margin-top:4px;padding:4px 8px">${t}</div>`; };
+    let invs = null; const load = async () => invs || (invs = await fetchAll(() => S.sb.from('acc_moves').select('id,name,partner_id').eq('move_type', 'out_invoice').eq('state', 'posted').order('id', { ascending: false })));
+    load().then(l => { $('#mv-srcl', m.el).innerHTML = l.map(x => `<option value="${esc(x.name)}">${esc(ACC.partners.find(p => p.id === x.partner_id)?.name || '')}</option>`).join(''); }).catch(fail);
+    const fill = async () => { const q = latDigits($('#mv-src', m.el).value).trim().toUpperCase(); if (!q) return; const l = await load();
+      let hit = l.filter(x => String(x.name).toUpperCase() === q); if (!hit.length && /^\d+$/.test(q)) hit = l.filter(x => Number(String(x.name).split('/').pop()) === Number(q));   // the last part alone is enough when only one invoice has it
+      if (hit.length !== 1) return msg(hit.length ? `${L('فيه أكتر من فاتورة بالرقم ده، اكتب الرقم كامل', 'More than one invoice has this number, type it in full')}: ${hit.slice(0, 5).map(x => esc(x.name)).join('، ')}` : L('مفيش فاتورة مرحّلة بالرقم ده', 'No posted invoice with this number'), 'err');
+      const [{ data: iv, error }, old] = await Promise.all([S.sb.from('acc_moves').select('*').eq('id', hit[0].id).single(), fetchAll(() => S.sb.from('acc_moves').select('id,name,amount_total').eq('move_type', 'out_refund').eq('state', 'posted').eq('ref', hit[0].name))]); if (error) throw error;
+      const set = (id, v) => { const x = $('#' + id, m.el); if (x) x.value = v ?? ''; };
+      D.lines = JSON.parse(JSON.stringify(iv.lines || [])); set('mv-src', iv.name); set('mv-pt', iv.partner_id); set('mv-pr', iv.project_no); set('mv-rf', iv.name); set('mv-por', iv.po_ref); set('mv-sup', iv.supply_ref);
+      set('mv-ret', iv.retention_pct != null ? iv.retention_pct : (nz(iv.retention) && nz(iv.amount_untaxed) ? Math.round(iv.retention / iv.amount_untaxed * 1000000) / 10000 : 0)); set('mv-adv', nz(iv.advance)); $('#mv-advv', m.el).checked = !!advVat(iv);
+      draw(); pMiss(); msg(`✔ ${esc(iv.name)} — ${L('الإجمالي', 'Total')} ${money(iv.amount_total)}${old.length ? `<br>⚠ ${L('اتعمل عليها إشعارات قبل كده', 'Credit notes already posted for it')}: ${old.map(o => `${esc(o.name)} (${money(o.amount_total)})`).join('، ')}` : ''}`, old.length ? 'wait' : 'ok'); };
+    $('#mv-srcb', m.el).onclick = () => fill().catch(fail); $('#mv-src', m.el).onkeydown = e => { if (e.key === 'Enter') fill().catch(fail); }; }
   // 2.16: the customer's / vendor's data missing for the tax invoice → the accountant completes it here (saved for Sales too)
   const pMiss = () => { const box = $('#mv-pmiss', m.el); if (!box) return; const p = ACC.partners.find(x => x.id === Number($('#mv-pt', m.el)?.value)); if (!p) return box.innerHTML = '';
     const miss = partnerMissing(p); box.innerHTML = miss.length ? `<div class="msg wait" style="margin-top:4px;padding:4px 8px">⚠ ${L('بيانات ناقصة', 'Missing data')}: ${miss.join('، ')} <span class="link" id="mv-pfix">✎ ${L('كمّلها', 'Complete it')}</span></div>` : '';
@@ -86,10 +111,10 @@ async function editMove(mv, type) {
     $('#mv-pt', m.el).insertAdjacentHTML('beforeend', `<option value="${data.id}" selected>${esc(n)}</option>`); };
   const collect = () => { D.partner_id = $('#mv-pt', m.el)?.value ? Number($('#mv-pt', m.el).value) : null; D.move_date = $('#mv-d', m.el).value; D.due_date = $('#mv-dd', m.el)?.value || null;
     D.project_no = $('#mv-pr', m.el).value || null; D.ref = $('#mv-rf', m.el).value.trim() || null;
-    if (type === 'out_invoice') { D.po_ref = $('#mv-por', m.el).value.trim() || null; D.supply_ref = $('#mv-sup', m.el).value.trim() || null; D.retention_pct = Math.min(100, Math.max(0, nz($('#mv-ret', m.el).value))); D.advance = nz($('#mv-adv', m.el).value); D.deferred = nz($('#mv-def', m.el).value); }
+    if (cust) { D.po_ref = $('#mv-por', m.el).value.trim() || null; D.supply_ref = $('#mv-sup', m.el).value.trim() || null; D.retention_pct = Math.min(100, Math.max(0, nz($('#mv-ret', m.el).value))); D.advance = nz($('#mv-adv', m.el).value); D.deferred = nz($('#mv-def', m.el)?.value); }
     if (pay) { D.journal_id = Number($('#mv-j', m.el).value); D.amount_total = Number($('#mv-am', m.el).value) || 0; D.amount_untaxed = D.amount_total; D.amount_tax = 0; }
     else if (inv) { const T = totals(); D.amount_untaxed = T.u; D.amount_tax = T.t; D.amount_total = T.g; D.journal_id = ACC.jrn.find(j => j.type === (sale ? 'sale' : 'purchase'))?.id;
-      if (type === 'out_invoice') D.retention = Math.round(nz(D.retention_pct) * T.u) / 100; }   // 2.16: retention is a % of the invoice before VAT
+      if (cust) D.retention = Math.round(nz(D.retention_pct) * T.u) / 100; }   // 2.16: retention is a % of the invoice before VAT
     else { const T = totals(); D.amount_total = T.d; D.amount_untaxed = T.d; D.journal_id = ACC.jrn.find(j => j.type === 'general')?.id; } };
   const save = async (post) => {
     collect();
@@ -97,6 +122,8 @@ async function editMove(mv, type) {
     const jl = journalLines(D, sale); if (post) { if (!jl.length) return toast(L('مفيش سطور', 'No lines'), true);
       const d = jl.reduce((a, l) => a + l.debit, 0), c = jl.reduce((a, l) => a + l.credit, 0); if (Math.abs(d - c) > 0.005) return toast(L('القيد غير متوازن', 'Entry is not balanced'), true);
       if (jl.some(l => !l.account_id)) return toast(L('اختار الحساب في كل سطر', 'Choose an account on every line'), true); 
+      if (cust && (invDeduct(D) > D.amount_total || D.amount_tax < 0)) return toast(L('الخصومات أكبر من قيمة الفاتورة', 'The deductions are more than the invoice'), true);
+      if (type === 'out_invoice' && nz(D.deferred) > hal(D.amount_total - invDeduct(D))) return toast(L('الدفعات المؤجلة أكبر من صافي الفاتورة', 'The deferred payments are more than the net of the invoice'), true);
       if (type === 'out_invoice') { const pt = ACC.partners.find(x => x.id === D.partner_id), lim = nz(pt?.credit_limit);
         if (lim > 0) { const { data: op } = await S.sb.from('acc_moves').select('id,amount_total,retention,advance,amount_paid').eq('partner_id', D.partner_id).eq('move_type', 'out_invoice').eq('state', 'posted');
           const owe = (op || []).filter(x => x.id !== mv?.id).reduce((a, x) => a + Math.max(0, resid(x)), 0);
@@ -120,11 +147,8 @@ async function editMove(mv, type) {
   if ($('#mv-post', m.el)) $('#mv-post', m.el).onclick = () => save(true);
   if ($('#mv-del', m.el)) $('#mv-del', m.el).onclick = async () => { if (!(await confirmBox(L('حذف المسودة؟', 'Delete the draft?')))) return; await S.sb.from('acc_moves').delete().eq('id', mv.id); m.close(); go(S.page); };
   if ($('#mv-cancel', m.el)) $('#mv-cancel', m.el).onclick = async () => { if (!(await confirmBox(L('إلغاء المستند وعكس القيد؟', 'Cancel and reverse the entry?')))) return;
-    const ls = await fetchAll(() => S.sb.from('acc_lines').select('*').eq('move_id', mv.id));
-    try { await accPost({ move_type: 'entry', name: (await S.sb.rpc('next_move_name', { p_type: 'entry' })).data, journal_id: ACC.jrn.find(j => j.type === 'general')?.id, move_date: today(),
-      project_no: mv.project_no, ref: L('عكس ', 'Reversal of ') + (mv.name || ''), state: 'posted', amount_total: mv.amount_total },
-      ls.map(l => ({ account_id: l.account_id, label: 'Reversal: ' + (l.label || ''), partner_id: l.partner_id, project_no: l.project_no, cost_center: l.cost_center || null, debit: l.credit, credit: l.debit, line_date: today() }))); } catch (e) { return fail(e); }
-    await S.sb.from('acc_moves').update({ state: 'cancelled' }).eq('id', mv.id); m.close(); go(S.page); };
+    // the server cancels and reverses in one step: a refused cancel leaves no reversing entry behind
+    const { error } = await S.sb.rpc('acc_cancel', { p_id: mv.id }); if (error) return fail(error); m.close(); toast(L('اتلغى ✔', 'Cancelled ✔')); go(S.page); };
   if ($('#mv-pay', m.el)) $('#mv-pay', m.el).onclick = () => { m.close(); registerPayment(mv); };
   // 2.16: a customer's payment goes one way only — Sales report it, Accounts confirm it in Collections
   if ($('#mv-coll', m.el)) $('#mv-coll', m.el).onclick = () => { m.close(); go('acc_collect'); };

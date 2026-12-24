@@ -13,8 +13,8 @@ const CC_CATS = {
 const ccCat = k => L((CC_CATS[k] || [k, k])[0], (CC_CATS[k] || [k, k])[1]);
 const CC_ALERT = 0.9;
 const ccBar = (pct, w = 90) => { const c = pct > 100 ? '#b91c1c' : pct >= CC_ALERT * 100 ? '#d97706' : '#15803d'; return `<span class="pbar" style="width:${w}px"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%;background:${c}"></i></span> <b class="num" style="color:${c}">${fmt(pct || 0, 0)}%</b>`; };
-const ccEditor = () => ['admin', 'accountant', 'pm'].includes(ME().role);
-const ccAcc = () => ['admin', 'accountant'].includes(ME().role);
+const ccEditor = () => hasR(['admin', 'accountant', 'pm']);
+const ccAcc = () => hasR(['admin', 'accountant']);
 
 // ---------- what kind of steel is it (for the hours-per-ton target) ----------
 function ccKindOfLabel(label) {
@@ -95,9 +95,9 @@ const FAB_STAGES = ['cut', 'st_fab', 'st_weld', 'st_blast', 'st_paint'];
 async function ccActuals(code, budgetLines) {
   await loadRates().catch(() => {});
   const q = (fn) => fetchAll(fn).catch(() => []);
-  const [pos, mv, wh, sw, wl, dues, eq, eqd, prq, jl, al, items, trs] = await Promise.all([
+  const [pos, mvAll, wh, sw, wl, dues, eq, eqd, prq, jl, al, items, trs] = await Promise.all([
     q(() => S.sb.from('v_pos').select('*').eq('project_no', code)),
-    q(() => S.sb.from('movements').select('id,mv_date,qty_out,unit_wt,price,po_line_id,type,size,descr').eq('project_no', code).gt('qty_out', 0)),
+    q(() => S.sb.from('movements').select('id,mv_date,qty_in,qty_out,unit_wt,price,po_line_id,po_inv,voucher,type,size,descr').eq('project_no', code)),
     q(() => S.sb.from('work_hours').select('*').eq('project_no', code)),
     q(() => S.sb.from('stage_work').select('item_id,dept,stage,employee_id,hours,weight_kg,work_date').eq('project_no', code)),
     q(() => S.sb.from('work_logs').select('*').eq('project_no', code)),
@@ -119,11 +119,14 @@ async function ccActuals(code, budgetLines) {
   live.forEach(p => push(PO_CAT[p.category] || 'material', 'po', `${p.po_no} — ${p.supplier_name || ''}`, p.subtotal, { date: p.po_date, w: nz(p.weight_kg) / 1000, ref: p.id }));
   const poSteelW = live.filter(p => (PO_CAT[p.category] || 'material') === 'material').reduce((a, p) => a + nz(p.weight_kg), 0) / 1000;
   // 2) store issues: only what was drawn from stock beyond the project's own purchases (no double count)
+  // bought without a PO (purchases.js): the cost is in the posted invoice, so issuing it to the project is not a second cost
+  const BACK = 'مرتجع للمورد', directW = mvAll.reduce((a, m) => a + (m.voucher === BACK ? -nz(m.qty_out) : /^BILL\//.test(m.po_inv || '') ? nz(m.qty_in) : 0) * nz(m.unit_wt), 0) / 1000;
+  const mv = mvAll.filter(m => nz(m.qty_out) > 0 && m.voucher !== BACK);
   const issW = mv.reduce((a, m) => a + nz(m.qty_out) * nz(m.unit_wt), 0) / 1000;
   const matB = (budgetLines || []).filter(l => l.cat === 'material' && nz(l.weight_t));
   const budRate = matB.reduce((a, l) => a + nz(l.amount), 0) / (matB.reduce((a, l) => a + nz(l.weight_t), 0) || 1);
   const priced = mv.filter(m => nz(m.price) && nz(m.unit_wt)); const stockRate = priced.length ? priced.reduce((a, m) => a + nz(m.price) * nz(m.qty_out), 0) / (priced.reduce((a, m) => a + nz(m.unit_wt) * nz(m.qty_out), 0) / 1000) : budRate;
-  const fromStock = Math.max(0, issW - poSteelW);
+  const fromStock = Math.max(0, issW - poSteelW - Math.max(0, directW));
   if (fromStock > 0.001) push('material', 'store', L(`صرف من المخزن زيادة عن مشتريات المشروع (${fmt(fromStock, 2)} t × ${money(stockRate)})`, `Issued from stock beyond the project's purchases (${fmt(fromStock, 2)} t × ${money(stockRate)})`), fromStock * stockRate, { w: fromStock, est: !priced.length });
   // 3) hours × rate
   const H = { fabrication: 0, erection: 0, design: 0 }, MD = { erection: 0 };
@@ -141,7 +144,8 @@ async function ccActuals(code, budgetLines) {
   prq.forEach(p => push('other', 'payreq', `${p.req_no || ''} ${p.payee} — ${p.reason || ''}`, p.amount, { date: (p.created_at || '').slice(0, 10) }));
   // 6) journal lines tagged to the project (manual entries, bills without a PO, custody expenses) on cost accounts
   const mvBy = Object.fromEntries(moves.map(m => [m.id, m])), acBy = Object.fromEntries(accs.map(a => [a.id, a]));
-  jl.forEach(l => { const m = mvBy[l.move_id], a = acBy[l.account_id]; if (!m || !a || m.state !== 'posted' || m.po_id || !['entry', 'in_invoice', 'in_refund'].includes(m.move_type) || !String(a.type).startsWith('expense')) return;
+  // a cancelled document counts together with its reversing entry, so the two cancel out as they do in the ledger
+  jl.forEach(l => { const m = mvBy[l.move_id], a = acBy[l.account_id]; if (!m || !a || m.state === 'draft' || m.po_id || !['entry', 'in_invoice', 'in_refund'].includes(m.move_type) || !String(a.type).startsWith('expense')) return;
     push(accLeg(a, ACC_CAT) || 'other', 'journal', `${m.name || ''} — ${a.code} ${L(a.name_ar || a.name, a.name)}${l.label ? ' — ' + l.label : ''}`, nz(l.debit) - nz(l.credit), { date: l.line_date || m.move_date, ref: m.id }); });
   // 7) approved allocations (management only — the journal stays as it is)
   const exBy = Object.fromEntries(exps.map(x => [x.id, x]));
@@ -151,7 +155,7 @@ async function ccActuals(code, budgetLines) {
   const itemKind = {}; items.forEach(it => { const w = nz(it.weight_kg) * (nz(it.qty) || 1) / 1000, k = ccKindOfItem(it); itemKind[it.id] = k; totW += w;
     const b = byKind[k] = byKind[k] || { w: 0, done: 0, h: 0 }; b.w += w; const prog = FAB_STAGES.filter(s => it[s]).length / FAB_STAGES.length; b.done += w * prog; fabW += w * prog; if (it.st_lift || it.st_handover) erW += w; });
   sw.filter(w => w.dept !== 'installation').forEach(w => { const k = itemKind[w.item_id] || 'misc'; (byKind[k] = byKind[k] || { w: 0, done: 0, h: 0 }).h += nz(w.hours); });
-  return { lines: L_, H, MD, ED, byKind, steel: { designed: totW, purchased: poSteelW, issued: issW, fabricated: fabW, erected: erW }, trips: trs.filter(t => t.vehicle_id && !t.rent).length };
+  return { lines: L_, H, MD, ED, byKind, steel: { designed: totW, purchased: poSteelW + Math.max(0, directW), issued: issW, fabricated: fabW, erected: erW }, trips: trs.filter(t => t.vehicle_id && !t.rent).length };
 }
 
 // ---------- the project cost view ----------

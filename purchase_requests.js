@@ -354,11 +354,11 @@ PR_COLS.spare_parts = [['item', 'Item'], ['spec', 'Specification / part no.'], [
 const PR_ENG = d => ['design', 'detailing'].includes(d);
 { const base = prForm;
   prForm = function (h, lines) {
-    if (h?.category === 'consumables' && (PR_ENG(h.dept) || (h.dept === 'installation' && !['storekeeper', 'admin'].includes(ME().role))))
+    if (h?.category === 'consumables' && (PR_ENG(h.dept) || (h.dept === 'installation' && !hasR(['storekeeper', 'admin']))))
       return toast(L('طلب شراء المستهلكات بيعمله مدير المخزن بس', 'Consumables purchase requests are raised by the store manager only'), true);
     return base(h, lines);
   }; }
-const procMgr = () => isAdm() || (ME().role === 'dept_head' && ME().dept === 'procurement');
+const procMgr = () => isAdm() || headOf('procurement');
 const poNeedOf = (net, lim) => net >= lim ? 'ceo' : 'proc';
 const poCanApprove = need => need === 'ceo' ? isAdm() : procMgr();
 const NEED_AR = { ceo: L('السي إي أو', 'the CEO'), proc: L('مدير المشتريات', 'the procurement manager') };

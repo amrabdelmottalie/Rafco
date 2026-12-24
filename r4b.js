@@ -6,7 +6,7 @@ Object.assign(EN, { 'مدير الجودة QA/QC': 'QA/QC manager', 'مدير ا
 Object.assign(DEPTS, { qa: 'الجودة QA/QC', maintenance: 'الصيانة', fleet: 'التحركات' });
 MODULES.qa = { ar: 'الجودة QA/QC', en: 'QA / QC', ico: '🧪', color: '#0369a1', roles: ['qa', 'pm'], soon: [] };
 MODULES.mnt = { ar: 'الصيانة', en: 'Maintenance', ico: '🔧', color: '#4d7c0f', roles: ['maintenance', 'storekeeper'], soon: [] };
-const qaCan = () => ['qa', 'admin'].includes(ME().role);
+const qaCan = () => hasR(['qa', 'admin']);
 
 // ======================================================================
 //  B1. QA / QC
@@ -75,7 +75,7 @@ addProjTab('qa', () => '🧪 QA/QC', (el, code) => qaPanel(el, code));
 // ======================================================================
 const MC_ST = { working: [L('شغالة', 'Working'), 'in'], down: [L('عطلانة', 'Broken down'), 'out'], repair: [L('في الصيانة', 'Under repair'), 'ret'], stopped: [L('متوقفة', 'Stopped'), 'gray'] };
 const MC_LOG = { preventive: L('صيانة دورية', 'Preventive'), repair: L('إصلاح', 'Repair'), breakdown: L('عطل', 'Breakdown'), inspection: L('فحص', 'Inspection') };
-const mntCan = () => ['maintenance', 'admin'].includes(ME().role);
+const mntCan = () => hasR(['maintenance', 'admin']);
 const addDays = (d, n) => { if (!d || !n) return null; const x = new Date(d); x.setDate(x.getDate() + Number(n)); return x.toYMD(); };
 const dueCls = d => !d ? 'gray' : d < today() ? 'out' : daysTo(d) <= 7 ? 'ret' : 'in';
 async function nextCode(prefix, table) { let data = null; try { ({ data } = await S.sb.rpc('next_code', { p_prefix: prefix, p_table: table })); } catch (e) { data = null; }
@@ -125,11 +125,11 @@ const monthNow = () => today().slice(0, 7);
 // ======================================================================
 { const base = inboxCounts;
   inboxCounts = async function () { const out = await base(); const q = async fn => { try { return await fn(); } catch (e) { return []; } }; const role = ME().role, adm = isCEO();
-    if (adm || role === 'qa') (await q(() => fetchAll(() => S.sb.from('qa_docs').select('id,project_no,kind,rev,status').in('status', ['required', 'in_progress', 'pm_ok', 'sent'])))).forEach(d => out.items.push(['qa', d.project_no, `${qaLabel(d.kind)} Rev${d.rev}: ${d.status === 'pm_ok' ? '📤 ' + L('مدير المشروع وافق — ابعته للعميل', 'PM approved — send it to the client') : d.status === 'sent' ? L('سجّل كود العميل وارفق الاعتماد', 'record the client code and attach the approval') : QA_ST[d.status][0]}`, 'qadoc', d.id]));
-    if (adm || role === 'pm') (await q(() => fetchAll(() => S.sb.from('qa_docs').select('id,project_no,kind,rev,status').in('status', ['ready'])))).forEach(d => out.items.push(['pm', d.project_no, `🧪 ${qaLabel(d.kind)} Rev${d.rev}: ${L('مستني موافقتك عشان الجودة تبعته للعميل', 'waiting for your OK so QC sends it to the client')}`, 'qadoc', d.id]));
-    if (adm || role === 'maintenance') { const ms = await q(() => fetchAll(() => S.sb.from('machines').select('id,code,name,status,next_due').eq('active', true)));
+    if (adm || hasR(['qa'])) (await q(() => fetchAll(() => S.sb.from('qa_docs').select('id,project_no,kind,rev,status').in('status', ['required', 'in_progress', 'pm_ok', 'sent'])))).forEach(d => out.items.push(['qa', d.project_no, `${qaLabel(d.kind)} Rev${d.rev}: ${d.status === 'pm_ok' ? '📤 ' + L('مدير المشروع وافق — ابعته للعميل', 'PM approved — send it to the client') : d.status === 'sent' ? L('سجّل كود العميل وارفق الاعتماد', 'record the client code and attach the approval') : QA_ST[d.status][0]}`, 'qadoc', d.id]));
+    if (adm || hasR(['pm'])) (await q(() => fetchAll(() => S.sb.from('qa_docs').select('id,project_no,kind,rev,status').in('status', ['ready'])))).forEach(d => out.items.push(['pm', d.project_no, `🧪 ${qaLabel(d.kind)} Rev${d.rev}: ${L('مستني موافقتك عشان الجودة تبعته للعميل', 'waiting for your OK so QC sends it to the client')}`, 'qadoc', d.id]));
+    if (adm || hasR(['maintenance'])) { const ms = await q(() => fetchAll(() => S.sb.from('machines').select('id,code,name,status,next_due').eq('active', true)));
       ms.filter(m => (m.next_due && daysTo(m.next_due) <= 7) || ['down', 'repair'].includes(m.status)).forEach(m => out.items.push(['mnt', m.code, `${m.name}: ${['down', 'repair'].includes(m.status) ? MC_ST[m.status][0] : m.next_due < today() ? L('الصيانة متأخرة من', 'service overdue since') + ' ' + m.next_due : L('صيانة مستحقة', 'service due') + ' ' + m.next_due}`, 'machine', m.id])); }
-    if (adm || role === 'storekeeper') { const fs = await q(() => fetchAll(() => S.sb.from('custody_forms').select('id,holder_name,kind,status,holder_key,signed_at,created_at')));
+    if (adm || hasR(['storekeeper'])) { const fs = await q(() => fetchAll(() => S.sb.from('custody_forms').select('id,holder_name,kind,status,holder_key,signed_at,created_at')));
       fs.filter(f => f.status === 'pending_sign').forEach(f => out.items.push(['store', '—', `✍ ${f.holder_name}: ${L('نموذج عهدة مستني التوقيع والرفع', 'custody form waiting for signature')}`, 'cforms', f.id]));
       const its = await q(() => fetchAll(() => S.sb.from('custody_items').select('employee_id,holder_name').eq('active', true).eq('holder_type', 'person')));
       const hk = [...new Map(its.filter(i => i.employee_id).map(i => ['emp:' + i.employee_id, i.holder_name])).entries()];
@@ -139,7 +139,7 @@ const monthNow = () => today().slice(0, 7);
     return out; };
   const ob = openByCode;
   openByCode = async function (it) { const [, , , kind, x] = it;
-    if (kind === 'qadoc') { const { data } = await S.sb.from('qa_docs').select('*').eq('id', x).single(); if (ME().role === 'pm') await openProject(data.project_no, 'qa'); else await go('qa_projects'); return qaDocModal(data, () => go(S.page)); }
+    if (kind === 'qadoc') { const { data } = await S.sb.from('qa_docs').select('*').eq('id', x).single(); if (hasR(['pm'])) await openProject(data.project_no, 'qa'); else await go('qa_projects'); return qaDocModal(data, () => go(S.page)); }
     if (kind === 'machine') { await go('mnt_dash'); return machinePage(x); }
     if (kind === 'cforms') { S._cuv = 'sign'; return go('store_custody'); }
     if (kind === 'ccheck') { S._cuv = 'check'; return go('store_custody'); }

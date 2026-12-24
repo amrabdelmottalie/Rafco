@@ -6,7 +6,7 @@
 // ── from r4e.js ──
 const VTYPES = { trailer: L('تريلا', 'Trailer'), truck: L('دينّا / لوري', 'Truck'), pickup: L('بيك أب', 'Pickup'), double_cab: L('دبل كابينة', 'Double cab'), car: L('عربية صغيرة', 'Small car') };
 const VST = { available: [L('متاحة', 'Available'), 'in'], on_trip: [L('في رحلة', 'On a trip'), 'ret'], repair: [L('في الصيانة', 'In repair'), 'out'], stopped: [L('متوقفة', 'Stopped'), 'gray'] };
-const fleetCan = () => ['fleet', 'admin'].includes(ME().role);
+const fleetCan = () => hasR(['fleet', 'admin']);
 async function vehicleHistory(v) {
   const [ds, trips] = await Promise.all([fetchAll(() => S.sb.from('vehicle_drivers').select('*').eq('vehicle_id', v.id).order('from_date', { ascending: false })).catch(() => []), fetchAll(() => S.sb.from('transport_requests').select('*').eq('vehicle_id', v.id).order('id', { ascending: false })).catch(() => [])]);
   modal({ wide: true, title: `📜 ${v.code || ''} ${v.plate}`, body: `<h3 class="sec">${L('السواقين', 'Drivers')}</h3><table class="grid"><tbody>${ds.map(d => `<tr><td>${esc(d.driver_name || '')}</td><td class="num">${esc(d.from_date)}</td><td class="num">${esc(d.to_date || L('لحد دلوقتي', 'now'))}</td><td>${esc(d.by_name || '')}</td></tr>`).join('') || `<tr><td class="empty">—</td></tr>`}</tbody></table>

@@ -65,7 +65,7 @@ const LOC_LBL = { factory: [L('في المصنع', 'In the factory'), 'gray'], s
 //  → delivery note per vehicle → installation receives
 // ======================================================================
 Object.assign(NOTICE_GO, { fab_ship: 'fab_ship', store_ship: 'store_ship', fleet: 'fleet_trips', inst_ship: 'inst_work' });
-const isProd = () => isCEO() || ME().role === 'fabrication' || isHead('fabrication'), isStore = () => isCEO() || ME().role === 'storekeeper', isFleet = () => isCEO() || ME().role === 'fleet', isInst = () => isCEO() || ME().role === 'installation';
+const isProd = () => isCEO() || hasR(['fabrication']) || isHead('fabrication'), isStore = () => isCEO() || hasR(['storekeeper']), isFleet = () => isCEO() || hasR(['fleet']), isInst = () => isCEO() || hasR(['installation']);
 function lenSummaryHtml(s, key = 'ls') {
   return `<div class="ls-top">${s.longest ? `<span>📏 ${L('أطول قطعة', 'Longest')}: <b class="ltr">${esc(s.longest.mark)}</b> <b class="num">${fmt(nz(s.longest.length_mm) / 1000, 2)} m</b></span>` : ''}
       ${s.heaviest ? `<span>⚖️ ${L('أتقل قطعة', 'Heaviest')}: <b class="ltr">${esc(s.heaviest.mark)}</b> <b class="num">${fmt(nz(s.heaviest.weight_kg), 0)} kg</b></span>` : ''}</div>
@@ -192,7 +192,7 @@ Object.assign(PAGES, { fab_ship: { t: 'طلبات الشحن', ico: '🚚', r: (
 PAGES.fleet_trips.r = () => pageShip('fleet'); PAGES.inst_trips.r = () => pageShip('inst');
 { const ob = openByCode; openByCode = async function (it) { const [, , , kind, x] = it;
     if (kind === 'trip') { const { data: t } = await S.sb.from('transport_requests').select('status').eq('id', x).maybeSingle();
-      await go({ requested: 'fab_ship', prod_ok: 'store_ship', store_ok: 'fleet_trips', fleet: 'fleet_trips', rent_requested: 'fleet_trips', departed: 'inst_trips' }[t?.status] || (ME().role === 'installation' ? 'inst_trips' : 'fleet_trips')); return openTrip(x); }
+      await go({ requested: 'fab_ship', prod_ok: 'store_ship', store_ok: 'fleet_trips', fleet: 'fleet_trips', rent_requested: 'fleet_trips', departed: 'inst_trips' }[t?.status] || (hasR(['installation']) ? 'inst_trips' : 'fleet_trips')); return openTrip(x); }
     if (kind === 'expiry') return go(x);
     return ob(it); }; }
 
@@ -201,7 +201,7 @@ PAGES.fleet_trips.r = () => pageShip('fleet'); PAGES.inst_trips.r = () => pageSh
 // ======================================================================
 const MOD_ALERT_HOOKS = [];
 { const base = go; go = async function (p, r) { await base(p, r); try { await modAlerts(); } catch (e) { console.warn(e); }
-    if (S._expScan !== today() && (isCEO() || ['hr', 'fleet'].includes(ME().role))) { S._expScan = today(); runExpiryScan().catch(e => console.warn(e)); } }; }
+    if (S._expScan !== today() && (isCEO() || hasR(['hr', 'fleet']))) { S._expScan = today(); runExpiryScan().catch(e => console.warn(e)); } }; }
 
 // ======================================================================
 //  Note 9 — vehicles and drivers are separate; fleet pairs them per trip
