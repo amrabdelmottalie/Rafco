@@ -71,7 +71,8 @@ async function installedApp() {
   await app.evaluate(({ session }, to) => { global.saved = new Promise(r => session.defaultSession.once('will-download', (e, item) => { item.setSavePath(to); item.once('done', (x, state) => r(state)); })); }, saved);
   await page.evaluate(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['رافكو'])); a.download = 'file.txt'; a.click(); });
   check('saves a file', (await app.evaluate(() => global.saved)) === 'completed' && fs.readFileSync(saved, 'utf8') === 'رافكو');
-  check('no script errors', !errors.length, errors.join(' | '));
+  const real = errors.filter(e => !/status of 400/.test(e));   // the empty sign-in above is refused on purpose
+  check('no script errors', !real.length, real.join(' | '));
   await app.close();
 }
 
