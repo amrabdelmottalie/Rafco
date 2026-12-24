@@ -1,5 +1,6 @@
 // Opens the built program on a real Mac and checks what can be checked without signing in.
 //   node test/smoke.js "/Applications/RAFCO ERP.app" arm64|x64
+//   node test/smoke.js --source         the same checks on the unpacked program, on any system
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -7,14 +8,14 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { _electron } = require('playwright-core');
 
-const bundle = process.argv[2], ARCH = process.argv[3], SHOTS = path.join(__dirname, '..', 'shots');
+const SOURCE = process.argv[2] === '--source', bundle = process.argv[2], ARCH = SOURCE ? process.arch : process.argv[3], SHOTS = path.join(__dirname, '..', 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 let bad = 0;
 const check = (name, ok, info = '') => { if (!ok) bad++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (info !== '' ? '  ' + info : '')); };
 const freshDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rafco-'));
 
 async function open(executablePath, args) {
-  const errors = [], app = await _electron.launch({ executablePath, args });
+  const errors = [], app = await _electron.launch({ executablePath, args: process.platform === 'linux' ? ['--no-sandbox', ...args] : args });
   const page = await app.firstWindow();
   page.on('pageerror', e => errors.push(String(e)));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -23,7 +24,9 @@ async function open(executablePath, args) {
 }
 
 async function installedApp() {
-  const { app, page, errors } = await open(path.join(bundle, 'Contents/MacOS/RAFCO ERP'), ['--user-data-dir=' + freshDir()]);
+  const { app, page, errors } = SOURCE
+    ? await open(require('electron'), [path.join(__dirname, '..', 'work', 'app'), '--user-data-dir=' + freshDir()])
+    : await open(path.join(bundle, 'Contents/MacOS/RAFCO ERP'), ['--user-data-dir=' + freshDir()]);
   await page.reload(); await page.waitForTimeout(3000);
   await page.screenshot({ path: path.join(SHOTS, `login-${ARCH}.png`) });
   const r = await page.evaluate(async () => ({
@@ -96,7 +99,7 @@ async function onlineUpdate() {
 }
 
 (async () => {
-  console.log(execFileSync('sw_vers').toString().trim());
+  if (!SOURCE) console.log(execFileSync('sw_vers').toString().trim());
   await installedApp();
   if (fs.existsSync(path.join(__dirname, '..', 'work', 'app'))) await onlineUpdate();
   console.log(bad ? bad + ' failed' : 'all passed');
