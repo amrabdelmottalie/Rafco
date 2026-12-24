@@ -520,67 +520,94 @@ function pdMezz(s, f, g) {
   const items = (s.mezzanine || {}).items || [], raw = pdText(typeof f.mezzanine === 'object' ? JSON.stringify(f.mezzanine) : f.mezzanine); if (!items.length && !raw) return null;
   const no = (ar, en) => ({ why: [{ ar: 'الميزانين: ' + ar, en: 'mezzanine: ' + en }] }); let rows; try { rows = JSON.parse(raw); } catch (e) { rows = null; }
   if (!Array.isArray(rows) || rows.length !== items.length || rows.some(r => /beside/i.test(`${r.where} ${r.support}`))) return no('الجدول مش مطابق للنتيجة', 'the table does not match the result');
-  // set freely in the 3D preview (RAFCO-Frame 1.0.11.3): this reading knows only the frame lines and the automatic place of the stair, and would draw both in the wrong place
-  const set = v => pdText(v) !== ''; if (rows.some(r => set(r?.y_from) || set(r?.y_to))) return no('طوله متحدد بحرية في المعاينة 3D مش على خطوط الفريمات، والرسم ده لسه ما بيقراهوش', 'its length was set freely in the 3D preview and not by the frame lines, which these drawings cannot read yet');
-  if (rows.some(r => /^side$/i.test(pdText(r?.stair_type)) || ['stair_x', 'stair_y', 'stair_rot'].some(c => set(r?.[c])) || /^(true|yes|1)$/i.test(pdText(r?.stair_mirror)))) return no('مكان السلم متحدد بحرية في المعاينة 3D، والرسم ده لسه ما بيقراهوش', 'its stair was placed freely in the 3D preview, which these drawings cannot read yet');
   const o = { sections: {}, columns: [], plans: [], elevations: [], stairs: [], issues: [], grids: [], carried: [] }, near = (a, b, e) => Math.abs(a - b) <= e, blank = v => v == null || /^(auto|)$/i.test(pdText(v));
   const bu = t => { const m = /^BU ([\d.]+)X([\d.]+)\/([\d.]+)X([\d.]+)$/i.exec(pdText(t)); return m && { kind: 'built_up', top: { b: +m[1], t: +m[2] }, bottom: { b: +m[1], t: +m[2] }, web_t: +m[4], depth: [+m[3]] }; };
   for (const [i, it] of items.entries()) {
     const r = rows[i], T = it.tag, F = PD_FLOOR[it.floor], m = /^GL (\d+)-(\d+)$/.exec(it.lines || ''), q = t => (s.quantities || []).find(v => v.item === `Mezzanine ${T} ${t}`), level = pdMm(it.level), across = it.main_dir === 'across';
     const MB = bu(it.main), SB = bu(it.secondary), MC = bu(it.column); if (!F || !m || !MB || !SB || !MC || !g.gl[m[2] - 1]) return no('بيانات النتيجة مش مقروءة', 'the result cannot be read');
-    const k0 = m[1] - 1, k1 = m[2] - 1, ys = g.y.slice(k0, k1 + 1), [x0, x1] = it.x.map(pdMm), onF = x => it.support === 'frame' && g.mainX.some(v => near(v, x, 50));
-    // the result's own lines along the building (1.0.11.3), in m from the first line: a free length shows here even when the form does not hold it
-    if (Array.isArray(it.y) && (it.y.length !== ys.length || it.y.some((v, n) => !near(Number(v) * 1000, ys[n], 50)))) return no('طوله في النتيجة مش على خطوط الفريمات، والرسم ده لسه ما بيقراهوش', 'its length in the result is not on the frame lines, which these drawings cannot read yet');
+    // a length or a stair that was set freely in the 3D preview (RAFCO-Frame 1.0.11.3): the result gives the lines along the building, the lines with own columns, the opening and the place of the stair, in m
+    const set = v => pdText(v) !== '', free = Array.isArray(it.y), P = it.stair_at, nums = (v, n) => Array.isArray(v) && (!n || v.length === n) && v.every(z => typeof z === 'number' && isFinite(z));
+    if (!free && (set(r.y_from) || set(r.y_to) || /^side$/i.test(pdText(r.stair_type)) || ['stair_x', 'stair_y', 'stair_rot'].some(c => set(r[c])) || pdYes(r.stair_mirror))) return no('طوله أو سلمه متحدد بحرية في المعاينة 3D، والنتيجة دي مفيهاش مكانهم', 'its length or its stair was set freely in the 3D preview, and this result does not give their places');
+    if (free && (!nums(it.y) || it.y.length < 2 || it.y.some((v, n) => n && v <= it.y[n - 1]) || (it.own_lines && !nums(it.own_lines)) || (it.opening && !nums(it.opening, 4)))) return no('أماكن خطوطه أو فتحته في النتيجة مش مقروءة', 'the places of its lines or its opening in the result cannot be read');
+    const k0 = m[1] - 1, k1 = m[2] - 1, ys = free ? it.y.map(pdMm) : g.y.slice(k0, k1 + 1), [x0, x1] = it.x.map(pdMm), gl = v => g.y.findIndex(q => near(q, v, 50)), ownY = v => gl(v) < 0;   // a line between the frames has a column of its own at every place
+    const onF = (x, v) => it.support === 'frame' && !ownY(v) && g.mainX.some(q => near(q, x, 50)), onX = x => ys.some(v => onF(x, v)), GA = ys.filter(v => !ownY(v)).map(v => g.gl[gl(v)]);
+    if (free && it.support === 'frame' && ys.filter(ownY).some(v => !(it.own_lines || []).some(q => near(pdMm(q), v, 1))) || (it.own_lines || []).some(q => !ys.some(v => ownY(v) && near(pdMm(q), v, 1)))) return no('خطوط أعمدته المستقلة مش راكبة على طوله', 'the lines with its own columns do not match its length');
     // column lines across
     let xs = [];
     if (!blank(r.col_grid)) xs = [...new Set([x0, x1, ...pdText(r.col_grid).split(/[,;\s]+/).map(v => pdMm(v)).filter(v => v > x0 && v < x1)])].sort((a, b) => a - b);
     else { const fix = [x0, ...g.mainX.filter(v => v > x0 + 50 && v < x1 - 50), x1]; fix.forEach((b, k) => { if (!k) return xs.push(b); const a = fix[k - 1], n = Math.max(1, Math.ceil((b - a) / 7500 - 1e-6)); for (let j = 1; j <= n; j++) xs.push(Math.round(a + (b - a) * j / n)); }); }
-    if (it.support !== 'frame' && xs.some(x => g.mainX.some(v => near(v, x, 50)))) return no('أعمدته المستقلة على خط أعمدة المبنى، ومكانها جنبها مش مكتوب في النتيجة', 'its own columns stand on a line of building columns, and the result does not give their place beside them');
-    if (xs.some(onF)) o.carried.push(...g.gl.slice(k0, k1 + 1));
+    if (it.support !== 'frame' && ys.some(v => !ownY(v)) && xs.some(x => g.mainX.some(v => near(v, x, 50)))) return no('أعمدته المستقلة على خط أعمدة المبنى، ومكانها جنبها مش مكتوب في النتيجة', 'its own columns stand on a line of building columns, and the result does not give their place beside them');
+    if (xs.some(onX)) o.carried.push(...GA);
     // beams: main between the columns, secondary between the main beams
     const spans = across ? xs : ys, Lm = Math.max(...spans.slice(1).map((v, k) => v - spans[k])), sp0 = Math.min(blank(r.sec_sp) ? F.sp : Number(r.sec_sp), F.max) * 1000, spa = Lm / Math.max(1, Math.ceil(Lm / sp0 - 1e-6)), at = [];
     spans.slice(1).forEach((b, k) => { const a = spans[k], n = Math.max(1, Math.ceil((b - a) / spa - 1e-6)); for (let j = 0; j < n; j++) at.push(Math.round((a + (b - a) * j / n) * 10) / 10); }); at.push(spans[spans.length - 1]);
-    const len = t => parseFloat((q(t) || {}).qty), Lx = x1 - x0, Ly = ys[ys.length - 1] - ys[0], nc = ys.length * xs.filter(x => !onF(x)).length, gap = /@\s*([\d.]+)/.exec((q('secondary beams') || {}).qty || '');
-    if (!near(len('main beams') * 1000, across ? Lx * ys.length : Ly * xs.length, 60) || !near(len('secondary beams') * 1000, at.length * (across ? Ly : Lx), 60) || !gap || !near(gap[1] * 1000, spa, 6) || parseInt((q('columns') || {}).qty, 10) !== nc) return no('أماكن الكمرات والأعمدة مش راكبة على الكميات', 'the beam and column positions do not match the quantities');
+    const len = t => parseFloat((q(t) || {}).qty), Lx = x1 - x0, Ly = ys[ys.length - 1] - ys[0], nc = ys.reduce((n, v) => n + xs.filter(x => !onF(x, v)).length, 0), gap = /@\s*([\d.]+)/.exec((q('secondary beams') || {}).qty || '');
+    if (!near(len('main beams') * 1000, across ? Lx * ys.length : Ly * xs.length, 60) || (!it.opening && !near(len('secondary beams') * 1000, at.length * (across ? Ly : Lx), 60)) || !gap || !near(gap[1] * 1000, spa, 6) || parseInt((q('columns') || {}).qty, 10) !== nc) return no('أماكن الكمرات والأعمدة مش راكبة على الكميات', 'the beam and column positions do not match the quantities');
     const id = k => `${T}-${k}`; Object.assign(o.sections, { [id('MB')]: MB, [id('SB')]: SB, [id('MC')]: MC }); const ms = [], line = (n, sec, a, b, role) => ms.push({ id: `${sec}${n}`, section: id(sec), from: a, to: b, role, ratio: null, ratio_source: null });
-    if (across) { ys.forEach(y => xs.slice(1).forEach((x, k) => line(ms.length + 1, 'MB', [xs[k], y], [x, y], 'main'))); at.forEach(x => ys.slice(1).forEach((y, k) => line(ms.length + 1, 'SB', [x, ys[k]], [x, y], 'joist'))); }
-    else { xs.forEach(x => ys.slice(1).forEach((y, k) => line(ms.length + 1, 'MB', [x, ys[k]], [x, y], 'main'))); at.forEach(y => xs.slice(1).forEach((x, k) => line(ms.length + 1, 'SB', [xs[k], y], [x, y], 'joist'))); }
+    // the opening of the stair: two trimmers from main beam to main beam, two headers between them. a = along the main beams, s = along the secondary beams
+    const Q = it.opening && (across ? { a: [0, 1], s: [2, 3] } : { a: [2, 3], s: [0, 1] }), A = Q && Q.a.map(n => pdMm(it.opening[n])), B = Q && Q.s.map(n => pdMm(it.opening[n])), rows2 = across ? ys : xs, bay = Q ? rows2.findIndex((v, k) => k && v >= B[1] - 1) : -1, pt = (a, v) => (across ? [a, v] : [v, a]);
+    if (Q) { const cut = n => { const w = q(n), z = /^2 nos x ([\d.]+) m$/.exec((w || {}).qty || ''), c = bu((w || {}).section); return z && c && { c, L: z[1] * 1000 }; }, OH = cut('opening headers'), OT = cut('opening trimmers');
+      if (bay < 1 || B[0] < rows2[bay - 1] - 1 || B[1] <= B[0] || A[1] <= A[0] || spans.some(v => v > A[0] + 1 && v < A[1] - 1) || !OH || !OT || !near(OH.L, A[1] - A[0], 12) || !near(OT.L, rows2[bay] - rows2[bay - 1], 12)) return no('فتحة السلم مش راكبة على الكميات أو على باكية واحدة', 'the opening of the stair does not match the quantities or one bay of beams');
+      Object.assign(o.sections, { [id('OH')]: OH.c, [id('OT')]: OT.c }); }
+    // in the bay of the opening (1.0.11.3) a trimmer replaces a secondary closer than 250; where that breaks the grid of the short beams behind the headers, they stand at equal spaces between the trimmers
+    const byT = a => Q && A.some(z => Math.abs(z - a) < 250), nShort = Q ? Math.ceil((A[1] - A[0]) / spa - 1e-6) : 0, short = !Q ? [] : at.some(byT) ? Array.from({ length: nShort - 1 }, (_, k) => Math.round((A[0] + (A[1] - A[0]) * (k + 1) / nShort) * 10) / 10) : at.filter(a => a > A[0] && a < A[1]);
+    if (across) ys.forEach(y => xs.slice(1).forEach((x, k) => line(ms.length + 1, 'MB', [xs[k], y], [x, y], 'main'))); else xs.forEach(x => ys.slice(1).forEach((y, k) => line(ms.length + 1, 'MB', [x, ys[k]], [x, y], 'main')));
+    const put = (a, p, z) => z - p > 1 && line(ms.length + 1, 'SB', pt(a, p), pt(a, z), 'joist'); at.forEach(a => rows2.slice(1).forEach((v, k) => { if (!Q || k + 1 !== bay || !(byT(a) || (a > A[0] && a < A[1]))) put(a, rows2[k], v); }));
+    short.forEach(a => { put(a, rows2[bay - 1], B[0]); put(a, B[1], rows2[bay]); });
+    if (Q && !near(len('secondary beams') * 1000, ms.filter(m => m.section === id('SB')).reduce((n, m) => n + Math.hypot(m.to[0] - m.from[0], m.to[1] - m.from[1]), 0), 60)) return no('المدادات حوالين فتحة السلم مش راكبة على الكميات', 'the secondary beams around the opening of the stair do not match the quantities');
+    // 'joist': the drawing tool makes a section sheet for each 'beam' line, and on one as short as these it draws the far beams outside the sheet. Marks and sizes are on the plan
+    if (Q) { A.forEach(a => line(ms.length + 1, 'OT', pt(a, rows2[bay - 1]), pt(a, rows2[bay]), 'joist')); B.forEach(v => line(ms.length + 1, 'OH', pt(A[0], v), pt(A[1], v), 'joist')); }
     const fl = q(`floor (${it.floor})`); if (!fl || !pdText(fl.section).startsWith(F.qty)) return no('نوع الأرضية مش مقروء', 'the floor cannot be read');
-    o.plans.push({ id: T, title: `MEZZANINE ${T} FRAMING PLAN`, kind: 'floor', level, members: ms, deck: { text: fl.section, ribs: across ? 'x' : 'y', areas: [[x0, ys[0], x1, ys[ys.length - 1]]], ...F.deck }, loads: { live: it.LL }, ...(g.isNew ? { in_frame_design: it.support === 'frame' ? true : null } : {}) });
-    for (const y of ys) for (const x of xs) if (!onF(x)) o.columns.push({ id: `${T}-C${o.columns.length + 1}`, x, y, section: id('MC'), web_along: 'x', z_base: 0, z_top: level, base: null });
+    o.plans.push({ id: T, title: `MEZZANINE ${T} FRAMING PLAN`, kind: 'floor', level, members: ms, deck: { text: fl.section, ribs: across ? 'x' : 'y', areas: [[x0, ys[0], x1, ys[ys.length - 1]]], ...F.deck }, ...(Q ? { openings: [{ box: across ? [A[0], B[0], A[1], B[1]] : [B[0], A[0], B[1], A[1]], text: 'STAIR OPENING' }] } : {}), loads: { live: it.LL }, ...(g.isNew ? { in_frame_design: it.support === 'frame' ? true : null } : {}) });
+    for (const y of ys) for (const x of xs) if (!onF(x, y)) o.columns.push({ id: `${T}-C${o.columns.length + 1}`, x, y, section: id('MC'), web_along: 'x', z_base: 0, z_top: level, base: null });
     // a grid of its own for a column line that has none
-    const gx = x => ([...g.grids, ...o.grids].find(v => near(v.x, x, 1)) || {}).name; for (const x of xs) if (!onF(x) && !gx(x)) o.grids.push({ name: 'M' + (o.grids.length + 1), x });
-    // bracing: in the bay of the stair, along the first line of its own columns and across to the next
+    const gx = x => ([...g.grids, ...o.grids].find(v => near(v.x, x, 1)) || {}).name; for (const x of xs) if (!onX(x) && !gx(x)) o.grids.push({ name: 'M' + (o.grids.length + 1), x });
+    // bracing: from 1.0.11.3 the result gives it, on line x from y0 to y1 and on line y0 from x to x_across. Before that: in the bay of the stair, along the first line of its own columns and across to the next
     const st = pdText(r.stair).toLowerCase(), none = /^(none|no|0)$/.test(st), sb = /^(\d+)\s*-\s*(\d+)$/.exec(st), lo = v => Math.min(k1, Math.max(k0, v)), a = none || !sb ? k0 : lo(Math.min(sb[1], sb[2]) - 1), b = Math.max(a + 1, none || !sb ? k0 + 1 : lo(Math.max(sb[1], sb[2]) - 1));
-    const rod = /ROD\s*([\d.]+)/.exec((q('bracing') || {}).section || ''), xb = xs.find(x => !onF(x)); if (!rod || xb == null || b > k1) return no('التربيط مش مقروء', 'the bracing cannot be read');
-    const xn = xs[xs.indexOf(xb) + 1] ?? xs[xs.indexOf(xb) - 1]; o.sections[id('VB')] = { kind: 'rod', name: 'ROD ' + rod[1], d: +rod[1] };
+    const rod = /ROD\s*([\d.]+)/.exec((q('bracing') || {}).section || ''), R = free ? it.brace || {} : null, at1 = (l, v) => l.find(z => near(z, pdMm(v), 1)), xb = free ? at1(xs, R.x) : xs.find(x => !onX(x)), xn = free ? at1(xs, R.x_across) : xs[xs.indexOf(xb) + 1] ?? xs[xs.indexOf(xb) - 1], [ya, yb] = free ? (nums(R.y, 2) ? R.y.map(v => at1(ys, v)) : []) : [g.y[a], g.y[b]];
+    if (!rod || xb == null || xn == null || xn === xb || ya == null || yb == null || ya >= yb || (!free && b > k1) || (free && (parseInt(q('bracing').qty, 10) !== 4 || onX(xb) || Math.abs(xs.indexOf(xb) - xs.indexOf(xn)) !== 1))) return no('التربيط مش مقروء', 'the bracing cannot be read');
+    o.sections[id('VB')] = { kind: 'rod', name: 'ROD ' + rod[1], d: +rod[1] };
     const el = (n, sec, p, z, role, extra) => ({ id: n, section: id(sec), from: p, to: z, role, ratio: null, ratio_source: null, ...extra }), cross = (p, z) => [el('VB1', 'VB', [p, 0], [z, level], 'brace'), el('VB2', 'VB', [z, 0], [p, level], 'brace')];
     const elev = (n, along, at, us, own, beam, br) => o.elevations.push({ id: `${T}-E${n}`, title: `MEZZANINE ${T} ELEVATION`, along, at, ground: 0, levels: [0, level], members: [...us.filter(own).map((u, k) => el('C' + (k + 1), 'MC', [u, 0], [u, level], 'column', along === 'y' ? { flange_in_plane: true } : {})), ...us.slice(1).map((u, k) => el('B' + (k + 1), beam, [us[k], level], [u, level], 'beam', { line: 'top' })), ...br] });
-    const own = x => !onF(x), GA = g.gl.slice(k0, k1 + 1), rest = GA.filter(n => n !== g.gl[a]);
-    elev(1, 'x', [g.gl[a]], xs, own, across ? 'MB' : 'SB', cross(Math.min(xb, xn), Math.max(xb, xn))); if (rest.length) elev(2, 'x', rest, xs, own, across ? 'MB' : 'SB', []);
-    elev(3, 'y', [gx(xb)], ys, () => true, across ? 'SB' : 'MB', cross(g.y[a], g.y[b])); const others = xs.filter(x => own(x) && x !== xb).map(gx); if (others.length) elev(4, 'y', others, ys, () => true, across ? 'SB' : 'MB', []);
+    const own = x => !onX(x), ga = ownY(ya) ? null : g.gl[gl(ya)], rest = GA.filter(n => n !== ga);
+    if (ga) elev(1, 'x', [ga], xs, own, across ? 'MB' : 'SB', cross(Math.min(xb, xn), Math.max(xb, xn)));
+    else o.plans[o.plans.length - 1].vertical_bracing = [{ id: 'VB1', type: 'X', section: id('VB'), from: [Math.min(xb, xn), ya], to: [Math.max(xb, xn), ya], z0: 0, z1: level, ratio: null, ratio_source: null, connection: null }];   // no grid there: the drawing tool draws the section of that line itself
+    if (rest.length) elev(2, 'x', rest, xs, own, across ? 'MB' : 'SB', []);
+    elev(3, 'y', [gx(xb)], ys, () => true, across ? 'SB' : 'MB', cross(ya, yb)); const others = xs.filter(x => own(x) && x !== xb).map(gx); if (others.length) elev(4, 'y', others, ys, () => true, across ? 'SB' : 'MB', []);
     // stair
     const z = it.stair; if (!z) { if (!none) return no('السلم مش موجود في النتيجة', 'the stair is not in the result'); continue; }
-    const c = PD_PFC[z.stringer], nf = z.flights, w = pdMm(z.width), gp = 100, go = z.going_mm; if (c && ['L', '3'].includes(z.type) && !g.isNew) return { why: [pdNewer('الميزانين: سلم ' + z.type, `mezzanine: a stair of type ${z.type}`)] };
-    if (!c || !['straight', 'U', 'L', '3'].includes(z.type) || nf > 3 || (z.type !== 'straight' && nf !== (z.type === '3' ? 3 : 2))) return no('السلم ده (' + z.type + ') أداة الكاد لسه ما بترسمهوش', `the drawing tool cannot draw this stair yet (${z.type})`);
+    const c = PD_PFC[z.stringer], nf = z.flights, w = pdMm(z.width), gp = 100, go = z.going_mm, sideways = z.type === 'side';
+    if (free && (!P || ![P.x, P.y, P.rot].every(Number.isFinite))) return no('مكان السلم مش موجود في النتيجة', 'the result does not give the place of the stair');
+    const turn4 = free ? (Math.round(P.rot * 10) / 10 % 360 + 360) % 360 : 0; if (turn4 % 90) return no(`السلم ملفوف ${turn4} درجة، وأداة الكاد بترسمه على 0 أو 90 أو 180 أو 270 بس`, `the stair is turned ${turn4} degrees, and the drawing tool draws it at 0, 90, 180 or 270 only`);
+    if (c && ['L', '3', 'side'].includes(z.type) && !g.isNew) return { why: [pdNewer('الميزانين: سلم ' + z.type, `mezzanine: a stair of type ${z.type}`)] };
+    if (!c || !['straight', 'U', 'L', '3', ...(free ? ['side'] : [])].includes(z.type) || nf > 3 || (!sideways && z.type !== 'straight' && nf !== (z.type === '3' ? 3 : 2))) return no('السلم ده (' + z.type + ') أداة الكاد لسه ما بترسمهوش', `the drawing tool cannot draw this stair yet (${z.type})`);
     const per = Array.from({ length: nf }, (_, k) => Math.floor(z.risers / nf) + (k < z.risers % nf ? 1 : 0)), flights = []; let u = 0, h = 0;
     // centre line of each flight from the foot of the first one, u along it and q across (stair.py layout); the drawing tool wants the corner of the flight
-    const dirs = z.type === 'straight' ? Array(nf).fill([1, 0]) : [[1, 0], ...(z.type === 'U' ? [[-1, 0]] : [[0, 1], [-1, 0]].slice(0, nf - 1))], feet = []; let q0 = 0;
-    per.forEach((n, k) => { const last = k === nf - 1, [du, dq] = dirs[k], run = (n - 1) * go, z1 = last ? level : Math.round((h + n * level / z.risers) * 10) / 10, half = !last && z.type === 'U';
-      flights.push({ id: String(k + 1), z0: h, z1, risers: n, going: go, landing: last ? go : w, x0: dq ? u - w / 2 : u, direction: du || dq, offset: dq ? q0 + w / 2 : q0, ...(dq ? { axis: 'v' } : {}), ...(half ? { landing_width: 2 * w + gp } : {}) });
-      h = z1; if (last) return; const eu = u + du * run, eq = q0 + dq * run, cu = eu + du * w / 2, cq = eq + dq * w / 2, turn = dirs[k + 1];
+    const dirs = z.type === 'straight' || sideways ? Array(nf).fill([1, 0]) : [[1, 0], ...(z.type === 'U' ? [[-1, 0]] : [[0, 1], [-1, 0]].slice(0, nf - 1))], feet = []; let q0 = 0;
+    per.forEach((n, k) => { const last = k === nf - 1, [du, dq] = dirs[k], run = (n - 1) * go, z1 = last ? level : Math.round((h + n * level / z.risers) * 10) / 10, half = !last && z.type === 'U', turned = last && sideways;   // a side stair ends on a landing of its own, 200 deeper than the flight is wide, beside the floor edge
+      flights.push({ id: String(k + 1), z0: h, z1, risers: n, going: go, landing: last && !sideways ? go : w, x0: dq ? u - w / 2 : u, direction: du || dq, offset: dq ? q0 + w / 2 : q0, ...(dq ? { axis: 'v' } : {}), ...(half ? { landing_width: 2 * w + gp } : turned ? { landing_width: w + 200 } : {}) });
+      h = z1; if (turned) feet.push([k, u + run, q0 - w / 2], [k, u + run + w, q0 - w / 2]); if (last) return; const eu = u + du * run, eq = q0 + dq * run, cu = eu + du * w / 2, cq = eq + dq * w / 2, turn = dirs[k + 1];
+      if (sideways) { feet.push([k, eu + w, eq - w / 2], [k, eu + w, eq + w / 2]); u = eu + w; return; }
       if (du) feet.push([k, cu + du * w / 2, eq - w / 2], [k, cu + du * w / 2, half ? eq + 1.5 * w + gp : eq + w / 2]); else feet.push([k, cu - w / 2, cq + dq * w / 2], [k, cu + w / 2, cq + dq * w / 2]);
       if (turn[0] === du && turn[1] === dq) { u = eu + du * w; q0 = eq + dq * w; } else if (half) { u = eu; q0 = eq + w + gp; } else { u = cu + turn[0] * w / 2; q0 = cq + turn[1] * w / 2; } });
     // its place (cad3d.py stair_place): beside the floor where there is room, otherwise under it; there RAFCO-Frame gives no opening in the floor
     const run2 = nf > 1 ? (per[1] - (nf === 2 ? 0 : 1)) * go : 0, off = z.type === 'U' ? 300 + 1.5 * w + gp : z.type === 'L' ? w / 2 + run2 : z.type === '3' ? 300 + 1.5 * w + run2 : 300 + w / 2, side = x1 + off + w / 2 <= g.W - 300 ? [x1 + off, -1] : x0 - off - w / 2 >= 300 ? [x0 - off, 1] : null, [sx, sd] = side || [x1 - w / 2 - 200, -1], by = `GL ${g.gl[a]} TO GL ${g.gl[b]}`;
-    if (!side) o.issues.push({ id: `${T}-ST`, severity: 'blocking', ref: 'rafco-frame', text: `${T}: the stair stands under the floor and the opening for it is not given`, found_by: 'source', resolved_by: null, resolved_at: null });
-    const posts = feet.map(([k, pu, pq]) => ({ k, x: Math.round(sx + sd * pq), y: Math.round(g.y[a] + 200 + pu), z: flights[k].z1 }));
+    // U and V: where the stair's own u and q run in the building, and the point u = 0, q = 0. From 1.0.11.3 the result gives the point where the stair arrives, the walking direction there and the mirror:
+    // not mirrored, q is to the left of u, seen from above. A side stair climbs along the floor edge and is left at a right angle: its q runs into the floor
+    const E = [[1, 0], [0, 1], [-1, 0], [0, -1]], left = v => [-v[1] + 0, v[0]], back = v => [-v[0] + 0, -v[1] + 0], flip = free && pdYes(P.mirror); let U = [0, 1], V = [sd, 0], O = [sx, g.y[a] + 200];
+    if (free) { const R = E[turn4 / 90], f1 = flights[nf - 1], n1 = f1.risers - 1, [du, dq] = dirs[nf - 1];
+      const end = sideways ? [u + n1 * go + w / 2, w / 2 + 200] : [u + du * (n1 + 1) * go, q0 + dq * (n1 + 1) * go];   // the arrival in u and q
+      if (sideways) { V = R; U = flip ? left(R) : back(left(R)); } else if (du) { U = du > 0 ? R : back(R); V = flip ? back(left(U)) : left(U); } else { V = dq > 0 ? R : back(R); U = flip ? left(V) : back(left(V)); }
+      O = [0, 1].map(n => pdMm([P.x, P.y][n]) - end[0] * U[n] - end[1] * V[n]); }
+    const at2 = (pu, pq) => [0, 1].map(n => Math.round((O[n] + pu * U[n] + pq * V[n]) * 10) / 10), word = v => (v[0] + v[1] > 0 ? '+' : '-') + (v[0] ? 'x' : 'y'), where = free ? '' : ` IN BAY ${by}, ${side ? 'BESIDE' : 'UNDER'} THE FLOOR`;
+    if (!side && !free) o.issues.push({ id: `${T}-ST`, severity: 'blocking', ref: 'rafco-frame', text: `${T}: the stair stands under the floor and the opening for it is not given`, found_by: 'source', resolved_by: null, resolved_at: null });
+    const posts = feet.map(([k, pu, pq]) => { const [x, v] = at2(pu, pq); return { k, x: Math.round(x), y: Math.round(v), z: flights[k].z1 }; });
     if (posts.length) { const h = /^SHS (\d+)x(\d+)x([\d.]+)$/i.exec(z.post || ''), want = q(`landing posts (${posts.length})`); if (!h || !want || !near(parseFloat(want.qty) * 1000, posts.reduce((n, v) => n + v.z, 0), 60)) return no('أعمدة بسطة السلم مش راكبة على الكميات', 'the landing posts do not match the quantities');
       o.sections[id('LP')] = { kind: 'hollow', name: z.post, h: +h[1], b: +h[2], t: +h[3] }; posts.forEach((v, k) => o.columns.push({ id: `${T}-LP${k + 1}`, x: v.x, y: v.y, section: id('LP'), web_along: 'x', z_base: 0, z_top: v.z, base: null })); }
     const b2 = PD_PFC[z.landing_beam], lb = g.isNew && posts.length && b2 ? id('LB') : null; if (lb) o.sections[lb] = { kind: 'hot_rolled', name: z.landing_beam, h: b2[0], b: b2[1], tw: b2[2], tf: b2[3], channel: true };
     o.sections[id('ST')] = { kind: 'hot_rolled', name: z.stringer, h: c[0], b: c[1], tw: c[2], tf: c[3], channel: true };
-    o.stairs.push({ id: T, title: `MEZZANINE ${T} STAIR IN BAY ${by}, ${side ? 'BESIDE' : 'UNDER'} THE FLOOR`, width: w, stringer: id('ST'), flights, ratio: z.ur, ratio_source: 'RF', tread: 'CHEQUERED PLATE 6 mm + ANGLES' + (posts.length ? `. LANDING BEAMS ${z.landing_beam}, POSTS ${z.post}` : ''), handrail: null, plan: T, ...(!g.isNew ? {} : { placement: { at: [Math.round((sx - sd * w / 2) * 10) / 10, g.y[a] + 200], u: '+y', v: sd > 0 ? '+x' : '-x' }, bottom_connection: null, top_connection: null,
-      landings: flights.slice(0, -1).map((q, k) => ({ flight: q.id, beam: lb, posts: posts.flatMap((v, i) => (v.k === k ? [`${T}-LP${i + 1}`] : [])), ratio: z.ur ?? null, ratio_source: z.ur != null ? 'RF' : null })) }) });
+    o.stairs.push({ id: T, title: `MEZZANINE ${T} STAIR${where}`, width: w, stringer: id('ST'), flights, ratio: z.ur, ratio_source: 'RF', tread: 'CHEQUERED PLATE 6 mm + ANGLES' + (posts.length ? `. LANDING BEAMS ${z.landing_beam}, POSTS ${z.post}` : ''), handrail: null, plan: T, ...(!g.isNew ? {} : { placement: { at: at2(0, -w / 2), u: word(U), v: word(V) }, bottom_connection: null, top_connection: null,
+      landings: (sideways ? flights : flights.slice(0, -1)).map((q, k) => ({ flight: q.id, beam: lb, posts: posts.flatMap((v, i) => (v.k === k ? [`${T}-LP${i + 1}`] : [])), ratio: z.ur ?? null, ratio_source: z.ur != null ? 'RF' : null })) }) });
   }
   return o;
 }
@@ -735,5 +762,12 @@ function pdFromFile(file, own, info) {
     } else if (own.plans.some(p => !d.plans?.some(q => q.kind === p.kind && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine or canopy');
   }
   const pu = d.secondary?.purlins; if (!pu || (pu.last_from_end == null && !pu.positions)) throw new Error('design_data: purlin positions');
-  return d;
+  return info?.design ? d : pdMarks(d);
+}
+// A connection numbered C10 or above reads as the channel size C10 to the drawing tool, which then draws no client set at all. In a proposal such a mark is written C-10, everywhere it is named
+function pdMarks(d) {
+  const ids = [...(d.connections || []), ...(d.bases || [])].map(c => c.id).filter(v => /^[CLMWZ]\d{2}/.test(v)); if (!ids.length) return d;
+  const re = new RegExp(`\\b(${ids.join('|')})\\b`, 'g'), KEEP = /^(section|sections|name|concrete|grade|steel|material|materials|approval|sha256)$/;   // a real size or a concrete class C25 stays as it is
+  const go = (v, k) => (KEEP.test(k) ? v : typeof v === 'string' ? v.replace(re, m => m[0] + '-' + m.slice(1)) : Array.isArray(v) ? v.map(x => go(x, k)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([q, x]) => [q, go(x, q)])) : v);
+  return go(d, '');
 }
