@@ -67,12 +67,15 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
 
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
-  const info = { design: !!ctx.design, tool: PD.tool, fields: R.job === j.id ? R.fields : {}, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
+  const info = { design: !!ctx.design, tool: PD.tool, fields: R.job === j.id ? R.fields : {}, buildings: R.job === j.id ? R.buildings : null, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
       project: { job_no: r.pcode || r.job_no, name: r.project_name, building: e.building, client: client.name || r.client_name } };
   try {
     const own = pdDesign(j, info), file = (j.result.files || []).find(f => f.kind === 'design_data'); if (own.check) return { design: true, file: async () => {      // shared columns: only the file has the whole frame, so there is nothing to fall back on
       const d = pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), null, info); if (!own.check(d)) throw new Error(L('ملف بيانات الرسم مش مطابق لنتيجة التصميم', 'The drawing data file does not match the result of the design'));
       pdAddIssues(d, own.issues); return d; } };
+    // buildings side by side: every building has its own file. If one cannot be used, our own reading of that building is
+    if (own.parts) return { design: own.design, file: async () => pdSet(own.parts, await Promise.all(own.parts.map(async q => {
+      if (!q.file) return q.own; try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, q.file.name)).text()), q.own, q.info); } catch (x) { console.warn('design_data', q.id, x); return q.own; } })), info) };
     if (!own.design || !file) return own;
     // read only when the drawings are ordered; if it cannot be read, our own reading of the result is used
     return { design: own.design, file: async () => { try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), own.design, info); } catch (x) { console.warn('design_data', x); return own.design; } } };
@@ -96,7 +99,7 @@ async function pdOrder(ctx, j, design) {
 async function pdPanel(root, ctx, j, design) {
   const out = $('#rf-out', root), my = ++PD.tick, live = () => my === PD.tick && document.body.contains(root) && $('#rf-out', root) === out;
   if (!$('#pd-box', out)) pdBox(out, `<div class="muted">…</div>`);
-  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select('id,options,status,attempts,error_code,error,error_items,result,created_at,hold,released_at,release_reason,issues:design->issues').eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
+  const read = async () => { const { data, error } = await S.sb.from('draw_jobs').select(`id,options,status,attempts,error_code,error,error_items,result,created_at,hold,released_at,release_reason,issues:design->issues,${PD_SET_ISSUES}`).eq('src_job', String(j.id)).order('id', { ascending: false }).limit(12); if (error) throw error;
     return ['client', 'full'].map(s => (data || []).find(d => d.options?.set === s)); };
   let shown = false;
   const show = async () => {
@@ -166,9 +169,14 @@ function pdHeld(d, ctx) {
     ${ctx.ed && !fails ? `<div style="margin-top:6px"><input id="pd-why" maxlength="500" style="width:min(420px,100%)" placeholder="${L('ليه نسخة العميل تنفع تطلع؟', 'Why may the client copy go out?')}"> <button class="btn sm" id="pd-free" disabled>${L('اسمح بنسخة العميل', 'Allow the client copy')}</button></div>` : ''}</div>`;
 }
 /** purlins and girts that are heavier than the sheets say. It holds nothing here: the client copy shows none of their sections */
+const PD_SET_ISSUES = Array.from({ length: PD_MAX }, (_, i) => `b${i}:design->buildings->${i}->design->issues`).join();
 function pdNote(d) {
-  const i = (Array.isArray(d?.issues) ? d.issues : []).find(q => q.id === PD_HEAVY); if (!i) return '';
-  return `<div class="msg wait" id="pd-heavy"><b>⚠ ${L('فيه مدادات أو جيرتات قطاعها غير المكتوب على اللوحات', 'Some purlins or girts have another section than the sheets say')}</b><div class="ltr">${esc(i.text)}</div>
+  const all = [[d?.issues, ''], ...Array.from({ length: PD_MAX }, (_, i) => [d?.['b' + i], `BUILDING No. ${i + 1}: `])].flatMap(([v, name]) => (Array.isArray(v) ? v : []).map(q => ({ ...q, text: name + q.text })));
+  const i = all.filter(q => q.id === PD_HEAVY), c = all.filter(q => q.id === PD_CHOSEN);
+  const chosen = c.length ? `<div class="msg wait" id="pd-chosen"><b>⚠ ${L('أكّد أماكن المدادات التقيلة', 'Confirm the places of the heavier purlins')}</b><div>${L('RAFCO-Frame بيقول عددهم وقطاعهم، ومابيقولش أنهي مدادة. إحنا رسمنا أقرب مدادة لكل نقطة في تربيط السقف، فراجعهم على لوحة ROOF PURLINS PLAN.', 'RAFCO-Frame gives their number and section, but not which purlin. The one nearest to each roof bracing point was drawn, so check them on the sheet ROOF PURLINS PLAN.')}</div></div>` : '';
+  const first = all.some(q => q.id === PD_FIRST) ? `<div class="msg wait" id="pd-first"><b>⚠ ${L('نوع جديد من الرسومات: راجع اللوحات كويس', 'A new kind of drawing: check the sheets with care')}</b><div>${L('دي من أول الرسومات اللي النسخة دي من برنامج الرسم بتعملها للنوع ده. افتح الملفات وراجعها لوحة لوحة قبل ما تتبعت لحد.', 'These are among the first drawings of this kind by this version of the drawing program. Open the files and check every sheet before they go to anyone.')}</div></div>` : '';
+  if (!i.length) return first + chosen;
+  return first + chosen + `<div class="msg wait" id="pd-heavy"><b>⚠ ${L('فيه مدادات أو جيرتات قطاعها غير المكتوب على اللوحات', 'Some purlins or girts have another section than the sheets say')}</b>${i.map(q => `<div class="ltr">${esc(q.text)}</div>`).join('')}
     ${L('خد القطاعات دي من كميات RAFCO-Frame، مش من لوحات النسخة الكاملة. نسخة العميل مش مكتوب فيها قطاعات المدادات والجيرتات.', 'Take these sections from the quantities of RAFCO-Frame, not from the sheets of the full set. The client copy does not show the sections of purlins and girts.')}</div>`;
 }
 function pdState(d, full) {
@@ -180,7 +188,7 @@ function pdState(d, full) {
   if (!pdDone(d)) return `<span class="neg">⚠ ${L('برنامج الرسم على الجهاز نسخة قديمة، والملفات دي ما اتحفظتش. حدّثه وارسم تاني.', 'The drawing program on the PC is an old version, so these files were not saved. Update it and draw again.')}</span>`;
   if (d.options.set === 'client' && !pdFree(d)) return d.hold?.length ? `<span class="neg">⚠ ${L('اترسمت، ومستنية مراجعة المهندس', 'drawn, waiting for the engineer')}</span>`
     : pdOpen(full) ? `⏳ ${L('اترسمت، ومستنية فحص النسخة الكاملة', 'drawn, waiting for the check of the full set')}` : `<span class="neg">⚠ ${L('اترسمت، بس فحصها بييجي مع النسخة الكاملة اللي ما اترسمتش. ارسم تاني.', 'drawn, but its check comes with the full set, which was not drawn. Draw again.')}</span>`;
-  const names = d.result.sheets || [], n = names.length, bare = !names.some(x => /^(CONNECTIONS|BASES)/i.test(x)) ? ` · <span class="muted">${L('من غير لوحات الوصلات والقواعد', 'without connection and base sheets')}</span>` : ''; return `✅ ${n} ${L('لوحة', 'sheets')}${bare} ${(d.result.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-pdf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('')}`;
+  const names = d.result.sheets || [], n = names.length, bare = !names.some(x => /^(BLDG \d+ - )?(CONNECTIONS|BASES)/i.test(x)) ? ` · <span class="muted">${L('من غير لوحات الوصلات والقواعد', 'without connection and base sheets')}</span>` : ''; return `✅ ${n} ${L('لوحة', 'sheets')}${bare} ${(d.result.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-pdf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('')}`;
 }
 function pdWire(root, ctx, j, design, rows) {
   const b = $('#pd-box', root); if (!b) return;

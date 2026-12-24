@@ -49,11 +49,13 @@ function soDraw(root) {
 // Each value of the form that is not the one the model was made with. Unlike stChanged, an emptied box counts too: this decides whether a model goes out without a new run
 function soDiff(form, job) { const has = v => stVal(v), def = k => stVal(rfDef(k)?.default), at = (o, k) => (has(o[k]) !== '' ? has(o[k]) : def(k)); return [...new Set([...Object.keys(form), ...Object.keys(job)])].filter(k => k !== 'rates' && at(form, k) !== at(job, k) && !(k === CR_REF && !rfHas(CR_MIN) && at(job, k) === 'seat' && has(form[k]) === '')); }   // an engine before 1.0.10 has no box for what the crane level is measured to: it is always the seat
 const SO_FILES_ONLY = new Set(['drawings', 'calcnote', 'calcnote_secondary', 'design_data', 'model3d', 'ifc', 'shop', 'staad', 'staad_code', 'folder', 'pricing', 'shared_columns', 'openings', 'buildings']);
+// rfVer() knows three numbers; corrections such as 1.0.11.1 and 1.0.11.3 differ in the fourth. A fourth number that only one side gives proves nothing
+const rfSameVer = (a, b) => { const f = v => String(v).split('.')[3]; return rfVer(a) === rfVer(b) && (f(a) === undefined || f(b) === undefined || f(a) === f(b)); };
 // may this finished RAFCO-Frame job go to STAAD for the building on the form? { file } or { why }. A doubt is a reason to run again
 async function soFits(root, ctx, j, own) {
   const form = $('#rf-form', root), R = ctx.est().inputs?._rframe || {}, v = j.result?.version;
   if (j.status !== 'done') return { why: L('الموديل اللي قبل كده ما كملش', 'the earlier model was not finished') };
-  if (!v || rfVer(v) !== rfVer(RF_FV)) return { why: `${L('الموديل الموجود معمول بنسخة تانية من RAFCO-Frame', 'the present model was made by another version of RAFCO-Frame')}${v ? ` (${v})` : ''}` };
+  if (!v || !rfSameVer(v, RF_FV)) return { why: `${L('الموديل الموجود معمول بنسخة تانية من RAFCO-Frame', 'the present model was made by another version of RAFCO-Frame')}${v ? ` (${v})` : ''}` };
   const fields = j.fields || (String(R.job_fields?.id) === String(j.id) ? R.job_fields.fields : null), known = own ? String(R.st_shape?.job) === String(j.id) : true;
   if (!fields || !known) return { why: L('مش متسجل الموديل الموجود اتعمل على أنهي بيانات', 'it is not recorded which data the present model was made with') };
   const d = soDiff(rfFields(form), crSeat(fields)); if (d.length) return { why: `${L('بيانات المبنى اتغيرت بعد الموديل الموجود', 'the building data changed after the present model')}: ${d.slice(0, 5).map(k => { const f = rfDef(k); return f ? L(f.ar, f.en) : k; }).join(L('، ', ', '))}${d.length > 5 ? '…' : ''}` };

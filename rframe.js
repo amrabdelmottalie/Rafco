@@ -29,7 +29,7 @@ async function rfTab(el, ctx) {
   engBox.innerHTML = `<span class="pill in">● ${L('المحرك شغال', 'Engine running')} v${esc(health.version)}</span>${R.at ? ` <span class="muted">${L('آخر تصميم', 'Last design')}: ${esc(new Date(R.at).toLocaleString())}</span>` : ''}${R.applied_at ? ` <span class="pill">${L('اتطبق على التسعير', 'Applied to pricing')} ${esc(new Date(R.applied_at).toLocaleDateString())}</span>` : ''}`;
   if (est.status === 'approved' && ctx.ed) engBox.insertAdjacentHTML('beforeend', ` <span class="pill">🔒 ${L('الاستيميشن معتمد — تقدر تصمّم وتراجع وتحفظ الرسومات، بس الأوزان مش هتتحط في التسعير غير في ريفيجن جديدة', 'Estimation approved — you can design, review and save the drawings; weights go to pricing only in a new revision')}</span>`);
   rfForm($('#rf-form', el), ctx, R, ro);
-  if (R.job) { try { const j = await rfGet('/jobs/' + R.job); if (j.status === 'done') return rfResult(el, ctx, j); } catch (e) {} }
+  if (R.job) { try { const j = await rfGet('/jobs/' + R.job); if (j.status === 'done') return rfResult(el, ctx, j); if (j.refused) $('#rf-run', el).innerHTML = `<div class="msg err">${esc(j.error)}</div>`; } catch (e) {} }
   if (R.summary) rfShowSaved(el, ctx, R);
 }
 

@@ -71,7 +71,9 @@ async function spRow(row) {
 // A station before 0.6.2 says nothing about a member that it does not check, so a building could pass with one. From 0.6.2 a station names every unchecked member and lists
 // the parts that it checks and designs in full (st_engines.info.accepts). A file with a new part goes only where every station that may take it lists that part.
 const spKnows = st => { const a = st?.accepts || []; return a.length > 0 && a.every(x => Array.isArray(x?.check) && Array.isArray(x?.design)); };
-const spTakes = (st, kind, part) => spKnows(st) && st.accepts.every(x => (kind === 'design' ? x.design : x.check).includes(part));
+// accepts.design_with: parts that may be in the file of a design. STAAD sizes the frames, and only checks these. 0.7.1 does so without publishing the list
+const spWith = (x, v) => (Array.isArray(x.design_with) ? x.design_with : String(v || '').split('-')[0] === '0.7.1' ? ['mezzanine', 'stair'] : []);
+const spTakes = (st, kind, part) => spKnows(st) && st.accepts.every((x, i) => (kind === 'design' ? [...x.design, ...spWith(x, st.versions?.[i])] : x.check).includes(part));
 function spNew(text) {
   const M = st3Read(text), names = SP_PART.filter(([, re]) => [...M.map.values()].some(g => re.test(g.kind))).map(x => x[0]);
   const loose = [...M.E.keys()].filter(id => !M.map.has(id) && !M.tens.has(id) && !M.truss.has(id) && !M.check.has(id)); return { names, loose, plates: /^\s*ELEMENT INCIDENCES/m.test(text) };

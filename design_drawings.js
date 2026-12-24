@@ -24,9 +24,60 @@ function ddSource(ctx, j, row) {
     if (!old && d === conv.design) throw new Error(L('ملف بيانات الرسم من RAFCO-Frame ما اتقراش', 'The drawing data file of RAFCO-Frame could not be read'));
     if (!old && ddPlates(d) !== ddPlates(conv.design)) throw new Error(L('ملف بيانات الرسم فيه قطاعات غير اللي STAAD فحصها، فما اتطلبتش رسومات', 'The drawing data file has other sections than the ones STAAD checked, so nothing was ordered'));
     d.revision.no = String(ctx.job?.rev ?? d.revision.no).padStart(2, '0');
+    await ddAddReactions(d, row);
     if (old) d.missing = (d.missing || []).map(m => /proposal/.test(m.why) ? { ...m, why: 'RAFCO-Frame gives it from version 1.0.10' } : m);
     return d;
   } };
+}
+
+/** STAAD's column reactions for the sheet COLUMN REACTIONS, from the files of the approved STAAD row: reactions.csv, and the .std that the numbers belong to.
+    One line per support and load case: STAAD's own forces of the foundation on the column, unfactored and first order. RAFCO-Frame's columns in the same file are not used.
+    The place and the directions come from the model itself: the joint of each support has to stand on one column of the drawings. MX and MY come from station 0.7.0 on; before that they are null, not 0.
+    Nothing is guessed: whatever does not fit stops the whole table. Returns { reactions } or { why }. */
+const DD_RX = ['STAAD Fx [kN]', 'STAAD Fy [kN]', 'STAAD Fz [kN]', 'STAAD Mx [kN.m]', 'STAAD My [kN.m]', 'STAAD Mz [kN.m]'], DD_PART = { frame: 'column', end_wall: 'end wall column', mezzanine: 'other' };
+/** joints { number: [x, y, z] in m }, the joints of the supports, and the title of each load case */
+function ddStd(std) {
+  const t = String(std || '').replace(/\r/g, ''), at = t.indexOf('\nJOINT COORDINATES'), unit = (t.slice(0, Math.max(at, 0)).match(/^UNIT .*$/gm) || []).at(-1) || '', sup = /\nSUPPORTS\n((?:[\d\s].*\n)+)/.exec(t); if (at < 0 || !sup || !/^UNIT METER\b/.test(unit)) return null;
+  const joints = {}, feet = new Set(); for (const e of t.slice(at + 18, t.indexOf('MEMBER INCIDENCES', at)).split(/[;\n]/)) { const q = e.trim().split(/\s+/).map(Number); if (q.length === 4 && q.every(Number.isFinite)) joints[q[0]] = q.slice(1); }
+  for (const l of sup[1].replace(/-\n/g, ' ').split('\n')) { const w = l.trim().split(/\s+/); for (let i = 0; /^\d+$/.test(w[i]); i++) { if (w[i + 1] === 'TO' && /^\d+$/.test(w[i + 2])) { for (let n = +w[i]; n <= +w[i + 2]; n++) if (joints[n]) feet.add(n); i += 2; } else feet.add(+w[i]); } }
+  return { joints, feet, titles: new Map([...t.matchAll(/^LOAD \d+ .*?TITLE (\S+) (.*)$/gm)].map(m => [m[1], m[2].trim()])) };
+}
+function ddReactions(csv, std, d, model) {
+  const no = (ar, en) => ({ why: { ar, en } }), M = ddStd(std); if (!M) return no('موديل STAAD ما اتقراش', 'the STAAD model could not be read');
+  const rows = String(csv || '').replace(/^\uFEFF/, '').trim().split(/\r?\n/).map(l => l.split(',').map(x => x.trim())), head = rows.shift(), at = n => head.indexOf(n);
+  if (!rows.length || ['Grid line', 'Case', 'Part', 'Joint', ...DD_RX.slice(0, 3)].some(n => at(n) < 0)) return no('ملف ردود الأفعال شكله مش معروف', 'the reactions file has an unknown form');
+  const G = d.geometry, x0 = G.cross_grids[0].x, y0 = G.long_grids[0].y, near = (a, b) => Math.abs(a - b) <= 20;
+  const cols = [...d.frames.flatMap(F => F.grids.flatMap(n => { const y = G.long_grids.find(g => g.name === n)?.y; return [['frame', F.columns], ['end_wall', F.end_wall_columns || []]].flatMap(([kind, l]) => l.map(c => ({ kind, long_grid: n, cross_grid: c.grid, x: G.cross_grids.find(g => g.name === c.grid)?.x, y }))); })),
+    ...(d.columns || []).map(c => ({ kind: 'mezzanine', long_grid: null, cross_grid: null, x: c.x, y: c.y, id: c.id }))], S = new Map(), used = [];
+  for (const r of rows) {
+    const J = M.joints[r[at('Joint')]], id = r[at('Case')], v = DD_RX.map(h => { const s = at(h) < 0 ? '' : r[at(h)] ?? ''; return s === '' ? null : Number(s) + 0; });
+    if (r.length !== head.length || !J || !id || v.slice(0, 3).includes(null) || v.some(Number.isNaN)) return no('ملف ردود الأفعال فيه سطر ناقص', 'the reactions file has an incomplete line');
+    const x = x0 + J[0] * 1000, y = y0 + J[2] * 1000, hit = cols.filter(c => near(c.x, x) && near(c.y, y) && DD_PART[c.kind] === r[at('Part')] && (c.long_grid === null || c.long_grid === r[at('Grid line')]));
+    if (hit.length !== 1) return no(`ركيزة في STAAD (محور ${r[at('Grid line')]}، x = ${J[0]} متر) مالهاش عمود واحد في الرسومات`, `a support of STAAD (grid ${r[at('Grid line')]}, x = ${J[0]} m) has no single column in the drawings`);
+    if (!M.titles.has(id)) return no(`حالة تحميل من غير وصف: ${id}`, `a load case without a title: ${id}`);
+    const k = hit[0]; if (!S.has(k)) S.set(k, { joint: +r[at('Joint')], values: {} }); const s = S.get(k);
+    if (s.values[id] || s.joint !== +r[at('Joint')]) return no('ملف ردود الأفعال فيه حالة مكررة', 'the reactions file has a load case twice'); s.values[id] = v; if (!used.includes(id)) used.push(id);
+  }
+  const name = c => c.id || `${c.cross_grid}/${c.long_grid}`, floor = cols.filter(c => c.kind === 'mezzanine'), off = floor.length > 0 && !floor.some(c => S.has(c));   // older models hold a floor only as loads on the frames
+  const gone = cols.filter(c => !S.has(c) ? !(off && c.kind === 'mezzanine') : used.some(i => !S.get(c).values[i])), feet = [...M.feet].filter(n => ![...S.values()].some(s => s.joint === n));
+  if (gone.length || feet.length) return no(`ردود أفعال ناقصة: ${[...gone.map(name), ...feet.map(n => 'joint ' + n)].join('، ')}`, `reactions are missing for ${[...gone.map(name), ...feet.map(n => 'joint ' + n)].join(', ')}`);
+  // every joint was found at + its place on both axes. That proves the directions only where the columns are not all on one line
+  if ([0, 2].some(i => new Set([...S.values()].map(s => M.joints[s.joint][i])).size < 2)) return no('اتجاهات موديل STAAD مش واضحة من مكان الأعمدة', 'the directions of the STAAD model cannot be read from the places of the columns');
+  return { reactions: { source: 'STAAD', includes_vertical_bracing: true, basis: 'unfactored, per load case, first order (no P-Delta), 3D model', units: 'kN, kN.m', axes: { X: '+cross', Y: '+up', Z: '+long' }, model,
+    cases: used.map(id => ({ id, text: M.titles.get(id) })), supports: [...S].map(([c, s]) => ({ kind: c.kind, long_grid: c.long_grid, cross_grid: c.cross_grid, x: c.x - x0, y: c.y - y0, values: s.values })),
+    not_included: [...(off ? [{ text: 'MEZZANINE COLUMNS', kind: 'mezzanine', long_grids: null, cross_grids: null }] : []), 'SELF WEIGHT OF THE FOUNDATIONS'] } };
+}
+/** puts the reactions of the approved STAAD row in the design, or says why the sheet is not there. The drawings are made either way. */
+async function ddAddReactions(d, row) {
+  if (!pdToolNew4(PD.tool)) return; let r;
+  if (d.reactions?.supports) d.reactions = null;   // only STAAD's go on this sheet
+  try {
+    const get = async p => { const { data, error } = await ST_FILES().download(p); if (error) throw error; return data.text(); };
+    const csv = row.files?.['reactions.csv'], std = row.kind === 'design' ? row.files?.['final.std'] : row.std_path;   // a check gives the reactions of the file that was sent, a design those of its final sections
+    r = !csv || !std ? { why: { ar: 'STAAD ما بعتش ملف ردود الأفعال', en: 'STAAD sent no reactions file' } } : !stRailVer(row.result?.station_version) ? { why: { ar: 'نسخة محطة STAAD قديمة', en: 'the STAAD station was an older version' } } : ddReactions(await get(csv), await get(std), d, `STAAD check ${row.id}`);
+  } catch (e) { console.warn('reactions', e); r = { why: { ar: 'ملف ردود الأفعال ما اتحملش', en: 'the reactions file could not be loaded' } }; }
+  if (r.reactions) d.reactions = r.reactions;
+  d.issues = [...(d.issues || []), { ...pdIssue(r.reactions ? 'RX-1' : 'RX-2', r.reactions ? 'FIRST COLUMN REACTION SHEETS: check the numbers and the directions against STAAD before they are used' : `no column reactions sheet: ${r.why.en}`), severity: 'warning', ref: 'staad', found_by: 'review' }];
 }
 
 /** result.warnings are notes about the files only, such as knee columns that are too short in the 3D model. They hold nothing: what is wrong with the design is in summary.warnings. */
@@ -37,6 +88,10 @@ function ddSource(ctx, j, row) {
 { const base = stPanel; stPanel = async function (box, root, ctx, j) { await base(box, root, ctx, j); if (ctx.design && box.isConnected) await ddPanel(box, root, ctx, j).catch(e => console.warn('design drawings', e)); }; }
 
 const ddPoints = d => (Array.isArray(d.result?.blockers) ? d.result.blockers.filter(x => x !== DD_OK) : [L('برنامج الرسم ما بعتش قايمة الفحص', 'the drawing program gave no check list')]);
+// what the engineer must look at although it holds nothing: the program gives it among its warnings
+const ddNote = d => { const issues = (Array.isArray(d.result?.warnings) ? d.result.warnings : []).map(x => /^(PG-2|NEW-1|RX-1|RX-2): (.*)$/.exec(x)).filter(Boolean).map(m => ({ id: m[1], text: m[2] })), rx = issues.find(q => /^RX-/.test(q.id));
+  return pdNote({ issues }) + (!rx ? '' : rx.id === 'RX-1' ? `<div class="msg wait" id="dd-rx"><b>⚠ ${L('لوحة ردود الأفعال جديدة: راجعها على STAAD', 'The column reactions sheet is new: check it against STAAD')}</b><div>${L('الأرقام من فحص STAAD المعتمد، لكل حالة تحميل من غير معاملات. قارن كام عمود، القيم والاتجاهات، بموديل STAAD قبل ما اللوحة تتبعت لحد.', 'The numbers come from the approved STAAD check, per load case and unfactored. Compare the values and directions of a few columns with the STAAD model before the sheet goes to anyone.')}</div></div>`
+    : `<div class="msg wait" id="dd-rx">${L('مفيش لوحة ردود أفعال في الرسومات دي', 'These drawings have no column reactions sheet')}: <span class="ltr">${esc(rx.text.replace(/^no column reactions sheet: /, ''))}</span></div>`); };
 const ddFiles = d => (d.result?.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-ddf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('');
 function ddState(d) {
   if (d.status === 'queued') return `⏳ ${d.attempts ? L('هيتحاول تاني', 'will be tried again') : L('في الطابور', 'waiting')}`;
@@ -76,6 +131,7 @@ async function ddPanel(stBox, root, ctx, j) {
       ${rows.length ? `<table class="erows"><tbody>${rows.map(d => `<tr><td><b>${d.approves ? L('النسخة المعتمدة', 'Approved set') : L('مسودة (DRAFT)', 'Draft')}</b></td><td>${ddState(d)}${d.approves && d.status === 'done' ? `<div class="muted">${L('اعتمد الرسومات', 'Drawings approved by')}: ${esc(d.created_by_name || '')} · ${esc(dtL(d.created_at))}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : `<div class="muted">${L('فحص STAAD اتقفل. لسه ما اتطلبتش رسومات للتصميم ده.', 'The STAAD check is closed. No drawings were ordered for this design yet.')}</div>`}
       ${wait ? `<div class="msg wait">${busy ? `${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني.', 'Waiting its turn: the drawing PC is busy with other work.')} <span class="muted">${esc(busy)}</span>` : pdFresh(pc?.last_seen) ? L('هتترسم خلال دقايق.', 'It is drawn within minutes.') : L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
       ${points.length ? `<div class="msg wait" id="dd-points"><b>${L('نقط مفتوحة، والرسومات هتفضل مسودة لحد ما تتقفل', 'Open points: the drawings stay a draft until they are closed')} (${points.length})</b><ul class="ltr">${points.slice(0, 30).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${points.length > 30 ? `<div class="muted">+ ${points.length - 30}</div>` : ''}</div>` : ''}
+      ${draft?.status === 'done' ? ddNote(draft) : ''}
       ${done?.status === 'done' && !issued ? `<div class="msg err">${L('الرسومات طلعت مسودة رغم الاعتماد، فما اتحطتش في ملفات الشغلانة.', 'The sheets came out as a draft in spite of the approval, so they were not put in the job files.')}</div>` : ''}
       ${issued ? `<div class="msg ok">${L('الرسومات اتعتمدت وموجودة في ملفات الشغلانة. الختم: ISSUED FOR APPROVAL، يعني جاهزة تتبعت لاعتماد العميل.', 'The drawings are approved and in the job files. The stamp is ISSUED FOR APPROVAL: ready to be sent for the approval of the client.')}</div>` : ''}
       ${ready && !ap.me ? `<div class="msg wait">${ap.names.length ? `${L('الرسومات مستنية اعتماد', 'The drawings wait for approval by')}: <b>${ap.names.map(esc).join(L(' أو ', ' or '))}</b>` : L('لسه ما اتحددش مين يعتمد الرسومات', 'No approver has been set yet')}</div>` : ''}
