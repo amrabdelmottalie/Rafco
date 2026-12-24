@@ -385,26 +385,26 @@ function quoteFrameFix(z) {
 // ---------------- RAFCO AI: read the project files and fill the specs ----------------
 function askClaude(D, r, after) {
   const m = modal({ title: '✨ RAFCO AI — استنتاج مواصفات المشروع', wide: true,
-    body: `<p>اختار ملفات المشروع (PDF رسومات / مواصفات / BOQ، أو صور). RAFCO AI هيقرأها ويملأ وصف المباني والأحمال والحوائط والتغطية والميزانين والسلالم والفاشيا.
+    body: `<p>اختار ملفات المشروع (أوتوكاد، PDF، صور، إكسل، وورد، إيميل أو ZIP). RAFCO AI هيقرأها ويملأ وصف المباني والأحمال والحوائط والتغطية والميزانين والسلالم والفاشيا.
       الأسعار ومدد التوريد والتركيب وشروط الدفع والتشطيب مش بتتغير — دي بتاعتك.</p>
-      <input type="file" id="ai-f" multiple accept=".pdf,image/png,image/jpeg,image/webp">
+      <input type="file" id="ai-f" multiple>
       <div class="field" style="margin-top:8px"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً: "المبنى B02 بس" أو "الحوائط بلوك من الغير"</label><input id="ai-h"></div>
-      <div class="muted" style="font-size:12px">الحد الأقصى ~20MB لكل مرة. الملفات بتتبعت للسيرفر بتاعنا وهو اللي بيكلم RAFCO AI (المفتاح مش موجود على الجهاز).</div>
+      <div class="muted" style="font-size:12px">الملفات بتتبعت للسيرفر بتاعنا وهو اللي بيكلم RAFCO AI (المفتاح مش موجود على الجهاز).</div>
       <div id="ai-st" style="margin-top:10px"></div>`,
     foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
   $('#ai-go', m.el).onclick = async () => {
     const fs = [...$('#ai-f', m.el).files]; if (!fs.length) return toast('اختار ملف على الأقل', true);
-    const size = fs.reduce((a, f) => a + f.size, 0); if (size > 20 * 1024 * 1024) return toast('الملفات أكبر من 20MB — اختار الأهم (رسومات المعماري والإنشائي)', true);
     const st = $('#ai-st', m.el); $('#ai-go', m.el).disabled = true; st.innerHTML = '<div class="loading">RAFCO AI بيقرأ الملفات… (ممكن ياخد دقيقة)</div>';
     try {
-      const files = await Promise.all(fs.map(f => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res({ name: f.name, type: f.type || (f.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'), data: String(fr.result).split(',')[1] }); fr.onerror = rej; fr.readAsDataURL(f); })));
+      const pk = await aiPack(fs.map(f => ({ blob: f, name: f.name }))); if (!pk.files.length) throw new Error(pk.skipped.map(x => `${x.name}: ${x.why}`).join(' — '));
+      const files = await aiBody(pk);
       const { data, error } = await S.sb.functions.invoke('extract-specs', { body: { files, hint: $('#ai-h', m.el).value, current: { project_title: D.project_title, location: D.location, buildings: D.buildings.map(b => b.name) } } });
       if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
       if (data?.error) throw new Error(data.error);
       const x = data.specs || {};
       applySpecs(D, x);
       m.close(); after();
-      modal({ title: 'RAFCO AI ملأ المواصفات', body: `<p>راجع الخانات قبل الإصدار.</p>${x.summary ? `<div class="card ltr" style="white-space:pre-wrap">${esc(x.summary)}</div>` : ''}${(x.questions || []).length ? `<h3 class="sec">أسئلة / تعارضات لازم تتأكد منها</h3><ul class="ltr">${x.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}` });
+      modal({ title: 'RAFCO AI ملأ المواصفات', body: `<p>راجع الخانات قبل الإصدار.</p>${x.summary ? `<div class="card ltr" style="white-space:pre-wrap">${esc(x.summary)}</div>` : ''}${(x.questions || []).length ? `<h3 class="sec">أسئلة / تعارضات لازم تتأكد منها</h3><ul class="ltr">${x.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}${aiFilesHtml(pk)}` });
     } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
   };
 }

@@ -442,10 +442,9 @@ async function clientFileItems(r, maxMB = 18) {   // client files the AI can rea
   const reg = await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', r.pcode).eq('folder', 'rfq').order('id', { ascending: false })).catch(() => []);
   const legacy = (await listFiles(r.pcode).catch(() => [])).filter(x => x.folder === 'rfq');
   const all = reg.map(x => ({ name: x.name, path: fileRef(x), size: x.size })).concat(legacy.filter(x => !reg.some(y => fileRef(y) === x.path)).map(x => ({ name: x.name, path: x.path, size: x.size })));
-  const ok = all.filter(x => /\.(pdf|png|jpe?g|webp|xlsx?|csv)$/i.test(x.name)), out = []; let tot = 0;
-  for (const f of ok) { if (out.length >= 10 || tot + nz(f.size) > maxMB * 1048576) continue; try { const { blob } = await getBlob(f.path); tot += blob.size;
-      if (/\.(xlsx?|csv)$/i.test(f.name)) { await needXlsx(); const wb = XLSX.read(await blob.arrayBuffer(), { type: 'array' }); out.push({ blob: new Blob([wb.SheetNames.map(n => `### ${n}\n` + XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })).join('\n\n')], { type: 'text/plain' }), name: f.name + '.txt' }); }
-      else out.push({ blob, name: f.name.split('/').pop() }); } catch (e) { console.warn(e); } }
+  // any kind of file: aiPack (ai_files.js) turns each one into what the AI reads and names what it could not read
+  const ok = all.filter(x => !/^(desktop\.ini|thumbs\.db)$|\.(bak|dwl2?|log|shx|ctb)$/i.test(x.name)), out = []; let tot = 0;
+  for (const f of ok) { if (out.length >= 25 || nz(f.size) > 80 * 1048576 || tot + nz(f.size) > maxMB * 1048576 * 4) continue; try { const { blob } = await getBlob(f.path); tot += blob.size; out.push({ blob, name: f.name.split('/').pop() }); } catch (e) { console.warn(e); } }
   return { items: out, total: all.length, skipped: ok.length - out.length };
 }
 async function specCheck(D, r, after) {
@@ -458,7 +457,7 @@ async function specCheck(D, r, after) {
     m.close(); after();
     modal({ title: '✨ RAFCO AI', body: `<p>${D._chk.length ? `${D._chk.length} ${L('ملاحظة بالأحمر تحت الخانات — طبّق أو تجاهل', 'notes in red under the fields — Apply or Ignore')}` : '✔ ' + L('مفيش اختلافات واضحة بين مواصفاتك وملفات العميل', 'No clear differences between your specs and the client files')}</p>
       ${(j?.missing || []).length ? `<b>${L('حاجات في ملفات العميل مالهاش خانة', 'Client requirements with no field')}:</b><ul class="ltr">${j.missing.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${j?.summary ? `<div class="muted ltr">${esc(j.summary)}</div>` : ''}
-      <div class="muted" style="font-size:12px">${L('اتقرا', 'Read')} ${items.length} ${L('من', 'of')} ${total} ${L('ملف', 'files')}${skipped ? ` — ${skipped} ${L('اتسابوا (الحجم)', 'skipped (size)')}` : ''}</div>`, foot: '' });
+      <div class="muted" style="font-size:12px">${L('اتقرا', 'Read')} ${items.length} ${L('من', 'of')} ${total} ${L('ملف', 'files')}${skipped ? ` — ${skipped} ${L('اتسابوا (الحجم)', 'skipped (size)')}` : ''}</div>${aiFilesHtml(j?._files)}`, foot: '' });
   } catch (e) { $('.modal-b', m.el).innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; }
 }
 function chkMarks(D, B, bi, ed, redraw) {
