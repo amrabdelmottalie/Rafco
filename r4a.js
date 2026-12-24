@@ -9,7 +9,7 @@ ROLE_AR.admin = 'CEO';
 Object.assign(EN, { 'CEO': 'CEO' });
 const isCEO = () => ME().role === 'admin';
 const myName = () => ME().full_name || ME().email || '';
-const EMP_TYPE = { staff: L('موظف (على الكفالة)', 'Employee (sponsored)'), monthly: L('شهري (مش على الكفالة)', 'Monthly (not sponsored)'), daily: L('عمالة يومية', 'Daily worker') };
+const EMP_TYPE = { staff: L('موظف الشركة (على رواتب الشركة)', 'Company employee (on company payroll)'), monthly: L('موظف بعقد أجير', 'Ajeer contract employee'), daily: L('عامل بالأجر اليومي', 'Daily wage worker') };
 // a notice in somebody's inbox: target = role | 'dept:<dept>' | 'user:<uuid>' | 'ceo'
 async function notify(target, msg, o = {}) {
   const ts = [].concat(target); try { await S.sb.from('notices').insert(ts.map(t => ({ target: t, msg, project_no: o.project_no || null, kind: o.kind || null, ref: o.ref == null ? null : String(o.ref), created_by_name: myName() }))); } catch (e) { console.warn(e); }

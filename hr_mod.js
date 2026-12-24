@@ -4,7 +4,10 @@
 'use strict';
 
 // ── from hr.js ──
-const WORK_PLACES = { factory: 'المصنع', office: 'المكتب', installation: 'التركيبات', site: 'الموقع' };
+const WORK_PLACES = { office: ['المكتب', 'Office'], factory: ['المصنع', 'Factory'], site: ['موقع الشركة / المشروع', 'Company site / project location'], installation: ['التركيبات', 'Erection'], remote: ['عن بُعد من خارج السعودية', 'Remote, outside Saudi Arabia'] };
+const wpName = k => WORK_PLACES[k] ? L(...WORK_PLACES[k]) : k || '';
+// a new shift is one line here and one in ATT (its hours, in minutes from midnight)
+const SHIFTS = { day: L('صباحي 7:00 ص – 5:00 م', 'Day 7:00 AM – 5:00 PM'), day8: L('صباحي 8:00 ص – 5:00 م', 'Morning 8:00 AM – 5:00 PM'), night: L('ليلي 9:00 م – 6:00 ص', 'Night 9:00 PM – 6:00 AM') };
 const expPill = d => { const n = daysTo(d); if (n === null) return ''; return `<span class="pill ${n < 0 ? 'out' : n <= 30 ? 'ret' : 'in'}">${esc(d)}${n < 0 ? ' — ' + L('منتهية', 'expired') : n <= 30 ? ' — ' + L('باقي ', '') + n + L(' يوم', ' days left') : ''}</span>`; };
 async function pageHousing() {
   const [hs, emps] = await Promise.all([fetchAll(() => S.sb.from('housings').select('*').order('name')), fetchAll(() => S.sb.from('employees').select('id,name,housing_id,active'))]);
@@ -87,19 +90,19 @@ async function pageHrPerf(dept = 'sales') {
 }
 
 // ── from r4a.js ──
-const EMP_TYPE_S = { staff: L('موظف', 'Staff'), monthly: L('شهري', 'Monthly'), daily: L('يومي', 'Daily') };
+const EMP_TYPE_S = { staff: L('موظف شركة', 'Company'), monthly: L('أجير', 'Ajeer'), daily: L('يومي', 'Daily') };
 async function peopleAll(force) { if (force || !S._pplAll || Date.now() - (S._pplAllAt || 0) > 60000) { S._pplAll = await fetchAll(() => S.sb.from('v_people').select('*').order('name')).catch(() => []); S._pplAllAt = Date.now(); } return S._pplAll; }
 
 // ── from r4d.js ──
-const ALW = { housing: L('سكن', 'Housing'), transport: L('مواصلات', 'Transport'), food: L('أكل', 'Food'), other: L('أخرى', 'Other') };
+const ALW = { housing: L('سكن', 'Housing'), transport: L('مواصلات', 'Transportation'), comm: L('اتصالات', 'Communication'), food: L('أكل', 'Food'), other: L('أخرى', 'Other') };
 const wageOf = e => (e.emp_type === 'staff' ? nz(e.basic_salary || e.salary) + (e.basic_salary ? alwSum(e) : 0) : nz(e.salary));
 const yearsBetween = (a, b) => a ? Math.max(0, (new Date(b || today()) - new Date(a)) / (365.25 * 864e5)) : 0;
 const LIC_TYPES = ['Private', 'Public / heavy (عمومي)', 'Heavy equipment', 'Motorcycle', 'Light transport'];
-const TERM = { resign: L('استقالة', 'Resignation'), termination: L('إنهاء من الشركة', 'Terminated by the company'), contract_end: L('انتهاء العقد', 'Contract end'), absconded: L('تغيب / هروب', 'Absconded'), other: L('أخرى', 'Other') };
+const TERM = { resign: L('استقالة', 'Resignation'), probation: L('انتهاء فترة التجربة (3 شهور)', 'End of probation period (3 months)'), transfer: L('نقل كفالة لشركة أخرى', 'Transfer of sponsorship to another company'), termination: L('إنهاء من الشركة', 'Terminated by the company'), contract_end: L('انتهاء العقد', 'Contract end'), absconded: L('تغيب / هروب', 'Absconded'), other: L('أخرى', 'Other') };
 function eosCalc(e, end, kind) {
   const y = yearsBetween(startOf(e), end), w = wageOf(e);
   const full = w / 2 * Math.min(y, 5) + w * Math.max(0, y - 5);
-  let f = 1; if (kind === 'resign') f = y < 2 ? 0 : y < 5 ? 1 / 3 : y < 10 ? 2 / 3 : 1; if (kind === 'absconded') f = 0;
+  let f = 1; if (kind === 'resign') f = y < 2 ? 0 : y < 5 ? 1 / 3 : y < 10 ? 2 / 3 : 1; if (kind === 'absconded' || kind === 'probation') f = 0;   // article 54: no award for the probation period
   return { years: y, wage: w, full, factor: f, amount: full * f };
 }
 function leaveInfo(e, taken) {
@@ -108,104 +111,176 @@ function leaveInfo(e, taken) {
   const accrued = r1 * Math.min(y, 5) + r2 * Math.max(0, y - 5);
   return { years: y, rate: y >= 5 ? r2 : r1, accrued, taken, balance: nz(e.leave_opening) + accrued - taken };
 }
+// what the employee record can hold besides the pay (2.63): remote work, documents one by one, overtime rule
+const CURR = ['SAR', 'EGP', 'USD', 'EUR', 'AED', 'JOD', 'INR', 'PKR', 'PHP', 'BDT'];
+const COUNTRIES = [['مصر', 'Egypt'], ['الأردن', 'Jordan'], ['الإمارات', 'United Arab Emirates'], ['الهند', 'India'], ['باكستان', 'Pakistan'], ['بنجلاديش', 'Bangladesh'], ['الفلبين', 'Philippines'], ['السودان', 'Sudan'], ['سوريا', 'Syria'], ['لبنان', 'Lebanon'], ['اليمن', 'Yemen'], ['تونس', 'Tunisia'], ['المغرب', 'Morocco'], ['تركيا', 'Turkey'], ['نيبال', 'Nepal']];
+const EMP_DOCS = [['iqama', L('صورة الإقامة', 'Residence permit (Iqama) copy')], ['passport', L('صورة جواز السفر', 'Passport copy')], ['national_address', L('مستند العنوان الوطني', 'National address document')],
+  ['contract', L('عقد العمل', 'Employment contract')], ['offer', L('عرض العمل', 'Job offer')], ['license', L('رخصة القيادة', 'Driving licence')], ['emp_other', L('مستندات إضافية', 'Additional documents')]];
+const OT_METHODS = { fixed: L('مبلغ ثابت للساعة (ريال)', 'Fixed amount per hour (SAR)'), multi: L('مضاعف ساعة الراتب الأساسي', 'Multiple of the basic hourly wage'), law: L('نظام العمل: أجر الساعة + 50% من ساعة الأساسي', 'Labour law: hourly wage + 50% of the basic hour') };
+Object.assign(KIND_AR, { passport: L('جواز السفر', 'Passport'), national_address: L('العنوان الوطني', 'National address'), emp_other: L('مستند إضافي', 'Additional document') });
+const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+const isRemote = e => e?.work_place === 'remote';
+// pay for working from outside Saudi Arabia: kept apart from the basic salary, and never added to riyals without a written rate
+function remotePay(e) {
+  if (!isRemote(e) || !(nz(e.remote_salary) || nz(e.remote_allowance))) return null;
+  const cur = e.remote_currency || 'SAR', rate = cur === 'SAR' ? 1 : nz(e.remote_rate), sum = nz(e.remote_salary) + nz(e.remote_allowance);
+  return { cur, rate, sum, sar: rate ? sum * rate : null, instead: e.remote_mode === 'instead' };
+}
+const otLabel = e => e.ot_eligible === true ? L('يستحق', 'Eligible') : e.ot_eligible === false ? L('لا يستحق', 'Not eligible') : L('القاعدة العامة', 'General rule');
 async function pagePeople(type) {
   const [all, hs] = await Promise.all([fetchAll(() => S.sb.from('employees').select('*').order('name')), fetchAll(() => S.sb.from('housings').select('*').order('name'))]);
-  S._hs = hs; const emps = all.filter(e => (e.emp_type || 'staff') === type);
-  const T = { staff: L('الموظفين (على الكفالة)', 'Employees (sponsored)'), monthly: L('الشهريين (مش على الكفالة)', 'Monthly workers (not sponsored)'), daily: L('العمالة اليومية', 'Daily workers') }[type];
-  const lic = emps.filter(e => e.active && e.drives && daysTo(e.licence_expiry) !== null && daysTo(e.licence_expiry) <= 30), iq = emps.filter(e => e.active && daysTo(e.iqama_expiry) !== null && daysTo(e.iqama_expiry) <= 30);
-  $('#page').innerHTML = `<div class="page-head"><h1>${T}</h1><div class="grow"></div><button class="btn green" id="em-new">+ ${EMP_TYPE_S[type]}</button><button class="btn ghost" id="em-xl">${L('تصدير Excel', 'Export Excel')}</button></div>
+  S._hs = hs; S._empDepts = [...new Set(all.map(e => (e.dept || '').trim()).filter(Boolean))].sort();
+  const any = type === 'all', emps = any ? all : all.filter(e => (e.emp_type || 'staff') === type), staff = type === 'staff', live = e => e.active && !e.terminated_at;
+  const T = { all: L('كل الموظفين', 'All employees'), staff: L('موظفو الشركة', 'Company employees'), monthly: L('موظفو عقود أجير', 'Ajeer contract employees'), daily: L('العمالة اليومية', 'Daily wage workers') }[type];
+  const lic = emps.filter(e => live(e) && e.drives && daysTo(e.licence_expiry) !== null && daysTo(e.licence_expiry) <= 30), iq = emps.filter(e => live(e) && daysTo(e.iqama_expiry) !== null && daysTo(e.iqama_expiry) <= 30);
+  const sel = (id, label, opts, v = '') => `<div><label>${label}</label><select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
+  const ALLO = ['', L('الكل', 'All')], rc = [...new Set(emps.filter(isRemote).map(e => e.remote_country).filter(Boolean))];
+  $('#page').innerHTML = `<div class="page-head"><h1>${T}</h1><div class="grow"></div><button class="btn green" id="em-new">+ ${any ? EMP_TYPE_S.staff : EMP_TYPE_S[type]}</button><button class="btn ghost" id="em-xl">${L('تصدير Excel', 'Export Excel')}</button></div>
     ${iq.length ? `<div class="msg wait">⚠ ${iq.length} ${L('إقامة منتهية أو هتنتهي خلال 30 يوم', 'iqamas expire within 30 days')}: ${iq.map(e => esc(e.name)).join('، ')}</div>` : ''}
     ${lic.length ? `<div class="msg wait">🚗 ${lic.length} ${L('رخصة سواقة منتهية أو هتنتهي خلال شهر', 'driving licences expire within a month')}: ${lic.map(e => esc(e.name)).join('، ')}</div>` : ''}
-    <div class="kpis"><div class="kpi"><div class="v num">${emps.filter(e => e.active).length}</div><div class="l">${L('نشط', 'Active')}</div></div>
-      <div class="kpi"><div class="v num">${emps.filter(e => e.active && e.drives).length}</div><div class="l">${L('معاه رخصة سواقة', 'Licensed drivers')}</div></div>
-      <div class="kpi"><div class="v num">${type === 'daily' ? money(emps.filter(e => e.active).reduce((a, e) => a + nz(e.day_rate), 0)) : money(emps.filter(e => e.active).reduce((a, e) => a + wageOf(e), 0))}</div><div class="l">${type === 'daily' ? L('إجمالي اليوميات', 'Total day rates') : L('إجمالي الشهري', 'Monthly total')}</div></div>
-      <div class="kpi"><div class="v num">${all.filter(e => e.terminated_at).length}</div><div class="l">${L('منتهي (أرشيف)', 'Terminated (archive)')}</div></div></div>
-    <div class="filters"><div><label>${L('مكان الشغل', 'Work place')}</label><select id="em-wp"><option value="">${L('الكل', 'All')}</option>${Object.entries(WORK_PLACES).map(([k, v]) => `<option value="${k}">${L(v, k)}</option>`).join('')}</select></div>
-      <div><label>${type === 'staff' ? L('المسكن', 'Housing') : L('المقاول / الكفيل', 'Contractor / sponsor')}</label>${type === 'staff' ? `<select id="em-hs"><option value="">${L('الكل', 'All')}</option>${hs.map(h => `<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select>` : `<select id="em-hs"><option value="">${L('الكل', 'All')}</option>${[...new Set(emps.map(e => e.contractor || e.sponsor).filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('')}</select>`}</div>
-      <div><label>${L('بحث', 'Search')}</label><input type="search" id="em-q"></div><div><label class="chk"><input type="checkbox" id="em-in"> ${L('يشمل المنتهي / غير النشط', 'Include terminated / inactive')}</label></div></div><div id="em-g"></div>`;
-  const hn = Object.fromEntries(hs.map(h => [h.id, h.name]));
-  const cols = [{ key: 'emp_no', label: L('الرقم', 'No.') }, { key: 'name', label: L('الاسم', 'Name'), f: e => `${esc(e.name)}${e.terminated_at ? ` <span class="pill out">${L('منتهي', 'terminated')}</span>` : ''}` }, { key: 'position', label: L('الوظيفة', 'Position') },
-    { key: 'work_place', label: L('مكان الشغل', 'Work place'), f: e => esc(L(WORK_PLACES[e.work_place] || e.work_place || '', e.work_place || '')) + (e.shift === 'night' ? ' 🌙' : '') },
-    ...(type === 'staff' ? [{ key: 'iqama_expiry', label: L('انتهاء الإقامة', 'Iqama expiry'), f: e => expPill(e.iqama_expiry) }, { key: 'housing', label: L('المسكن', 'Housing'), f: e => esc(hn[e.housing_id] || '') },
-      { key: 'salary', label: L('الأجر الشهري', 'Monthly wage'), num: true, sum: true, v: e => wageOf(e) }] : type === 'monthly' ? [{ key: 'contractor', label: L('المقاول / الكفيل', 'Contractor / sponsor'), f: e => esc(e.contractor || e.sponsor || '') },
-      { key: 'start_date', label: L('من', 'From') }, { key: 'end_date', label: L('إلى', 'To') }, { key: 'salary', label: L('التكلفة الشهرية', 'Monthly cost'), num: true, sum: true }] : [{ key: 'contractor', label: L('المقاول', 'Contractor') }, { key: 'day_rate', label: L('اليومية', 'Day rate'), num: true }, { key: 'hour_rate', label: L('الساعة', 'Hour rate'), num: true, v: e => nz(e.hour_rate || nz(e.day_rate) / 9) }]),
-    { key: 'drives', label: L('سواقة', 'Driving'), f: e => e.drives ? `🚗 ${expPill(e.licence_expiry) || ''}` : '' },
-    { key: 'rate', label: L('تكلفة الساعة', 'Hourly cost'), num: true, v: e => e.emp_type === 'daily' ? nz(e.hour_rate || nz(e.day_rate) / 9) : wageOf(e) / HOURS_MONTH, f: e => `<span class="num">${fmt(e.emp_type === 'daily' ? nz(e.hour_rate || nz(e.day_rate) / 9) : wageOf(e) / HOURS_MONTH, 2)}</span>` }];
-  const g = grid($('#em-g'), { cols, rows: [], onRow: e => editPerson(e, type) }); let cur = [];
-  const filter = () => { const wp = $('#em-wp').value, h = $('#em-hs').value, q = $('#em-q').value.trim().toLowerCase(), inc = $('#em-in').checked;
-    cur = emps.filter(e => (inc || (e.active && !e.terminated_at)) && (!wp || e.work_place === wp) && (!h || (type === 'staff' ? String(e.housing_id) === h : (e.contractor || e.sponsor) === h)) && (!q || [e.name, e.name_ar, e.emp_no, e.iqama_no, e.position, e.phone, e.contractor].some(v => String(v || '').toLowerCase().includes(q)))); g.set(cur); };
-  ['em-wp', 'em-hs', 'em-in'].forEach(id => $('#' + id).onchange = filter); $('#em-q').oninput = filter;
-  $('#em-new').onclick = () => editPerson(null, type);
-  $('#em-xl').onclick = () => exportXlsx(cur, cols.map(c => ({ ...c, x: c.v })), T);
+    <div class="kpis"><div class="kpi"><div class="v num">${emps.filter(live).length}</div><div class="l">${L('نشط', 'Active')}</div></div>
+      <div class="kpi"><div class="v num">${emps.filter(e => live(e) && e.drives).length}</div><div class="l">${L('معاه رخصة سواقة', 'Licensed drivers')}</div></div>
+      <div class="kpi"><div class="v num">${type === 'daily' ? money(emps.filter(live).reduce((a, e) => a + nz(e.day_rate), 0)) : money(emps.filter(e => live(e) && e.emp_type !== 'daily').reduce((a, e) => a + wageOf(e), 0))}</div><div class="l">${type === 'daily' ? L('إجمالي اليوميات', 'Total day rates') : L('إجمالي الشهري', 'Monthly total')}</div></div>
+      <div class="kpi"><div class="v num">${emps.filter(e => e.terminated_at).length}</div><div class="l">${L('موظف سابق', 'Former employees')}</div></div></div>
+    <div class="filters">${sel('em-ty', L('الفئة الوظيفية', 'Employment category'), [['all', L('الكل', 'All')], ...Object.entries(EMP_TYPE)], type)}
+      ${sel('em-dp', L('القسم', 'Department'), [ALLO, ...S._empDepts.map(d => [d, d])])}${sel('em-wp', L('موقع العمل', 'Work location'), [ALLO, ...Object.keys(WORK_PLACES).map(k => [k, wpName(k)])])}
+      ${rc.length ? sel('em-rc', L('دولة العمل عن بُعد', 'Remote work country'), [ALLO, ...rc.map(c => [c, c])]) : ''}${sel('em-sh', L('الوردية', 'Work shift'), [ALLO, ...Object.entries(SHIFTS)])}
+      ${sel('em-ot', L('العمل الإضافي', 'Overtime'), [ALLO, ['yes', L('يستحق', 'Eligible')], ['no', L('لا يستحق', 'Not eligible')], ['rule', L('القاعدة العامة', 'General rule')]])}
+      ${staff ? sel('em-hs', L('المسكن', 'Housing'), [ALLO, ...hs.map(h => [String(h.id), h.name])]) : any ? '' : sel('em-hs', L('المقاول / الكفيل', 'Contractor / sponsor'), [ALLO, ...[...new Set(emps.map(e => e.contractor || e.sponsor).filter(Boolean))].map(c => [c, c])])}
+      ${sel('em-st', L('الحالة', 'Status'), [['on', L('نشط', 'Active')], ['off', L('سابق / غير نشط', 'Former / inactive')], ALLO], 'on')}
+      <div><label>${L('بحث', 'Search')}</label><input type="search" id="em-q"></div></div><div id="em-g"></div>`;
+  const hn = Object.fromEntries(hs.map(h => [h.id, h.name])), hourCost = e => e.emp_type === 'daily' ? nz(e.hour_rate || nz(e.day_rate) / 9) : wageOf(e) / HOURS_MONTH;
+  const cols = [{ key: 'emp_no', label: L('الرقم', 'No.') }, { key: 'name', label: L('الاسم', 'Name'), f: e => `${esc(e.name)}${e.terminated_at ? ` <span class="pill out">${L('سابق', 'former')}</span>` : ''}` },
+    ...(any ? [{ key: 'emp_type', label: L('الفئة', 'Category'), v: e => EMP_TYPE_S[e.emp_type || 'staff'] }] : []), { key: 'position', label: L('المسمى الوظيفي', 'Job title') }, { key: 'dept', label: L('القسم', 'Department') },
+    { key: 'work_place', label: L('موقع العمل', 'Work location'), v: e => wpName(e.work_place), f: e => esc(wpName(e.work_place)) + (isRemote(e) && e.remote_country ? ` (${esc(e.remote_country)})` : '') + (e.shift === 'night' ? ' 🌙' : '') },
+    ...(staff ? [{ key: 'iqama_expiry', label: L('انتهاء الإقامة', 'Iqama expiry'), f: e => expPill(e.iqama_expiry) }, { key: 'housing', label: L('المسكن', 'Housing'), v: e => hn[e.housing_id] || '' },
+      { key: 'salary', label: L('الأجر الشهري', 'Monthly wage'), num: true, sum: true, v: e => wageOf(e) }] : type === 'monthly' ? [{ key: 'contractor', label: L('المقاول / الكفيل', 'Contractor / sponsor'), v: e => e.contractor || e.sponsor || '' },
+      { key: 'start_date', label: L('من', 'From') }, { key: 'end_date', label: L('إلى', 'To') }, { key: 'salary', label: L('التكلفة الشهرية', 'Monthly cost'), num: true, sum: true }] : type === 'daily' ? [{ key: 'contractor', label: L('المقاول', 'Contractor') }, { key: 'day_rate', label: L('اليومية', 'Day rate'), num: true }, { key: 'hour_rate', label: L('الساعة', 'Hour rate'), num: true, v: e => nz(e.hour_rate || nz(e.day_rate) / 9) }]
+      : [{ key: 'salary', label: L('الأجر الشهري', 'Monthly wage'), num: true, sum: true, v: e => e.emp_type === 'daily' ? 0 : wageOf(e) }, { key: 'day_rate', label: L('اليومية', 'Day rate'), num: true }]),
+    ...(rc.length ? [{ key: 'remote', label: L('تعويض العمل عن بُعد', 'Remote compensation'), v: e => { const r = remotePay(e); return r ? `${money(r.sum)} ${r.cur}` : ''; } }] : []),
+    { key: 'drives', label: L('سواقة', 'Driving'), v: e => e.drives ? L('نعم', 'Yes') : '', f: e => e.drives ? `🚗 ${expPill(e.licence_expiry) || ''}` : '' },
+    { key: 'rate', label: L('تكلفة الساعة', 'Hourly cost'), num: true, v: hourCost, f: e => `<span class="num">${fmt(hourCost(e), 2)}</span>` }];
+  const g = grid($('#em-g'), { cols, rows: [], onRow: e => editPerson(e, e.emp_type || 'staff') }); let cur = [];
+  const val = id => $('#' + id)?.value || '';
+  const filter = () => { const wp = val('em-wp'), h = val('em-hs'), q = val('em-q').trim().toLowerCase(), st = val('em-st'), dp = val('em-dp'), sh = val('em-sh'), ot = val('em-ot'), c = val('em-rc');
+    cur = emps.filter(e => (!st || live(e) === (st === 'on')) && (!wp || e.work_place === wp) && (!dp || (e.dept || '').trim() === dp) && (!sh || (e.shift || '') === sh) && (!c || (isRemote(e) && e.remote_country === c)) && (!ot || (ot === 'yes' ? e.ot_eligible === true : ot === 'no' ? e.ot_eligible === false : e.ot_eligible == null))
+      && (!h || (staff ? String(e.housing_id) === h : (e.contractor || e.sponsor) === h)) && (!q || [e.name, e.name_ar, e.emp_no, e.iqama_no, e.position, e.phone, e.contractor, e.personal_email].some(v => String(v || '').toLowerCase().includes(q)))); g.set(cur); };
+  ['em-wp', 'em-hs', 'em-st', 'em-dp', 'em-sh', 'em-ot', 'em-rc'].forEach(id => { const x = $('#' + id); if (x) x.onchange = filter; }); $('#em-q').oninput = filter;
+  $('#em-ty').onchange = e => pagePeople(e.target.value);
+  $('#em-new').onclick = () => editPerson(null, any ? 'staff' : type);
+  const A = k => e => nz(e.allowances?.[k]) || '', X = (label, x) => ({ key: label, label, x });
+  const more = [X(L('الاسم بالعربي', 'Arabic name'), e => e.name_ar || ''), X(L('الجنسية', 'Nationality'), e => e.nationality || ''), X(L('رقم الإقامة', 'Iqama No.'), e => e.iqama_no || ''), X(L('رقم الجواز', 'Passport No.'), e => e.passport_no || ''), X(L('الجوال', 'Mobile'), e => e.phone || ''), X(L('البريد الشخصي', 'Personal e-mail'), e => e.personal_email || ''), X(L('العنوان الوطني', 'National address'), e => e.national_address || ''),
+    X(L('تاريخ التعيين', 'Hire date'), e => startOf(e) || ''), X(L('الوردية', 'Work shift'), e => SHIFTS[e.shift] || ''), X(L('العمل الإضافي', 'Overtime'), otLabel), X(L('الراتب الأساسي', 'Basic salary'), e => nz(e.basic_salary) || ''), ...Object.entries(ALW).map(([k, t]) => X(L('بدل ', '') + t + L('', ' allowance'), A(k))),
+    X(L('دولة العمل عن بُعد', 'Remote work country'), e => isRemote(e) ? e.remote_country || '' : ''), X(L('راتب العمل عن بُعد', 'Remote work salary'), e => isRemote(e) ? nz(e.remote_salary) || '' : ''), X(L('بدل العمل عن بُعد', 'Remote work allowance'), e => isRemote(e) ? nz(e.remote_allowance) || '' : ''), X(L('عملة العمل عن بُعد', 'Remote currency'), e => remotePay(e)?.cur || ''), X(L('الحالة', 'Status'), e => live(e) ? L('نشط', 'Active') : L('سابق / غير نشط', 'Former / inactive'))];
+  $('#em-xl').onclick = () => exportXlsx(cur, cols.map(c => ({ ...c, x: c.v })).concat(more), T);
   filter();
 }
 var pageEmployees = () => pagePeople('staff');
 async function editPerson(e, type) {
-  type = e?.emp_type || type || 'staff';
+  type = e?.emp_type || type || 'staff'; const type0 = type;
   const hs = S._hs || await fetchAll(() => S.sb.from('housings').select('*')), v = k => esc(e?.[k] ?? ''), A = e?.allowances || {};
   if (!S._users) S._users = await fetchAll(() => S.sb.from('v_users').select('*')).catch(() => []);
-  const m = modal({ wide: true, title: e ? `${e.name} — ${EMP_TYPE[type]}` : `${L('جديد', 'New')} — ${EMP_TYPE[type]}`, body: `<div class="form-grid">
-      <div class="field"><label>${L('النوع', 'Type')}</label><select id="e-ty">${Object.entries(EMP_TYPE).map(([k, t]) => `<option value="${k}" ${k === type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('رقم الموظف (أوتوماتيك)', 'Employee No. (automatic)')}</label><input id="e-no" value="${v('emp_no')}" readonly placeholder="RF-…"></div><div class="field"><label>${L('رقم البصمة', 'Fingerprint No.')}</label><input id="e-fp" value="${v('fp_no')}"></div><div class="field span2"><label>${L('الاسم *', 'Name *')}</label><input id="e-name" value="${v('name')}"></div>
-      <div class="field"><label>${L('الاسم بالعربي', 'Arabic name')}</label><input id="e-nar" value="${v('name_ar')}"></div><div class="field"><label>${L('الجنسية', 'Nationality')}</label><input id="e-nat" value="${v('nationality')}"></div>
-      <div class="field"><label>${L('الوظيفة', 'Position')}</label><input id="e-pos" value="${v('position')}"></div>
-      <div class="field"><label>${L('مكان الشغل', 'Work place')}</label><select id="e-wp">${Object.entries(WORK_PLACES).map(([k, t]) => `<option value="${k}" ${e?.work_place === k ? 'selected' : ''}>${L(t, k)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('الوردية (المصنع)', 'Shift (factory)')}</label><select id="e-sh"><option value="day">${L('صباحي 7–5', 'Day 07–17')}</option><option value="night" ${e?.shift === 'night' ? 'selected' : ''}>${L('ليلي 9م–6ص', 'Night 21–06')}</option></select></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="e-eng" ${e?.is_engineer ? 'checked' : ''}> ${L('مهندس (مفيش أوفر تايم)', 'Engineer (no overtime)')}</label></div>
-      <div class="field"><label>${L('القسم', 'Department')}</label><input id="e-dp" value="${v('dept')}" list="dl-dp">${datalist('dl-dp', Object.values(DEPTS))}</div>
-      <div class="field"><label>${L('التليفون', 'Phone')}</label><input id="e-ph" value="${v('phone')}"></div>
-      <div class="field"><label>${L('رقم الإقامة', 'Iqama No.')}</label><input id="e-iq" value="${v('iqama_no')}"></div><div class="field"><label>${L('انتهاء الإقامة', 'Iqama expiry')}</label><input type="date" id="e-ie" value="${v('iqama_expiry')}"></div>
-      <div class="field"><label>${L('رقم الجواز', 'Passport No.')}</label><input id="e-pp" value="${v('passport_no')}"></div>
-      <div class="field"><label>${L('المسكن', 'Housing')}</label><select id="e-hs"><option value=""></option>${hs.map(h => `<option value="${h.id}" ${h.id === e?.housing_id ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select></div>
-      <div class="field"><label>${L('حساب البرنامج (لو عنده)', 'App account (if any)')}</label><select id="e-pr"><option value=""></option>${(S._users || []).map(u => `<option value="${u.id}" ${u.id === e?.profile_id ? 'selected' : ''}>${esc(u.full_name || u.id)}</option>`).join('')}</select></div></div>
-    <div id="e-pay"></div>
-    <h3 class="sec">🚗 ${L('السواقة', 'Driving')}</h3><div class="form-grid"><div class="field"><label class="chk"><input type="checkbox" id="e-dr" ${e?.drives ? 'checked' : ''}> ${L('معاه رخصة سواقة', 'Has a driving licence')}</label></div>
-      <div class="field"><label>${L('رقم الرخصة', 'Licence no.')}</label><input id="e-ln" value="${v('licence_no')}"></div><div class="field"><label>${L('نوع الرخصة', 'Licence type')}</label><input id="e-lt" list="dl-lt" value="${v('licence_type')}">${datalist('dl-lt', LIC_TYPES)}</div>
-      <div class="field"><label>${L('انتهاء الرخصة', 'Licence expiry')}</label><input type="date" id="e-le" value="${v('licence_expiry')}"></div><div class="field"><label>${L('صورة الرخصة', 'Licence photo')}</label><input type="file" id="e-lf" accept=".pdf,image/*"></div></div>
-    <h3 class="sec">📎 ${L('المستندات', 'Documents')}</h3><div class="form-grid"><div class="field"><label>${L('الإقامة / الجواز', 'Iqama / passport')}</label><input type="file" id="e-f" multiple></div>
-      ${type === 'staff' ? `<div class="field"><label>${L('العقد', 'Contract')}</label><input type="file" id="e-ct"></div><div class="field"><label>${L('الجوب أوفر', 'Job offer')}</label><input type="file" id="e-jo"></div>` : ''}
-      <div class="field span2"><label>${L('ملاحظات', 'Notes')}</label><input id="e-n" value="${v('notes')}"></div></div><div id="e-files"></div><div id="e-law"></div>`,
-    foot: `${e && !e.terminated_at ? `<button class="btn red" id="e-term">⛔ ${L('إنهاء — غير موجود نهائياً', 'Terminate — gone for good')}</button>` : ''}${e?.terminated_at && isCEO() ? `<button class="btn ghost" id="e-back">↺ ${L('إرجاع', 'Restore')}</button>` : ''}
-      ${type === 'staff' && e ? `<button class="btn ghost" id="e-ai">✨ ${L('اقرأ العقد / الجوب أوفر', 'Read contract / job offer')}</button>` : ''}<button class="btn green" id="e-ok">${L('حفظ', 'Save')}</button>` });
-  const payBox = t => { $('#e-pay', m.el).innerHTML = t === 'staff' ? `<h3 class="sec">💵 ${L('الراتب والبدلات', 'Salary & allowances')}${e?.contract_status === 'manual_needed' ? ` <span class="pill out">${L('ادخلها يدوي — العقد مش مقروء', 'enter manually — contract not readable')}</span>` : ''}</h3><div class="form-grid">
-      <div class="field"><label>${L('تاريخ التعيين', 'Hire date')}</label><input type="date" id="e-hd" value="${v('hire_date')}"></div><div class="field"><label>${L('الأساسي', 'Basic')}</label><input type="number" id="e-bs" value="${esc(e?.basic_salary ?? e?.salary ?? '')}"></div>
-      ${Object.entries(ALW).map(([k, t2]) => `<div class="field"><label>${L('بدل', 'Allowance')} ${t2}</label><input type="number" data-al="${k}" value="${esc(A[k] ?? '')}"></div>`).join('')}
-      <div class="field"><label>${L('رصيد إجازات افتتاحي (يوم)', 'Opening leave balance (days)')}</label><input type="number" id="e-lo" value="${esc(e?.leave_opening ?? 0)}"></div>
-      <div class="field"><label>${L('الإجمالي الشهري', 'Monthly total')}</label><input id="e-tot" disabled></div></div>${e?.contract_terms ? `<p class="muted">${L('من العقد', 'From the contract')}: ${esc(JSON.stringify(e.contract_terms))}</p>` : ''}`
-    : t === 'monthly' ? `<h3 class="sec">💵 ${L('التكلفة', 'Cost')}</h3><div class="form-grid"><div class="field"><label>${L('التكلفة الشهرية', 'Monthly cost')}</label><input type="number" id="e-sal" value="${v('salary')}"></div>
-      <div class="field"><label>${L('الكفيل / المقاول', 'Sponsor / contractor')}</label><input id="e-ctr" value="${esc(e?.contractor || e?.sponsor || '')}"></div><div class="field"><label>${L('من', 'Start')}</label><input type="date" id="e-sd" value="${v('start_date')}"></div><div class="field"><label>${L('إلى', 'End')}</label><input type="date" id="e-ed" value="${v('end_date')}"></div></div>
+  if (!S._empDepts) S._empDepts = [...new Set((await fetchAll(() => S.sb.from('employees').select('dept')).catch(() => [])).map(x => (x.dept || '').trim()).filter(Boolean))].sort();
+  const depts = [...new Set([...Object.values(DEPTS), ...S._empDepts, ...(e?.dept ? [e.dept.trim()] : [])])].sort((a, b) => a.localeCompare(b, 'ar'));
+  const F = (label, inner, cls = '') => `<div class="field ${cls}"><label>${label}</label>${inner}</div>`, inp = (id, k, x = '') => `<input id="${id}" value="${v(k)}" ${x}>`;
+  const opts = (o, cur, blank) => (blank ? '<option value=""></option>' : '') + Object.entries(o).map(([k, t]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  const sec = (ico, ar, en, body, id = '') => `<div ${id ? `id="${id}"` : ''}><h3 class="sec">${ico} ${L(ar, en)}</h3>${body}</div>`, G = s => `<div class="form-grid">${s}</div>`;
+  const otv = e?.ot_eligible === true ? 'yes' : e?.ot_eligible === false ? 'no' : '';
+  const m = modal({ wide: true, title: e ? `${e.name} — ${EMP_TYPE[type]}` : `${L('موظف جديد', 'New employee')} — ${EMP_TYPE[type]}`, body:
+    sec('👤', 'البيانات الشخصية للموظف', 'Employee personal information', G(F(L('الاسم *', 'Name *'), inp('e-name', 'name'), 'span2') + F(L('الاسم بالعربي', 'Arabic name'), inp('e-nar', 'name_ar')) + F(L('الجنسية', 'Nationality'), inp('e-nat', 'nationality'))
+      + F(L('رقم الجوال', 'Mobile number'), inp('e-ph', 'phone')) + F(L('البريد الإلكتروني الشخصي', 'Personal e-mail'), inp('e-em', 'personal_email', 'type="email" class="ltr"')) + F(L('رقم الإقامة', 'Iqama number'), inp('e-iq', 'iqama_no')) + F(L('تاريخ انتهاء الإقامة', 'Iqama expiry date'), inp('e-ie', 'iqama_expiry', 'type="date"'))
+      + F(L('رقم جواز السفر', 'Passport number'), inp('e-pp', 'passport_no')) + F(L('العنوان الوطني بالكامل', 'National address, complete'), inp('e-na', 'national_address'), 'span2')))
+    + sec('🪪', 'البيانات الوظيفية', 'Employment information', G(F(L('الفئة الوظيفية', 'Employment category'), `<select id="e-ty">${opts(EMP_TYPE, type)}</select>`) + F(L('الرقم الوظيفي (تلقائي)', 'Employee number (automatic)'), inp('e-no', 'emp_no', 'readonly placeholder="RF-…"')) + F(L('رقم البصمة', 'Fingerprint number'), inp('e-fp', 'fp_no'))
+      + F(L('حساب البرنامج (إن وُجد)', 'App account (if any)'), `<select id="e-pr"><option value=""></option>${(S._users || []).map(u => `<option value="${u.id}" ${u.id === e?.profile_id ? 'selected' : ''}>${esc(u.full_name || u.id)}</option>`).join('')}</select>`)))
+    + sec('🏢', 'بيانات القسم والمسمى الوظيفي', 'Department & job information', G(F(L('القسم', 'Department'), `<select id="e-dp"><option value=""></option>${depts.map(d => `<option ${d === (e?.dept || '').trim() ? 'selected' : ''}>${esc(d)}</option>`).join('')}<option value="+">➕ ${L('قسم آخر…', 'Another department…')}</option></select>`) + F(L('المسمى الوظيفي', 'Job title'), inp('e-pos', 'position'))))
+    + sec('📍', 'موقع العمل والوردية', 'Work location & shift', G(F(L('موقع العمل', 'Work location'), `<select id="e-wp">${opts(Object.fromEntries(Object.keys(WORK_PLACES).map(k => [k, wpName(k)])), e ? e.work_place || '' : 'office', !!e && !e.work_place)}</select>`) + F(L('الوردية', 'Work shift'), `<select id="e-sh">${opts(SHIFTS, e ? e.shift || '' : 'day', !!e && !e.shift)}</select>`)
+      + F(L('السكن', 'Housing'), `<select id="e-hs"><option value=""></option>${hs.map(h => `<option value="${h.id}" ${h.id === e?.housing_id ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>`)) + `<p class="muted">${L('المكتب بيتحسب من 8:00 ص إلى 5:00 م أياً كانت الوردية المختارة.', 'The office is always counted 8:00 AM to 5:00 PM, whatever the shift.')}</p>`)
+    + `<div id="e-pay"></div>`
+    + sec('🌍', 'تعويضات العمل عن بُعد', 'Remote work compensation & allowances', G(F(L('دولة العمل عن بُعد *', 'Country of remote work *'), inp('e-rc', 'remote_country', 'list="dl-rc"') + datalist('dl-rc', COUNTRIES.map(c => L(c[0], c[1])))) + F(L('عنوان العمل عن بُعد (اختياري)', 'Remote work address (optional)'), inp('e-ra', 'remote_address'), 'span2')
+      + F(L('راتب العمل عن بُعد', 'Remote work salary'), inp('e-rs', 'remote_salary', 'type="number" min="0"')) + F(L('بدل العمل عن بُعد', 'Remote work allowance'), inp('e-rl', 'remote_allowance', 'type="number" min="0"')) + F(L('العملة', 'Currency'), `<select id="e-ru">${CURR.concat(e?.remote_currency && !CURR.includes(e.remote_currency) ? [e.remote_currency] : []).map(c => `<option ${c === (e?.remote_currency || 'SAR') ? 'selected' : ''}>${c}</option>`).join('')}</select>`)
+      + `<div class="field" id="e-rrb"><label>${L('سعر الصرف: 1 من العملة = كام ريال', 'Exchange rate: 1 unit = how many SAR')}</label>${inp('e-rr', 'remote_rate', 'type="number" min="0" step="any"')}</div>` + F(L('طريقة الصرف *', 'How it is paid *'), `<select id="e-rm">${opts({ added: L('فوق الراتب الأساسي والبدلات', 'On top of the basic salary and allowances'), instead: L('بدل الراتب الأساسي والبدلات', 'Instead of the basic salary and allowances') }, e?.remote_mode, true)}</select>`)
+      + F(L('ملاحظات', 'Notes'), inp('e-rn', 'remote_note'), 'span2')) + `<p class="muted" id="e-rt"></p>`, 'e-rem')
+    + sec('⏱', 'استحقاق العمل الإضافي', 'Overtime eligibility', G(F(L('الاستحقاق', 'Eligibility'), `<select id="e-oe"><option value="">${L('حسب القاعدة العامة', 'By the general rule')}</option><option value="yes" ${otv === 'yes' ? 'selected' : ''}>${L('يستحق العمل الإضافي', 'Eligible for overtime')}</option><option value="no" ${otv === 'no' ? 'selected' : ''}>${L('لا يستحق العمل الإضافي', 'Not eligible for overtime')}</option></select>`)
+      + `<div class="field" data-otx><label>${L('طريقة الحساب', 'Calculation method')}</label><select id="e-om">${opts(OT_METHODS, e?.ot_method || 'fixed')}</select></div><div class="field" data-otx id="e-orb"><label id="e-orl"></label>${inp('e-or', 'ot_rate', 'type="number" min="0" step="any"')}</div><div class="field span2" data-otx><label>${L('ملاحظات (اختياري)', 'Notes (optional)')}</label>${inp('e-on', 'ot_note')}</div>`
+      + F('&nbsp;', `<label class="chk"><input type="checkbox" id="e-eng" ${e?.is_engineer ? 'checked' : ''}> ${L('مهندس', 'Engineer')}</label>`)) + `<p class="muted">${L('القاعدة العامة: المصنع والموقع 10 ريال للساعة، والمكتب والمهندسين من غير عمل إضافي. التغيير بيتحسب على شيت البصمة اللي يترفع بعده.', 'General rule: factory and site 10 SAR per hour; office staff and engineers none. A change applies to attendance sheets uploaded after it.')}</p>`)
+    + sec('🚗', 'بيانات النقل والمركبات', 'Transportation & vehicle information', G(F('&nbsp;', `<label class="chk"><input type="checkbox" id="e-dr" ${e?.drives ? 'checked' : ''}> ${L('لديه رخصة قيادة', 'Has a driving licence')}</label>`) + `<div class="field" data-drv><label>${L('رقم الرخصة', 'Licence number')}</label>${inp('e-ln', 'licence_no')}</div><div class="field" data-drv><label>${L('نوع الرخصة', 'Licence type')}</label>${inp('e-lt', 'licence_type', 'list="dl-lt"')}${datalist('dl-lt', LIC_TYPES)}</div><div class="field" data-drv><label>${L('تاريخ انتهاء الرخصة', 'Licence expiry date')}</label>${inp('e-le', 'licence_expiry', 'type="date"')}</div>`))
+    + sec('📎', 'مستندات الموظف', 'Employee documents', G(EMP_DOCS.map(([k, t]) => `<div class="field" data-doc="${k}"><label>${t}</label><input type="file" data-up="${k}" accept=".pdf,image/*${k === 'emp_other' ? ',.doc,.docx,.xls,.xlsx' : ''}" ${k === 'emp_other' ? 'multiple' : ''}><div data-have="${k}"></div></div>`).join('')) + `<p class="muted">${L('الملف الجديد بيبقى هو الحالي، والقديم بيفضل محفوظ تحته.', 'A new file becomes the current one; the older one stays below it.')}</p>`)
+    + sec('📝', 'بيانات إضافية', 'Additional information', G(F(L('ملاحظات', 'Notes'), inp('e-n', 'notes'), 'span2')))
+    + `<div id="e-law"></div>${e ? `<details id="e-log"><summary class="link">🕓 ${L('سجل التغييرات', 'Change history')}</summary><div></div></details>` : ''}`,
+    foot: `${e && !e.terminated_at ? `<button class="btn red" id="e-term">⛔ ${L('إنهاء الخدمة', 'End of service')}</button>` : ''}${e?.terminated_at && isCEO() ? `<button class="btn ghost" id="e-back">↺ ${L('إرجاع', 'Restore')}</button>` : ''}
+      ${type === 'staff' && e ? `<button class="btn ghost" id="e-ai">✨ ${L('اقرأ العقد / عرض العمل', 'Read contract / job offer')}</button>` : ''}<button class="btn green" id="e-ok">${L('حفظ', 'Save')}</button>` });
+  const q = s => $(s, m.el), show = (x, on) => { if (x) x.style.display = on ? '' : 'none'; };
+  const now = () => { const al = {}; $$('[data-al]', m.el).forEach(x => { if (x.value !== '') al[x.dataset.al] = nz(x.value); });   // the pay as it stands in the form
+    return { emp_type: type, basic_salary: nz(q('#e-bs')?.value) || null, allowances: al, salary: type === 'monthly' ? nz(q('#e-sal')?.value) : 0, work_place: q('#e-wp').value, remote_salary: q('#e-rs').value, remote_allowance: q('#e-rl').value, remote_currency: q('#e-ru').value, remote_rate: q('#e-rr').value, remote_mode: q('#e-rm').value }; };
+  const tot = () => { const n = now(), t2 = q('#e-tot'), r = remotePay(n), base = type === 'staff' ? nz(n.basic_salary) + alwSum(n) : wageOf(n); if (t2) t2.value = money(base);
+    show(q('#e-rem'), isRemote(n)); show(q('#e-rrb'), n.remote_currency !== 'SAR');
+    q('#e-rt').innerHTML = !r ? '' : `${L('الراتب الأساسي والبدلات', 'Basic salary and allowances')}: <b class="num">${money(base)}</b> SAR — ${L('تعويض العمل عن بُعد', 'Remote compensation')}: <b class="num">${money(r.sum)}</b> ${esc(r.cur)}${r.cur !== 'SAR' && r.sar != null ? ` = <b class="num">${money(r.sar)}</b> SAR` : ''}<br>`
+      + (r.sar == null ? `<span class="neg">${L('اكتب سعر الصرف. من غيره المبلغ ده مش بيدخل في الإجمالي ولا في مسير الرواتب.', 'Enter the exchange rate. Without it this amount is left out of the total and the payroll.')}</span>` : !n.remote_mode ? `<span class="neg">${L('اختار طريقة الصرف', 'Choose how it is paid')}</span>` : `${L('إجمالي التعويض الشهري', 'Total monthly compensation')}: <b class="num">${money((r.instead ? 0 : base) + r.sar)}</b> SAR`); };
+  const ot = () => { const on = q('#e-oe').value === 'yes', k = q('#e-om').value; $$('[data-otx]', m.el).forEach(x => show(x, on)); show(q('#e-orb'), on && k !== 'law'); q('#e-orl').textContent = k === 'multi' ? L('المضاعف (مثال: 1.5)', 'Multiple (for example 1.5)') : L('سعر الساعة بالريال', 'Rate per hour in SAR'); };
+  const drv = () => { $$('[data-drv]', m.el).forEach(x => show(x, q('#e-dr').checked)); show(q('[data-doc="license"]'), q('#e-dr').checked); };
+  const payBox = t => { q('#e-pay').innerHTML = t === 'staff' ? `<h3 class="sec">💵 ${L('الراتب والتعويضات', 'Salary & compensation')}${e?.contract_status === 'manual_needed' ? ` <span class="pill out">${L('ادخلها يدوي — العقد مش مقروء', 'enter manually — contract not readable')}</span>` : ''}</h3><div class="form-grid">
+      <div class="field"><label>${L('تاريخ التعيين', 'Hire date')}</label><input type="date" id="e-hd" value="${v('hire_date')}"></div><div class="field"><label>${L('الراتب الأساسي', 'Basic salary')}</label><input type="number" id="e-bs" value="${esc(e?.basic_salary ?? e?.salary ?? '')}"></div>
+      ${Object.entries(ALW).map(([k, t2]) => `<div class="field"><label>${L('بدل', '')} ${t2} ${L('', 'allowance')}</label><input type="number" data-al="${k}" value="${esc(A[k] ?? '')}"></div>`).join('')}
+      <div class="field"><label>${L('رصيد الإجازات الافتتاحي (بالأيام)', 'Opening leave balance (days)')}</label><input type="number" id="e-lo" value="${esc(e?.leave_opening ?? 0)}"></div>
+      <div class="field"><label>${L('إجمالي الراتب والبدلات الشهري', 'Monthly salary and allowances')}</label><input id="e-tot" disabled></div></div>${e?.contract_terms ? `<p class="muted">${L('من العقد', 'From the contract')}: ${esc(JSON.stringify(e.contract_terms))}</p>` : ''}`
+    : t === 'monthly' ? `<h3 class="sec">💵 ${L('الراتب والتعويضات', 'Salary & compensation')}</h3><div class="form-grid"><div class="field"><label>${L('التكلفة الشهرية', 'Monthly cost')}</label><input type="number" id="e-sal" value="${v('salary')}"></div>
+      <div class="field"><label>${L('الكفيل / المقاول', 'Sponsor / contractor')}</label><input id="e-ctr" value="${esc(e?.contractor || e?.sponsor || '')}"></div><div class="field"><label>${L('بداية العقد', 'Contract start')}</label><input type="date" id="e-sd" value="${v('start_date')}"></div><div class="field"><label>${L('نهاية العقد', 'Contract end')}</label><input type="date" id="e-ed" value="${v('end_date')}"></div></div>
       <p class="muted">${L('تكلفة الساعة = الشهري ÷', 'Hourly cost = monthly ÷')} ${HOURS_MONTH} ${L('ساعة', 'hours')}</p>`
-    : `<h3 class="sec">💵 ${L('اليومية', 'Day rate')}</h3><div class="form-grid"><div class="field"><label>${L('اليومية SAR', 'Day rate SAR')}</label><input type="number" id="e-dy" value="${v('day_rate')}"></div><div class="field"><label>${L('الساعة SAR (اختياري)', 'Hour rate SAR (optional)')}</label><input type="number" id="e-hr" value="${v('hour_rate')}"></div>
-      <div class="field"><label>${L('المقاول', 'Contractor')}</label><input id="e-ctr" value="${v('contractor')}"></div><div class="field"><label>${L('من', 'Start')}</label><input type="date" id="e-sd" value="${v('start_date')}"></div></div>`;
-    const tot = () => { const t2 = $('#e-tot', m.el); if (t2) t2.value = money(nz($('#e-bs', m.el).value) + $$('[data-al]', m.el).reduce((a, x) => a + nz(x.value), 0)); };
-    $$('#e-pay input', m.el).forEach(x => x.addEventListener('input', tot)); tot(); };
-  payBox(type); $('#e-ty', m.el).onchange = ev => { type = ev.target.value; payBox(type); };
-  if (e) { fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', 'HR').eq('job_id', e.id)).then(fs => { $('#e-files', m.el).innerHTML = filesHtml(fs); wireFiles(m.el, fs); }).catch(() => {});
-    if (type === 'staff' && startOf(e)) { const lv = await fetchAll(() => S.sb.from('emp_leaves').select('days,kind').eq('employee_id', e.id)).catch(() => []); const li = leaveInfo(e, lv.filter(x => x.kind === 'annual').reduce((a, x) => a + nz(x.days), 0)), eo = eosCalc(e, today(), 'termination');
-      $('#e-law', m.el).innerHTML = `<h3 class="sec">⚖ ${L('نظام العمل', 'Labour law')}</h3><div class="kpis"><div class="kpi"><div class="v num">${fmt(eo.years, 2)}</div><div class="l">${L('سنين الخدمة', 'Years of service')}</div></div>
+    : `<h3 class="sec">💵 ${L('الأجر اليومي', 'Daily wage')}</h3><div class="form-grid"><div class="field"><label>${L('اليومية SAR', 'Day rate SAR')}</label><input type="number" id="e-dy" value="${v('day_rate')}"></div><div class="field"><label>${L('الساعة SAR (اختياري)', 'Hour rate SAR (optional)')}</label><input type="number" id="e-hr" value="${v('hour_rate')}"></div>
+      <div class="field"><label>${L('المقاول', 'Contractor')}</label><input id="e-ctr" value="${v('contractor')}"></div><div class="field"><label>${L('تاريخ البداية', 'Start date')}</label><input type="date" id="e-sd" value="${v('start_date')}"></div></div>`;
+    $$('#e-pay input', m.el).forEach(x => x.addEventListener('input', tot)); ['contract', 'offer'].forEach(k => show(q(`[data-doc="${k}"]`), t !== 'daily')); tot(); };
+  payBox(type); ot(); drv(); q('#e-ty').onchange = ev => { type = ev.target.value; payBox(type); };
+  q('#e-wp').onchange = tot; q('#e-ru').onchange = tot; q('#e-rm').onchange = tot; ['#e-rs', '#e-rl', '#e-rr'].forEach(s => q(s).addEventListener('input', tot)); q('#e-oe').onchange = ot; q('#e-om').onchange = ot; q('#e-dr').onchange = drv;
+  q('#e-dp').onchange = async ev => { const s = ev.target; if (s.value !== '+') return; const n = (await prompt2(L('اسم القسم', 'Department name'), '') || '').trim(); if (!n) { s.value = ''; return; } if (![...s.options].some(o => o.value === n)) s.insertAdjacentHTML('afterbegin', `<option>${esc(n)}</option>`); s.value = n; };
+  if (e) { fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', 'HR').eq('job_id', e.id)).then(fs => { fs = fs.filter(f => !f.ref_table).sort((a, b) => b.id - a.id); const known = EMP_DOCS.map(d => d[0]);
+      EMP_DOCS.forEach(([k]) => { const l = fs.filter(f => f.kind === k || (k === 'emp_other' && !known.includes(f.kind))), box = q(`[data-have="${k}"]`); if (!box || !l.length) return;
+        box.innerHTML = l.map((f, i) => `<div class="${i && k !== 'emp_other' ? 'muted' : ''}">📎 <span class="link ltr" data-pf="${i}">${esc(f.name)}</span> <span class="muted">${esc(String(f.created_at || '').slice(0, 10))} ${esc(f.uploaded_by_name || '')}${i && k !== 'emp_other' ? ' — ' + L('نسخة قديمة', 'older copy') : ''}</span></div>`).join(''); wireFiles(box, l); if (k === 'license') show(q('[data-doc="license"]'), true); }); }).catch(() => {});
+    if (type0 === 'staff' && startOf(e)) { const lv = await fetchAll(() => S.sb.from('emp_leaves').select('days,kind').eq('employee_id', e.id)).catch(() => []); const li = leaveInfo(e, lv.filter(x => x.kind === 'annual').reduce((a, x) => a + nz(x.days), 0)), eo = eosCalc(e, today(), 'termination');
+      q('#e-law').innerHTML = `<h3 class="sec">⚖ ${L('نظام العمل', 'Labour law')}</h3><div class="kpis"><div class="kpi"><div class="v num">${fmt(eo.years, 2)}</div><div class="l">${L('سنوات الخدمة', 'Years of service')}</div></div>
         <div class="kpi"><div class="v num">${money(eo.full)}</div><div class="l">${L('مكافأة نهاية الخدمة (كاملة)', 'End-of-service award (full)')}</div></div><div class="kpi"><div class="v num">${money(eosCalc(e, today(), 'resign').amount)}</div><div class="l">${L('لو استقال النهارده', 'If he resigns today')}</div></div>
-        <div class="kpi"><div class="v num">${fmt(li.balance, 1)}</div><div class="l">${L('رصيد الإجازة (يوم)', 'Leave balance (days)')} — ${li.rate}/${L('سنة', 'yr')}</div></div></div>`; } }
-  const g = id => { const x = $('#' + id, m.el); return x ? (x.value.trim() || null) : undefined; };
+        <div class="kpi"><div class="v num">${fmt(li.balance, 1)}</div><div class="l">${L('رصيد الإجازة (يوم)', 'Leave balance (days)')} — ${li.rate}/${L('سنة', 'yr')}</div></div></div>`; }
+    q('#e-log').ontoggle = async () => { const box = q('#e-log > div'); if (!q('#e-log').open || box.innerHTML) return; box.innerHTML = '…';
+      try { box.innerHTML = empLogHtml(await fetchAll(() => S.sb.from('emp_log').select('*').eq('employee_id', e.id).order('id', { ascending: false })), hs); } catch (x) { box.textContent = errText(x); } }; }
+  const g = id => { const x = $('#' + id, m.el); return x ? (x.value.trim() || null) : undefined; }, num = id => { const x = g(id); return x == null ? null : Number(x); };
   $('#e-ok', m.el).onclick = async () => {
-    const row = { emp_type: type, emp_no: g('e-no'), name: g('e-name'), name_ar: g('e-nar'), nationality: g('e-nat'), position: g('e-pos'), fp_no: g('e-fp'), work_place: g('e-wp'), shift: g('e-sh'), is_engineer: $('#e-eng', m.el).checked, dept: g('e-dp'), phone: g('e-ph'),
-      iqama_no: g('e-iq'), iqama_expiry: g('e-ie'), passport_no: g('e-pp'), housing_id: g('e-hs') ? Number(g('e-hs')) : null, profile_id: g('e-pr'), notes: g('e-n'),
+    const row = { emp_type: type, emp_no: g('e-no'), name: g('e-name'), name_ar: g('e-nar'), nationality: g('e-nat'), position: g('e-pos'), fp_no: g('e-fp'), work_place: g('e-wp'), shift: g('e-sh'), is_engineer: $('#e-eng', m.el).checked, dept: g('e-dp') === '+' ? null : g('e-dp'), phone: g('e-ph'),
+      iqama_no: g('e-iq'), iqama_expiry: g('e-ie'), passport_no: g('e-pp'), housing_id: g('e-hs') ? Number(g('e-hs')) : null, profile_id: g('e-pr'), notes: g('e-n'), personal_email: g('e-em'), national_address: g('e-na'),
       drives: $('#e-dr', m.el).checked, licence_no: g('e-ln'), licence_type: g('e-lt'), licence_expiry: g('e-le') };
+    const oe = g('e-oe'); Object.assign(row, { ot_eligible: oe ? oe === 'yes' : null }); if (oe === 'yes') Object.assign(row, { ot_method: g('e-om'), ot_rate: g('e-om') === 'law' ? null : num('e-or'), ot_note: g('e-on') });
+    if (isRemote(row)) Object.assign(row, { remote_country: g('e-rc'), remote_address: g('e-ra'), remote_salary: num('e-rs'), remote_allowance: num('e-rl'), remote_currency: g('e-ru'), remote_rate: g('e-ru') === 'SAR' ? null : num('e-rr'), remote_mode: g('e-rm'), remote_note: g('e-rn') });
     if (type === 'staff') { const al = {}; $$('[data-al]', m.el).forEach(x => { if (x.value !== '') al[x.dataset.al] = nz(x.value); }); Object.assign(row, { hire_date: g('e-hd'), basic_salary: Number(g('e-bs')) || null, allowances: al, leave_opening: nz(g('e-lo')) });
       row.salary = nz(row.basic_salary) + Object.values(al).reduce((a, x) => a + x, 0) || null; if (row.basic_salary && e?.contract_status === 'manual_needed') row.contract_status = 'manual'; }
     if (type === 'monthly') Object.assign(row, { salary: Number(g('e-sal')) || null, contractor: g('e-ctr'), sponsor: g('e-ctr'), start_date: g('e-sd'), end_date: g('e-ed') });
     if (type === 'daily') Object.assign(row, { day_rate: Number(g('e-dy')) || null, hour_rate: Number(g('e-hr')) || null, contractor: g('e-ctr'), start_date: g('e-sd') });
-    if (!row.name) return toast(L('الاسم مطلوب', 'Name required'), true);
-    if (row.drives && (!row.licence_no || !row.licence_expiry)) return toast(L('اكتب رقم الرخصة وتاريخ انتهائها', 'Enter the licence number and expiry'), true);
-    if (!e) row.active = true;
+    const bad = (id, msg) => { toast(msg, true); $('#' + id, m.el)?.focus(); };
+    if (!row.name) return bad('e-name', L('الاسم مطلوب', 'Name required'));
+    if (row.personal_email && !isEmail(row.personal_email)) return bad('e-em', L('البريد الإلكتروني مكتوب غلط', 'The e-mail address is not valid'));
+    if (isRemote(row) && !row.remote_country) return bad('e-rc', L('اكتب دولة العمل عن بُعد', 'Enter the country of remote work'));
+    if (remotePay(row) && !row.remote_mode) return bad('e-rm', L('اختار تعويض العمل عن بُعد بيتصرف إزاي', 'Choose how the remote compensation is paid'));
+    if (oe === 'yes' && row.ot_method !== 'law' && !(row.ot_rate > 0)) return bad('e-or', L('اكتب سعر العمل الإضافي', 'Enter the overtime rate'));
+    if (row.drives && (!row.licence_no || !row.licence_expiry)) return bad('e-ln', L('اكتب رقم الرخصة وتاريخ انتهائها', 'Enter the licence number and expiry'));
+    if (!e) row.active = true; const btn = $('#e-ok', m.el); btn.disabled = true;
     try { const { data, error } = e ? await S.sb.from('employees').update(row).eq('id', e.id).select().single() : await S.sb.from('employees').insert(row).select().single(); if (error) throw error;
-      const up = async (sel, kind) => { const x = $(sel, m.el); const fs = x ? [...x.files] : []; if (fs.length) await attachFiles('HR', 'hr', fs, { job_id: data.id, kind }); };
-      await up('#e-f', 'iqama'); await up('#e-lf', 'license'); await up('#e-ct', 'contract'); await up('#e-jo', 'offer');
-      const hasDoc = ($('#e-ct', m.el)?.files.length || $('#e-jo', m.el)?.files.length); m.close(); toast(L('تم الحفظ', 'Saved')); S._pplAll = null;
+      e = data; let hasDoc = false; S._empDepts = null; S._pplAll = null;
+      for (const x of $$('[data-up]', m.el)) { const fs = [...x.files]; if (!fs.length) continue; await attachFiles('HR', 'hr', fs, { job_id: data.id, kind: x.dataset.up }); x.value = ''; if (['contract', 'offer'].includes(x.dataset.up)) hasDoc = true; }
+      m.close(); toast(L('تم الحفظ', 'Saved'));
       if (type === 'staff' && hasDoc) await readHrContract(data); go(S.page);
-    } catch (x) { fail(x); } };
+    } catch (x) { btn.disabled = false; fail(x); } };
   if ($('#e-ai', m.el)) $('#e-ai', m.el).onclick = async () => { m.close(); await readHrContract(e); go(S.page); };
   if ($('#e-term', m.el)) $('#e-term', m.el).onclick = () => { m.close(); terminatePerson(e); };
   if ($('#e-back', m.el)) $('#e-back', m.el).onclick = async () => { await S.sb.from('employees').update({ active: true, terminated_at: null, term_kind: null, term_reason: null }).eq('id', e.id); m.close(); S._pplAll = null; go(S.page); };
+}
+// who changed what in the employee record (written by the server, read by HR and the CEO only)
+const EMP_F = { emp_type: L('الفئة', 'Category'), name: L('الاسم', 'Name'), name_ar: L('الاسم بالعربي', 'Arabic name'), nationality: L('الجنسية', 'Nationality'), position: L('المسمى الوظيفي', 'Job title'), work_place: L('موقع العمل', 'Work location'), dept: L('القسم', 'Department'), phone: L('الجوال', 'Mobile'), hire_date: L('التعيين', 'Hire date'), iqama_no: L('رقم الإقامة', 'Iqama No.'), iqama_expiry: L('انتهاء الإقامة', 'Iqama expiry'), passport_no: L('رقم الجواز', 'Passport No.'),
+  salary: L('إجمالي الراتب', 'Total salary'), basic_salary: L('الراتب الأساسي', 'Basic salary'), allowances: L('البدلات', 'Allowances'), housing_id: L('السكن', 'Housing'), profile_id: L('حساب البرنامج', 'App account'), active: L('نشط', 'Active'), notes: L('ملاحظات', 'Notes'), day_rate: L('اليومية', 'Day rate'), hour_rate: L('سعر الساعة', 'Hour rate'), contractor: L('المقاول', 'Contractor'), sponsor: L('الكفيل', 'Sponsor'), start_date: L('البداية', 'Start'), end_date: L('النهاية', 'End'), drives: L('رخصة قيادة', 'Drives'), licence_no: L('رقم الرخصة', 'Licence No.'), licence_type: L('نوع الرخصة', 'Licence type'), licence_expiry: L('انتهاء الرخصة', 'Licence expiry'),
+  shift: L('الوردية', 'Shift'), is_engineer: L('مهندس', 'Engineer'), contract_terms: L('شروط العقد', 'Contract terms'), leave_opening: L('رصيد الإجازات الافتتاحي', 'Opening leave'), terminated_at: L('انتهاء الخدمة', 'End of service'), term_kind: L('سبب الانتهاء', 'Reason'), term_reason: L('تفاصيل الانتهاء', 'Reason details'), contract_status: L('حالة قراءة العقد', 'Contract reading'), fp_no: L('رقم البصمة', 'Fingerprint No.'), personal_email: L('البريد الشخصي', 'Personal e-mail'), national_address: L('العنوان الوطني', 'National address'),
+  remote_country: L('دولة العمل عن بُعد', 'Remote country'), remote_address: L('عنوان العمل عن بُعد', 'Remote address'), remote_salary: L('راتب العمل عن بُعد', 'Remote salary'), remote_allowance: L('بدل العمل عن بُعد', 'Remote allowance'), remote_currency: L('العملة', 'Currency'), remote_rate: L('سعر الصرف', 'Exchange rate'), remote_mode: L('طريقة الصرف', 'How paid'), remote_note: L('ملاحظات العمل عن بُعد', 'Remote notes'), ot_eligible: L('استحقاق العمل الإضافي', 'Overtime eligibility'), ot_method: L('حساب العمل الإضافي', 'Overtime method'), ot_rate: L('سعر العمل الإضافي', 'Overtime rate'), ot_note: L('ملاحظات العمل الإضافي', 'Overtime notes') };
+function empLogHtml(rows, hs = []) {
+  const val = (k, x) => x == null || x === '' ? '—' : k === 'allowances' ? Object.entries(x).map(([a, n]) => `${ALW[a] || a} ${money(n)}`).join('، ') || '—' : k === 'emp_type' ? EMP_TYPE_S[x] || x : k === 'work_place' ? wpName(x) : k === 'shift' ? SHIFTS[x] || x : k === 'term_kind' ? TERM[x] || x : k === 'housing_id' ? hs.find(h => h.id === x)?.name || x : k === 'ot_method' ? OT_METHODS[x] || x : k === 'remote_mode' ? (x === 'instead' ? L('بدل الراتب', 'Instead of the salary') : L('فوق الراتب', 'On top of the salary'))
+    : k === 'profile_id' ? (S._users || []).find(u => u.id === x)?.full_name || x : typeof x === 'boolean' ? (x ? L('نعم', 'Yes') : L('لا', 'No')) : typeof x === 'object' ? JSON.stringify(x) : String(x);
+  if (!rows.length) return `<div class="muted">${L('السجل بيبدأ من أول تعديل بعد التحديث ده.', 'The history starts with the first change after this update.')}</div>`;
+  return `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الوقت', 'Time')}</th><th>${L('مين', 'Who')}</th><th>${L('البيان', 'Field')}</th><th>${L('قبل', 'Before')}</th><th>${L('بعد', 'After')}</th></tr></thead><tbody>${rows.map(r => { const cs = Object.entries(r.changes || {}).filter(([k, [a, b]]) => val(k, a) !== val(k, b)), w = `<td class="num" rowspan="${cs.length || 1}">${esc(new Date(r.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</td><td rowspan="${cs.length || 1}">${esc(r.by_name || '')}</td>`;
+    return cs.length ? cs.map(([k, [a, b]], i) => `<tr>${i ? '' : w}<td>${esc(EMP_F[k] || k)}</td><td>${esc(val(k, a))}</td><td>${esc(val(k, b))}</td></tr>`).join('') : `<tr>${w}<td colspan="3">${r.action === 'insert' ? L('الموظف اتضاف', 'Employee added') : r.action === 'delete' ? L('الموظف اتمسح', 'Employee deleted') : '—'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 async function readHrContract(e) {
   const fs = (await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', 'HR').eq('job_id', e.id)).catch(() => [])).filter(f => ['contract', 'offer'].includes(f.kind));
@@ -231,7 +306,7 @@ async function terminatePerson(e) {
       <div class="field"><label>${L('النوع', 'Kind')}</label><select id="t-k">${Object.entries(TERM).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div><div class="field"><label>${L('التاريخ', 'Date')}</label><input type="date" id="t-d" value="${today()}"></div>
       <div class="field span2"><label>${L('السبب', 'Reason')} *</label><input id="t-r"></div></div><div id="t-eos"></div>`, foot: `<button class="btn red" id="t-ok">⛔ ${L('إنهاء نهائي', 'Terminate for good')}</button>` });
   const show = () => { if ((e.emp_type || 'staff') !== 'staff' || !startOf(e)) return; const x = eosCalc(e, $('#t-d', m.el).value, $('#t-k', m.el).value);
-    $('#t-eos', m.el).innerHTML = `<p>⚖ ${L('مكافأة نهاية الخدمة', 'End-of-service award')}: <b class="num">${money(x.amount)}</b> SAR — ${fmt(x.years, 2)} ${L('سنة', 'yrs')} × ${L('أجر', 'wage')} ${money(x.wage)} — ${L('نسبة', 'factor')} ${fmt(x.factor * 100, 0)}%${e.contract_terms?.eos ? `<br><span class="muted">${L('العقد', 'Contract')}: ${esc(e.contract_terms.eos)}</span>` : ''}</p>`; };
+    $('#t-eos', m.el).innerHTML = `<p>⚖ ${L('مكافأة نهاية الخدمة', 'End-of-service award')}: <b class="num">${money(x.amount)}</b> SAR — ${fmt(x.years, 2)} ${L('سنة', 'yrs')} × ${L('أجر', 'wage')} ${money(x.wage)} — ${L('نسبة', 'factor')} ${fmt(x.factor * 100, 0)}%${$('#t-k', m.el).value === 'transfer' ? `<br><span class="muted">${L('ده لو النقل بعد انتهاء العقد. لو محسوب استقالة', 'This is for a transfer at the end of the contract. Counted as a resignation')}: <b class="num">${money(eosCalc(e, $('#t-d', m.el).value, 'resign').amount)}</b> SAR</span>` : ''}${e.contract_terms?.eos ? `<br><span class="muted">${L('العقد', 'Contract')}: ${esc(e.contract_terms.eos)}</span>` : ''}</p>`; };
   $('#t-k', m.el).onchange = show; $('#t-d', m.el).onchange = show; show();
   $('#t-ok', m.el).onclick = async () => { const r = $('#t-r', m.el).value.trim(); if (!r) return toast(L('اكتب السبب', 'Write the reason'), true);
     if (warn.length && !(await confirmBox(L('في حاجات مفتوحة على الشخص ده — تنهيه برضه؟', 'There are open items on this person — terminate anyway?')))) return;
@@ -263,7 +338,7 @@ async function pageLeaveEos() {
     $('#l-ok', m.el).onclick = async () => { const row = { employee_id: Number($('#l-e', m.el).value), kind: $('#l-k', m.el).value, from_date: $('#l-f', m.el).value, to_date: $('#l-t', m.el).value, days: nz($('#l-d', m.el).value), note: $('#l-n', m.el).value.trim() || null, by_name: myName() };
       if (!row.employee_id || !row.from_date || !row.to_date || !row.days) return toast(L('كمّل البيانات', 'Complete the data'), true); const { error } = await S.sb.from('emp_leaves').insert(row); if (error) return fail(error); m.close(); pageLeaveEos(); }; };
 }
-const ATT = { office: { start: 480, end: 1020, grace: 0 }, day: { start: 420, end: 1020, grace: 15 }, night: { start: 1260, end: 1800, grace: 15 } };
+const ATT = { office: { start: 480, end: 1020, grace: 0 }, day: { start: 420, end: 1020, grace: 15 }, day8: { start: 480, end: 1020, grace: 15 }, night: { start: 1260, end: 1800, grace: 15 } };
 function tMin(v) {
   if (v === null || v === undefined) return null; if (typeof v === 'number') { if (v > 0 && v < 1) return Math.round(v * 1440); if (v >= 1 && v < 24) { const h = Math.floor(v); return h * 60 + Math.round((v - h) * 100); } return null; }
   const s = String(v).trim(); if (!s) return null; const m = s.match(/^(\d{1,2})[:.](\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -284,10 +359,15 @@ function parseAttendance(raw) {   // → [{emp_no, name, day, in, out, note}]
     const n = String(r[c.note] ?? '').trim(); if (n && !x.note.includes(n)) x.note = (x.note ? x.note + ' — ' : '') + n; }
   return Object.values(days);
 }
+// SAR for one overtime hour. No choice on the person = the company's 10 SAR; the other two take the month as 30 days of 8 hours
+function otHour(e) {
+  if (e.ot_eligible !== true) return 10; const b = basicOf(e) / 240;
+  return e.ot_method === 'law' ? wageOf(e) / 240 + b / 2 : e.ot_method === 'multi' ? b * nz(e.ot_rate) : nz(e.ot_rate);
+}
 function attCompute(e, d, override) {
-  const office = (e.work_place || 'office') === 'office', R = office ? ATT.office : ATT[e.shift === 'night' ? 'night' : 'day'], ot = !office && !e.is_engineer;
+  const office = ['office', 'remote'].includes(e.work_place || 'office'), R = office ? ATT.office : ATT[e.shift] || ATT.day, ot = e.ot_eligible ?? (!office && !e.is_engineer);
   let ci = d.in, co = d.out; if (!office && e.shift === 'night') { if (ci != null && ci < 720) ci += 1440; if (co != null && co < 900) co += 1440; }
-  const sal = nz(e.salary || wageOf(e)), minRate = sal / 30 / 9 / 60, otRate = 10 / 60;
+  const sal = nz(e.salary || wageOf(e)), minRate = sal / 30 / 9 / 60, otRate = otHour(e) / 60;
   let late = ci != null ? Math.max(0, ci - R.start) : 0; if (late <= R.grace) late = 0;
   const early = co != null && ci != null ? Math.max(0, R.end - co) : 0, otMin = ot && co != null ? Math.max(0, co - R.end) : 0;
   const absent = ci == null && co == null && !d.note, flag = absent ? 'absent' : ci != null && co == null ? 'no_out' : ci == null && co != null ? 'no_in' : d.note ? 'note' : 'ok';
@@ -307,14 +387,14 @@ async function pageAttendance(month) {
   const sum = Object.entries(by).map(([id, rs]) => ({ id: Number(id), name: en[id]?.name || rs[0].name, wp: en[id]?.work_place, days: rs.length, absent: rs.filter(r => r.absent).length, late: rs.reduce((a, r) => a + nz(r.late_min) + nz(r.early_min), 0), flags: rs.filter(r => ['no_out', 'no_in'].includes(r.flag) && !r.hr_override).length, notes: rs.filter(r => r.note).length, ded: rs.reduce((a, r) => a + nz(r.deduct_amount), 0), ot: rs.reduce((a, r) => a + nz(r.ot_amount), 0) }));
   const unmatched = rows.filter(r => !r.employee_id);
   $('#page').innerHTML = `<div class="page-head"><h1>🕘 ${L('الحضور والانصراف (البصمة)', 'Attendance (fingerprint)')}</h1><div class="grow"></div><input type="month" id="at-m" value="${month}"><button class="btn green" id="at-up">⬆ ${L('رفع شيت البصمة', 'Upload the fingerprint sheet')}</button></div>
-    <p class="muted">${L('المكتب 8–5 بدون سماحية (خصم بس). المصنع صباحي 7–5 وليلي 9م–6ص بسماحية 15 دقيقة وأوفر تايم ماعدا المهندسين (10 ريال للساعة). أي ملاحظة = مفيش خصم (HR يقدر يغيّر). مفيش بصمة دخول ولا ملاحظة = غياب يوم. دخول من غير خروج = بيتعلّم لـ HR من غير خصم. الدقيقة = الراتب ÷ 30 ÷ 9 ÷ 60.', 'Office 8–5, no grace (deductions only). Factory day 7–5 and night 9pm–6am, 15 min grace and overtime except engineers (10 SAR per hour). Any note = no deduction (HR can override). No clock-in and no note = absent day. Clock-in without clock-out = flagged for HR, no deduction. Minute = salary ÷ 30 ÷ 9 ÷ 60.')}</p>
+    <p class="muted">${L('المكتب 8–5 بدون سماحية (خصم بس). المصنع صباحي 7–5 وليلي 9م–6ص بسماحية 15 دقيقة (والوردية 8–5 بنفس السماحية) وأوفر تايم ماعدا المهندسين (10 ريال للساعة)، إلا لو متحدد غير كده على الموظف. أي ملاحظة = مفيش خصم (HR يقدر يغيّر). مفيش بصمة دخول ولا ملاحظة = غياب يوم. دخول من غير خروج = بيتعلّم لـ HR من غير خصم. الدقيقة = الراتب ÷ 30 ÷ 9 ÷ 60.', 'Office 8–5, no grace (deductions only). Factory day 7–5 and night 9pm–6am, 15 min grace (also the 8–5 shift) and overtime except engineers (10 SAR per hour), unless set differently on the employee. Any note = no deduction (HR can override). No clock-in and no note = absent day. Clock-in without clock-out = flagged for HR, no deduction. Minute = salary ÷ 30 ÷ 9 ÷ 60.')}</p>
     ${mo ? `<div class="po-docs"><span class="link" id="at-f">📎 ${esc(mo.file_name || L('الملف', 'File'))}</span> <span class="muted">${esc(mo.uploaded_by_name || '')} ${esc(String(mo.created_at).slice(0, 10))}</span></div>` : `<div class="msg wait">${L('لسه ما اترفعش شيت الشهر ده', 'The sheet for this month has not been uploaded')}</div>`}
     ${unmatched.length ? `<div class="msg err">⚠ ${unmatched.length} ${L('سطر لأرقام بصمة مش متسجلة في HR', 'rows for fingerprint numbers not registered in HR')}: ${[...new Set(unmatched.map(r => r.emp_no + ' ' + r.name))].slice(0, 12).map(esc).join('، ')}</div>` : ''}
     <div class="kpis"><div class="kpi"><div class="v num">${sum.length}</div><div class="l">${L('موظف', 'employees')}</div></div><div class="kpi"><div class="v num neg">${sum.reduce((a, s) => a + s.absent, 0)}</div><div class="l">${L('أيام غياب', 'absent days')}</div></div>
       <div class="kpi"><div class="v num">${sum.reduce((a, s) => a + s.flags, 0)}</div><div class="l">${L('محتاج مراجعة HR', 'to review by HR')}</div></div><div class="kpi"><div class="v num">${money(sum.reduce((a, s) => a + s.ded, 0))}</div><div class="l">${L('الخصومات', 'Deductions')}</div></div><div class="kpi"><div class="v num">${money(sum.reduce((a, s) => a + s.ot, 0))}</div><div class="l">${L('أوفر تايم', 'Overtime')}</div></div></div><div id="at-g"></div>`;
   $('#at-m').onchange = e => pageAttendance(e.target.value);
   if ($('#at-f')) $('#at-f').onclick = () => downloadPath(mo.file_path);
-  grid($('#at-g'), { rows: sum, footer: true, onRow: s => attEmployee(en[s.id] || { id: s.id, name: s.name }, by[s.id], month), cols: [{ key: 'name', label: L('الاسم', 'Name') }, { key: 'wp', label: L('مكان الشغل', 'Work place'), f: s => esc(L(WORK_PLACES[s.wp] || s.wp || '', s.wp || '')) },
+  grid($('#at-g'), { rows: sum, footer: true, onRow: s => attEmployee(en[s.id] || { id: s.id, name: s.name }, by[s.id], month), cols: [{ key: 'name', label: L('الاسم', 'Name') }, { key: 'wp', label: L('مكان الشغل', 'Work place'), f: s => esc(wpName(s.wp)) },
     { key: 'days', label: L('أيام', 'Days'), num: true }, { key: 'absent', label: L('غياب', 'Absent'), num: true, sum: true }, { key: 'late', label: L('دقايق تأخير / خروج بدري', 'Late / early min'), num: true, sum: true }, { key: 'notes', label: L('بملاحظة', 'With note'), num: true },
     { key: 'flags', label: L('مراجعة', 'Review'), f: s => s.flags ? `<span class="pill ret">⚑ ${s.flags}</span>` : '' }, { key: 'ded', label: L('الخصم', 'Deduction'), num: true, sum: true }, { key: 'ot', label: L('أوفر تايم', 'Overtime'), num: true, sum: true }] });
   $('#at-up').onclick = () => { const m = modal({ title: L('رفع شيت البصمة', 'Upload the fingerprint sheet'), body: `<div class="form-grid"><div class="field"><label>${L('الشهر', 'Month')}</label><input type="month" id="au-m" value="${month}"></div><div class="field span2"><input type="file" id="au-f" accept=".xlsx,.xls"></div></div><div id="au-st"></div>`, foot: `<button class="btn green" id="au-ok">${L('رفع وحساب', 'Upload & compute')}</button>` });
