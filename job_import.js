@@ -141,6 +141,7 @@ async function jiRead(list) {
   const { data: dv, error } = await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle(); if (error) throw error; const defaults = dv?.value || {};
   let man = null, mn = names.find(n => jiBase(n) === 'rafco_job.json');
   if (mn) { man = jiJson(files[mn]); if (!man || man.schema !== JI_SCHEMA) throw new Error(L(`ملف rafco_job.json مش مكتوب صح (لازم schema يكون ${JI_SCHEMA})`, `rafco_job.json is not valid (its schema must be ${JI_SCHEMA})`)); }
+  if (typeof jeTake === 'function') { const e = await jeTake({ files, hash, man, mn }); if (e) return e; }   // design or detailing for a project: job_import_eng.js
   { const cur = jiS(jiObj(man?.quotation).currency).toUpperCase(); if (cur && cur !== 'SAR') throw new Error(L(`أسعار الملف بالـ ${cur}، والبرنامج بيشتغل بالريال بس. حوّلها لريال، واكتب السعر الأصلي وسعر التحويل في الملاحظات`, `The prices are in ${cur}; the program works in SAR only. Convert them, and write the original price and the rate in the notes`)); }
   const M = jiObj(man), J = jiObj(M.job), C = jiObj(M.client), Q = jiObj(M.quotation), state = {}, warn = [], blds = [], say = (n, ok, why) => { state[n] = [ok, why]; };
   const root = mn ? mn.slice(0, -'rafco_job.json'.length) : '', find = n => { const k = root + jiS(n).replace(/^\.?\//, ''); return files[k] ? k : null; };
@@ -331,6 +332,7 @@ function jiImport() {
     const fs = [...e.target.files], my = ++turn; P = target = resume = clash = null; ready(); if (!fs.length) return st(''); st(`<div class="loading">${L('بيقرا الملف…', 'Reading the file…')}</div>`);
     try {
       const x = await jiRead(fs); if (my !== turn) return;
+      if (x.eng) { m.close(); return jeImport(x); }
       if (x.salesman) { m.close(); sqImport(); const f = $('#sq-f'), d = new DataTransfer(); d.items.add(fs[0]); f.files = d.files; return f.dispatchEvent(new Event('change')); }
       const one = q => q.then(({ data, error }) => { if (error) throw error; return data?.[0] || null; }); let d = await one(S.sb.from('quote_docs').select('*').eq('data->_imp->>hash', x.hash).limit(1)), r = d ? await one(S.sb.from('rfqs').select('*').eq('id', d.rfq_id)) : await one(S.sb.from('rfqs').select('*').eq('charter->_imp->>hash', x.hash).limit(1)); if (my !== turn) return;
       if (r) { const s0 = jiStore(r, d); if (s0.rec.files.every(f => f.path)) return st(`<div class="msg err" id="ji-err">✖ ${L(`الملف ده دخل قبل كده على ${esc(r.pcode)}.`, `This file is already in, on ${esc(r.pcode)}.`)}</div>`);
