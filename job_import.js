@@ -263,8 +263,11 @@ async function jiWrite(P, target, say) {
     if (cl && P.clientId === 'new' && !target) reloadClients().catch(() => {});
     return { r, doc };
   } catch (e) {
-    const left = []; for (const [t, id] of undo.reverse()) { const { error } = await S.sb.from(t).delete().eq('id', id).then(x => x, x => ({ error: x })); if (error) left.push(t); }
-    if (left.length) e = new Error(errText(e) + ' — ' + L('وفيه حاجات ما عرفناش نشيلها', 'and some of it could not be taken back') + ': ' + left.join(', ')); throw e;
+    // the server answers "done" with no rows when a person may not delete a row (the Estimation head: orders and clients), so the deleted rows are asked for
+    const left = []; for (const [t, id] of undo.reverse()) { const { data, error } = await S.sb.from(t).delete().eq('id', id).select('id').then(x => x, x => ({ error: x })); if (!error && data?.length) continue;
+      if (t === 'rfqs') { const o = (await S.sb.from(t).select('pcode').eq('id', id).maybeSingle().then(x => x, () => ({}))).data; await S.sb.from(t).update({ status: 'cancelled', job_no: o?.pcode, notes: L('استيراد ما كملش', 'Import not finished') }).eq('id', id).then(x => x, () => {}); left.push(L(`الأوردر ${o?.pcode || ''} (بقى ملغي)`, `order ${o?.pcode || ''} (now cancelled)`)); }   // its outside number is free again
+      else left.push(t === 'clients' ? L('العميل الجديد (متسجل، والملف هيتربط بيه المرة الجاية)', 'the new client (registered; the file links to it next time)') : t); }
+    if (left.length) e = new Error(errText(e) + ' — ' + L('وفيه حاجات ما عرفناش نشيلها', 'and some of it could not be taken back') + ': ' + left.join('، ')); throw e;
   }
 }
 
@@ -330,7 +333,7 @@ function jiImport() {
       let left = null; try { await jiUpload(x.r, jiStore(x.r, x.doc), P, say); } catch (e) { left = e; }
       m.close(); refreshInbox(); S.page = 'estim'; await openRfq(x.r.id, target ? 'quotes' : 'est');
       if (left) fail(new Error(L('البيانات دخلت، بس رفع الملفات ما كملش. اختار نفس الملف تاني وهيكمّل الباقي', 'The data is in, but the upload did not finish. Choose the same file again to continue') + ' (' + errText(left) + ')')); else toast(L(`✔ الأوردر جاهز: ${x.r.pcode}`, `✔ The order is ready: ${x.r.pcode}`));
-    } catch (e) { busy = false; $('#ji-f', m.el).disabled = false; say(''); fail(e); ready(); $('#ji-miss', m.el).textContent = '✖ ' + (/متسجل قبل كده|already registered/.test(errText(e)) ? '' : L('ما دخلش حاجة: ', 'Nothing was imported: ')) + errText(e); }
+    } catch (e) { busy = false; $('#ji-f', m.el).disabled = false; say(''); fail(e); ready(); $('#ji-miss', m.el).textContent = '✖ ' + (/متسجل قبل كده|already registered|ما عرفناش نشيلها|could not be taken back/.test(errText(e)) ? '' : L('ما دخلش حاجة: ', 'Nothing was imported: ')) + errText(e); }
   }
 }
 
