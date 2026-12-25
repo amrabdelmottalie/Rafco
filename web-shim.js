@@ -21,7 +21,7 @@
       if (first === null) { first = j.ui; return; }
       if (j.ui !== first && !document.getElementById('upd-bar')) {
         const b = document.createElement('div'); b.id = 'upd-bar';
-        b.innerHTML = '<span>🔔 تحديث جديد للبرنامج (v' + j.ui + ')' +  + '</span> <button class="btn sm green">تحديث الآن</button>';
+        b.innerHTML = '<span>🔔 تحديث جديد للبرنامج (v' + j.ui + ')</span> <button class="btn sm green">تحديث الآن</button>';
         b.querySelector('button').onclick = () => location.replace(location.pathname + '?v=' + j.ui);
         document.body.appendChild(b);
         try { navigator.setAppBadge && navigator.setAppBadge(1); } catch (e) {}
