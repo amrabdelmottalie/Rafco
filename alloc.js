@@ -38,7 +38,7 @@ async function allocBasis(kind, month, x) {
   return out;
 }
 // the month's recorded hours of each project, and the salaries that those hours already put on it. null = the server doesn't have 36_overhead_by_hours.sql yet
-async function allocHours(month) {
+async function allocMonthHours(month) {
   const f = month + '-01', t = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).toYMD(), { data, error } = await S.sb.rpc('wh_spread', { p_from: f, p_to: t });
   if (error) { if (['PGRST202', '42883'].includes(error.code)) return null; throw error; } return data || [];
 }
@@ -49,7 +49,7 @@ const allocMonth = x => (allocIsPay(x) && String(x.descr || '').match(/Payroll (
 const allocLeft = x => Math.round((nz(x.amount) - nz(x.direct_amount)) * 100) / 100;
 async function allocPropose(xs) {
   let n = 0, oh = 0, wait = 0; const cache = {}, byH = {};
-  const hoursOf = async m => m in byH ? byH[m] : byH[m] = await allocHours(m);
+  const hoursOf = async m => m in byH ? byH[m] : byH[m] = await allocMonthHours(m);
   const pays = xs.some(allocIsPay) ? (await fetchAll(() => S.sb.from('expense_items').select('*').eq('src', 'journal').is('project_no', null))).filter(allocIsPay) : [];
   for (const x of xs) {
     let rows = [];
