@@ -235,9 +235,9 @@ async function openFileRow(row) {   // view in the app when the browser can show
   } catch (e) { fail(e); } finally { box.close(); } }
 // rows: [{name:'A/B/x.pdf', path|drive_id, created_at, uploaded_by_name, isNew}] ; opt: {title, zip, drive, fileLinks, newSince}
 // opt.drive: the Drive folder address, or a function that gets it from the server; opt.fileLinks: "Drive" beside every file
-// New Drive links in the order's Folders tab (folder button + a link beside every file). OFF until the company's ERP folder on the
-// Drive is no longer open to anyone with the link; turning it on also needs the "folder" action in the server function drive-files.
-const DRIVE_LINKS = false;
+// Drive links in the order's Folders tab (folder button + a link beside every file). The button needs the
+// "folder" action in the server function drive-files; it answers with Drive's plain list of that one folder.
+const DRIVE_LINKS = true;
 const _drvFolder = {};
 function driveFolderUrl(pcode, folder) {   // asked once per folder; an error is not kept, so opening the folder again tries again
   const k = pcode + '/' + folder; if (_drvFolder[k]) return _drvFolder[k];

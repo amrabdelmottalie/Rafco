@@ -6,7 +6,7 @@
 
 const EXP_KIND = { vehicle: ['عربية / نقل', 'Vehicle'], machine: ['ماكينة', 'Machine'], injury: ['عامل مصاب', 'Injured worker'], fine: ['غرامة', 'Fine'], factory: ['مصاريف مصنع', 'Factory overhead'], admin: ['مصاريف إدارية', 'Admin'], other: ['أخرى', 'Other'] };
 const expKind = k => L((EXP_KIND[k] || [k, k])[0], (EXP_KIND[k] || [k, k])[1]);
-const BASIS = { trips: ['النقلات / الكيلومترات', 'trips / km'], tons: ['الأطنان المصنعة', 'tons fabricated'], hours: ['ساعات العامل', 'worker hours'], value: ['قيمة الشغل', 'value of work'], direct: ['مباشر على المشروع', 'direct to project'] };
+const BASIS = { trips: ['النقلات / الكيلومترات', 'trips / km'], tons: ['الأطنان المصنعة', 'tons fabricated'], hours: ['ساعات الشغل المتسجلة', 'recorded hours'], value: ['قيمة الشغل', 'value of work'], direct: ['مباشر على المشروع', 'direct to project'] };
 const basisName = k => L((BASIS[k] || [k, k])[0], (BASIS[k] || [k, k])[1]);
 const monthRange = m => { const f = m + '-01', d = new Date(f); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1).toYMD(); return [f, t]; };
 const hav = (a, b, c, d) => { const R = 6371, r = x => x * Math.PI / 180; const x = Math.sin(r(c - a) / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(r(d - b) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
@@ -37,9 +37,20 @@ async function allocBasis(kind, month, x) {
   }
   return out;
 }
-const RULE = { vehicle: 'trips', machine: 'tons', factory: 'tons', injury: 'hours', admin: 'value', other: 'value' };
+// the month's recorded hours of each project, and the salaries that those hours already put on it. null = the server doesn't have 36_overhead_by_hours.sql yet
+async function allocHours(month) {
+  const f = month + '-01', t = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).toYMD(), { data, error } = await S.sb.rpc('wh_spread', { p_from: f, p_to: t });
+  if (error) { if (['PGRST202', '42883'].includes(error.code)) return null; throw error; } return data || [];
+}
+const RULE = { vehicle: 'trips', machine: 'tons', factory: 'tons', injury: 'hours', admin: 'hours', other: 'hours' };
+// salaries: the projects already carry the hours worked on them at the person's rate, so only the rest is spread. A payroll belongs to the month it is for, not the day it was paid
+const allocIsPay = x => x.src === 'journal' && !x.project_no && (x.dept === 'payroll' || /salar|wage|رواتب|أجور/i.test(x.descr || ''));
+const allocMonth = x => (allocIsPay(x) && String(x.descr || '').match(/Payroll (\d{4}-\d{2})/)?.[1]) || x.exp_date.slice(0, 7);
+const allocLeft = x => Math.round((nz(x.amount) - nz(x.direct_amount)) * 100) / 100;
 async function allocPropose(xs) {
-  let n = 0, oh = 0; const cache = {};
+  let n = 0, oh = 0, wait = 0; const cache = {}, byH = {};
+  const hoursOf = async m => m in byH ? byH[m] : byH[m] = await allocHours(m);
+  const pays = xs.some(allocIsPay) ? (await fetchAll(() => S.sb.from('expense_items').select('*').eq('src', 'journal').is('project_no', null))).filter(allocIsPay) : [];
   for (const x of xs) {
     let rows = [];
     if (x.project_no) rows = [{ project_no: x.project_no, amount: nz(x.amount), basis: basisName('direct'), basis_qty: null }];
@@ -48,18 +59,22 @@ async function allocPropose(xs) {
       const tr = x.trip_id ? await S.sb.from('transport_requests').select('project_no').eq('id', x.trip_id).maybeSingle().then(r => r.data) : trs[0];
       if (tr?.project_no) rows = [{ project_no: tr.project_no, amount: nz(x.amount), basis: L('مشروع النقلة', 'trip project'), basis_qty: null }];
     } else {
-      const b = RULE[x.kind] || 'value', key = b + '|' + x.exp_date.slice(0, 7) + '|' + (b === 'trips' ? x.vehicle_id || '' : b === 'hours' ? x.employee_id || '' : '');
-      const base = cache[key] = cache[key] || await allocBasis(b, x.exp_date.slice(0, 7), x);
+      const mon = allocMonth(x), gen = !['vehicle', 'machine', 'factory', 'injury'].includes(x.kind), H = gen ? await hoursOf(mon) : null, b = gen && !H ? 'value' : RULE[x.kind] || 'hours', key = b + '|' + mon + '|' + (b === 'trips' ? x.vehicle_id || '' : b === 'hours' ? x.employee_id || '' : '');
+      const base = H ? Object.fromEntries(H.map(r => [r.project_no, nz(r.hours)])) : cache[key] = cache[key] || await allocBasis(b, mon, x);
       const tot = Object.values(base).reduce((a, v) => a + v, 0);
-      if (tot) { let left = nz(x.amount); const ent = Object.entries(base).sort((a, z) => z[1] - a[1]);
-        rows = ent.map(([p, v], i) => { const a = i === ent.length - 1 ? Math.round(left * 100) / 100 : Math.round(nz(x.amount) * v / tot * 100) / 100; left -= a; return { project_no: p, amount: a, basis: basisName(b), basis_qty: Math.round(v * 100) / 100 }; }); }
+      if (H && !tot) { await S.sb.from('cost_allocations').delete().eq('expense_id', x.id).eq('status', 'proposed'); await S.sb.from('expense_items').update({ status: 'open' }).eq('id', x.id); wait++; continue; }   // no hours in that month yet: it stays open
+      if (H && allocIsPay(x)) { const used = pays.filter(o => o.id !== x.id && allocMonth(o) === mon).reduce((a, o) => a + nz(o.direct_amount), 0), d = Math.round(Math.max(0, Math.min(nz(x.amount), H.reduce((a, r) => a + nz(r.charged), 0) - used)) * 100) / 100;
+        const { error } = await S.sb.from('expense_items').update({ direct_amount: d }).eq('id', x.id); if (error) throw error; x.direct_amount = d; const o = pays.find(o => o.id === x.id); if (o) o.direct_amount = d;
+        if (allocLeft(x) <= 0) { await S.sb.from('cost_allocations').delete().eq('expense_id', x.id).eq('status', 'proposed'); await S.sb.from('expense_items').update({ status: 'proposed' }).eq('id', x.id); n++; continue; } }
+      if (tot) { const amt = allocLeft(x); let left = amt; const ent = Object.entries(base).sort((a, z) => z[1] - a[1]);
+        rows = ent.map(([p, v], i) => { const a = i === ent.length - 1 ? Math.round(left * 100) / 100 : Math.round(amt * v / tot * 100) / 100; left -= a; return { project_no: p, amount: a, basis: basisName(b), basis_qty: Math.round(v * 100) / 100 }; }); }
     }
     await S.sb.from('cost_allocations').delete().eq('expense_id', x.id).eq('status', 'proposed');
     if (!rows.length) { await S.sb.from('expense_items').update({ status: 'overhead' }).eq('id', x.id); oh++; continue; }
-    const { error } = await S.sb.from('cost_allocations').insert(rows.map(r => ({ ...r, expense_id: x.id, period: x.exp_date.slice(0, 7) }))); if (error) throw error;
+    const { error } = await S.sb.from('cost_allocations').insert(rows.map(r => ({ ...r, expense_id: x.id, period: allocMonth(x) }))); if (error) throw error;
     await S.sb.from('expense_items').update({ status: 'proposed' }).eq('id', x.id); n++;
   }
-  return { n, oh };
+  return { n, oh, wait };
 }
 // non-project journal lines of a month → expenses to allocate (custody lines already made theirs; fuel comes from Aldrees)
 const ACC_KIND = { '602200': 'vehicle', '602300': 'machine', '602600': 'fine', '602700': 'injury', '602800': 'factory' };
@@ -91,7 +106,7 @@ async function expenseForm(done, x = {}) {
     <div class="field"><label>${L('العامل (للإصابة)', 'Worker (injury)')}</label><select id="ex-e">${personOptions(ppl, '')}</select></div>
     <div class="field"><label>${L('المشروع (لو معروف)', 'Project (if known)')}</label><select id="ex-p">${projOptions('', false)}</select></div>
     <div class="field span2"><label>${L('البيان', 'Description')}</label><input id="ex-n" value="${esc(x.descr || '')}"></div></div>
-    <p class="muted">${L('القاعدة: العربية ← حسب النقلات والكيلومترات، الماكينة ومصاريف المصنع ← حسب الأطنان المصنعة، العامل المصاب ← المشروع اللي اتصاب فيه وإلا ساعاته، الغرامة ← مشروع النقلة وإلا غير مباشر، الإداري ← حسب قيمة الشغل.', 'Rule: vehicle → by trips / km; machine and factory → by tons fabricated; injured worker → his project or else his hours; fine → the trip project or else overhead; admin → by value of work.')}</p>`,
+    <p class="muted">${L('القاعدة: العربية ← حسب النقلات والكيلومترات، الماكينة ومصاريف المصنع ← حسب الأطنان المصنعة، العامل المصاب ← المشروع اللي اتصاب فيه وإلا ساعاته، الغرامة ← مشروع النقلة وإلا غير مباشر، الإداري والمرتبات ← حسب ساعات الشغل المتسجلة على كل مشروع في الشهر.', 'Rule: vehicle → by trips / km; machine and factory → by tons fabricated; injured worker → his project or else his hours; fine → the trip project or else overhead; admin and salaries → by the hours recorded on each project that month.')}</p>`,
     foot: `<button class="btn green" id="ex-ok">${L('حفظ', 'Save')}</button>` });
   $('#ex-ok', m.el).onclick = async () => { const v = id => $('#' + id, m.el).value; if (!(nz(v('ex-a')) > 0)) return toast(L('اكتب المبلغ', 'Enter the amount'), true);
     const { error } = await S.sb.from('expense_items').insert({ src: 'manual', exp_date: v('ex-d'), amount: nz(v('ex-a')), kind: v('ex-k'), vehicle_id: Number(v('ex-v')) || null, machine_id: Number(v('ex-m')) || null, employee_id: Number(v('ex-e')) || null,
@@ -108,18 +123,18 @@ async function pageAlloc() {
       ${acc ? `<button class="btn ghost" id="al-pull">⇩ ${L('اسحب من القيود', 'Pull from journals')}</button><button class="btn ghost" id="al-new">+ ${L('مصروف', 'Expense')}</button><button class="btn" id="al-prop">⚙ ${L('اقترح التوزيع', 'Propose allocation')}</button>` : ''}</div>
     <div class="kpis">${Object.keys(ST).map(s => `<div class="kpi"><div class="v num">${money(xs.filter(x => x.status === s).reduce((a, x) => a + nz(x.amount), 0))}</div><div class="l">${L(ST[s][0], ST[s][1])} (${xs.filter(x => x.status === s).length})</div></div>`).join('')}</div>
     ${acc && xs.some(x => x.status === 'proposed') ? `<div class="msg"><b>${L('في توزيعات مستنية اعتمادك', 'Allocations awaiting your approval')}</b> <button class="btn green sm" id="al-okall">✔ ${L('اعتمد كل المقترح', 'Approve all proposed')}</button></div>` : ''}
-    <div id="al-g"></div><p class="muted">${L('التوزيع للإدارة بس — القيد الأصلي في الحسابات مش بيتغير. الوقود بييجي من كشف الدريس، ومصاريف العهد بتيجي أوتوماتيك لما تتعتمد.', 'Allocation is management-only — the original entry never changes. Fuel comes from the Aldrees statement; custody expenses come in automatically when approved.')}</p>`;
+    <div id="al-g"></div><p class="muted">${L('التوزيع للإدارة بس — القيد الأصلي في الحسابات مش بيتغير. الوقود بييجي من كشف الدريس، ومصاريف العهد بتيجي أوتوماتيك لما تتعتمد. المصاريف الإدارية والمرتبات بتتوزع حسب ساعات كل مشروع في الشهر، فالأحسن تقترح التوزيع بعد ما الشهر يخلص. ساعات الموظفين على المشاريع محسوبة عليها أصلًا، فمن المرتبات بيتوزع الباقي بس.', 'Allocation is management-only — the original entry never changes. Fuel comes from the Aldrees statement; custody expenses come in automatically when approved. Admin expenses and salaries are spread by each project’s hours of the month, so propose after the month has ended. Hours worked on projects are already charged to them, so only the rest of the salaries is spread.')}</p>`;
   $('#al-m').onchange = e => { S._am = e.target.value; go('pc_alloc'); };
   grid($('#al-g'), { rows: xs, footer: true, onRow: x => allocOpen(x, al.filter(a => a.expense_id === x.id)), cols: [
     { key: 'exp_date', label: L('التاريخ', 'Date'), f: x => `<span class="num">${esc(x.exp_date)}</span>` }, { key: 'kind', label: L('النوع', 'Kind'), f: x => esc(expKind(x.kind)) },
     { key: 'descr', label: L('البيان', 'Description'), f: x => esc(x.descr || '') + (x.project_no ? ` <b class="ltr">${esc(x.project_no)}</b>` : '') }, { key: 'src', label: L('المصدر', 'Source') },
     { key: 'amount', label: 'SAR', num: true, sum: true },
-    { key: 'to', label: L('اتوزع على', 'Allocated to'), f: x => al.filter(a => a.expense_id === x.id && a.status !== 'rejected').map(a => `<span class="pill gray ltr">${esc(a.project_no)} ${money(a.amount)}</span>`).join(' ') },
+    { key: 'to', label: L('اتوزع على', 'Allocated to'), f: x => (nz(x.direct_amount) ? `<span class="pill in">${L('محسوب بالساعات', 'Already in hours')} ${money(x.direct_amount)}</span> ` : '') + al.filter(a => a.expense_id === x.id && a.status !== 'rejected').map(a => `<span class="pill gray ltr">${esc(a.project_no)} ${money(a.amount)}</span>`).join(' ') },
     { key: 'status', label: L('الحالة', 'Status'), f: x => `<span class="pill ${ST[x.status]?.[2] || ''}">${esc(L(ST[x.status]?.[0] || x.status, ST[x.status]?.[1] || x.status))}</span>` }] });
   const on = (id, fn) => { const b = $('#' + id); if (b) b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { fail(e); } b.disabled = false; }; };
   on('al-new', () => expenseForm(() => go('pc_alloc')));
   on('al-pull', async () => { const n = await allocPullJournals(month); toast(n ? L(`اتسحب ${n} سطر`, `${n} lines pulled`) : L('مفيش جديد', 'Nothing new')); go('pc_alloc'); });
-  on('al-prop', async () => { const r = await allocPropose(xs.filter(x => x.status === 'open' || x.status === 'proposed')); toast(L(`اتقترح ${r.n} — ${r.oh} من غير مشروع`, `${r.n} proposed — ${r.oh} without a project`)); go('pc_alloc'); });
+  on('al-prop', async () => { const r = await allocPropose(xs.filter(x => x.status === 'open' || x.status === 'proposed')); toast(L(`اتقترح ${r.n} — ${r.oh} من غير مشروع`, `${r.n} proposed — ${r.oh} without a project`) + (r.wait ? L(` — ${r.wait} مستني ساعات تتسجل على المشاريع في الشهر ده`, ` — ${r.wait} waiting: no project hours recorded in that month`) : '')); go('pc_alloc'); });
   on('al-okall', async () => { const ids = xs.filter(x => x.status === 'proposed').map(x => x.id); await allocApprove(ids); toast(L('اتعتمد ✔', 'Approved ✔')); go('pc_alloc'); });
 }
 async function allocApprove(ids) {
@@ -131,21 +146,21 @@ async function allocApprove(ids) {
 function allocOpen(x, al) {
   const acc = ccAcc(), edit = acc && x.status !== 'allocated';
   let rows = al.filter(a => a.status !== 'rejected').map(a => ({ ...a }));
-  const m = modal({ wide: true, title: `${expKind(x.kind)} — ${money(x.amount)} SAR`, body: `<p>${esc(x.descr || '')} <span class="muted">${esc(x.exp_date)} — ${esc(x.src)}</span></p><div id="ao-t"></div>
+  const m = modal({ wide: true, title: `${expKind(x.kind)} — ${money(x.amount)} SAR`, body: `<p>${esc(x.descr || '')} <span class="muted">${esc(x.exp_date)} — ${esc(x.src)}</span></p>${nz(x.direct_amount) ? `<div class="msg">${L(`${money(x.direct_amount)} من المرتبات محسوبة على المشاريع بالساعات، والباقي للتوزيع ${money(allocLeft(x))}`, `${money(x.direct_amount)} of these salaries is already on the projects as hours; ${money(allocLeft(x))} is left to spread`)}</div>` : ''}<div id="ao-t"></div>
     ${edit ? `<button class="btn ghost sm" id="ao-add">+ ${L('مشروع', 'Project')}</button>` : ''}<div id="ao-sum" class="muted" style="margin-top:6px"></div>`,
     foot: edit ? `<button class="btn green" id="ao-ok">✔ ${L('اعتمد التوزيع', 'Approve allocation')}</button><button class="btn ghost" id="ao-oh">${L('خليه غير مباشر', 'Keep as overhead')}</button><button class="btn ghost" id="ao-del">✕ ${L('حذف المصروف', 'Delete expense')}</button>` : '' });
   const draw = () => { $('#ao-t', m.el).innerHTML = `<table class="grid"><thead><tr><th>${L('المشروع', 'Project')}</th><th>${L('الأساس', 'Basis')}</th><th>SAR</th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr>
       <td>${edit ? `<select data-p="${i}">${projOptions(r.project_no, false)}</select>` : `<b class="ltr">${esc(r.project_no)}</b> ${esc(pname(r.project_no))}`}</td><td class="muted">${esc(r.basis || '')} ${r.basis_qty != null ? fmt(r.basis_qty) : ''}</td>
       <td>${edit ? `<input type="number" step="0.01" data-a="${i}" value="${esc(r.amount)}" style="width:120px">` : `<span class="num">${money(r.amount)}</span>`}</td><td>${edit ? `<span class="del-line" data-x="${i}">✕</span>` : ''}</td></tr>`).join('')}</tbody></table>`;
-    const s = rows.reduce((a, r) => a + nz(r.amount), 0); $('#ao-sum', m.el).innerHTML = `${L('المجموع', 'Sum')}: <b class="num ${Math.abs(s - nz(x.amount)) > 0.05 ? 'neg' : ''}">${money(s)}</b> / ${money(x.amount)}`;
+    const s = rows.reduce((a, r) => a + nz(r.amount), 0); $('#ao-sum', m.el).innerHTML = `${L('المجموع', 'Sum')}: <b class="num ${Math.abs(s - allocLeft(x)) > 0.05 ? 'neg' : ''}">${money(s)}</b> / ${money(allocLeft(x))}`;
     $$('[data-p]', m.el).forEach(e => e.onchange = () => { rows[e.dataset.p].project_no = e.value; rows[e.dataset.p].basis = basisName('direct'); });
     $$('[data-a]', m.el).forEach(e => e.onchange = () => { rows[e.dataset.a].amount = nz(e.value); draw(); });
     $$('[data-x]', m.el).forEach(e => e.onclick = () => { rows.splice(Number(e.dataset.x), 1); draw(); }); };
   draw(); if (!edit) return;
-  $('#ao-add', m.el).onclick = () => { rows.push({ project_no: '', amount: Math.max(0, nz(x.amount) - rows.reduce((a, r) => a + nz(r.amount), 0)), basis: basisName('direct') }); draw(); };
-  $('#ao-ok', m.el).onclick = async () => { const s = rows.reduce((a, r) => a + nz(r.amount), 0); if (rows.some(r => !r.project_no) || Math.abs(s - nz(x.amount)) > 0.05) return toast(L('اختار المشاريع وخلّي المجموع = المبلغ', 'Choose the projects and make the sum equal the amount'), true);
+  $('#ao-add', m.el).onclick = () => { rows.push({ project_no: '', amount: Math.max(0, allocLeft(x) - rows.reduce((a, r) => a + nz(r.amount), 0)), basis: basisName('direct') }); draw(); };
+  $('#ao-ok', m.el).onclick = async () => { if (allocIsPay(x) && x.direct_amount === null) return toast(L('دي مرتبات. دوس "اقترح التوزيع" الأول، عشان الساعات المحسوبة على المشاريع ما تتحسبش مرتين', 'These are salaries. Press "Propose allocation" first, so that hours already on the projects are not counted twice'), true); const s = rows.reduce((a, r) => a + nz(r.amount), 0); if (rows.some(r => !r.project_no) || Math.abs(s - allocLeft(x)) > 0.05) return toast(L('اختار المشاريع وخلّي المجموع = المبلغ', 'Choose the projects and make the sum equal the amount'), true);
     try { await S.sb.from('cost_allocations').delete().eq('expense_id', x.id).neq('status', 'approved');
-      const { error } = await S.sb.from('cost_allocations').insert(rows.map(r => ({ expense_id: x.id, project_no: r.project_no, amount: nz(r.amount), basis: r.basis, basis_qty: r.basis_qty ?? null, period: x.exp_date.slice(0, 7), status: 'proposed' }))); if (error) throw error;
+      const { error } = !rows.length ? {} : await S.sb.from('cost_allocations').insert(rows.map(r => ({ expense_id: x.id, project_no: r.project_no, amount: nz(r.amount), basis: r.basis, basis_qty: r.basis_qty ?? null, period: allocMonth(x), status: 'proposed' }))); if (error) throw error;
       await allocApprove([x.id]); m.close(); go('pc_alloc'); } catch (e) { fail(e); } };
   $('#ao-oh', m.el).onclick = async () => { await S.sb.from('cost_allocations').delete().eq('expense_id', x.id).neq('status', 'approved'); const { error } = await S.sb.from('expense_items').update({ status: 'overhead' }).eq('id', x.id); if (error) return fail(error); m.close(); go('pc_alloc'); };
   $('#ao-del', m.el).onclick = async () => { if (!(await confirmBox(L('تحذف المصروف من التوزيع؟ (القيد في الحسابات مش هيتأثر)', 'Delete this expense from allocation? (the journal entry is not affected)')))) return; const { error } = await S.sb.from('expense_items').delete().eq('id', x.id); if (error) return fail(error); m.close(); go('pc_alloc'); };

@@ -170,16 +170,34 @@ async function stSend(ctx, j, kind, parent) {
 
 const ST_ONE = L('فحص STAAD بياخد مبنى واحد في كل طلب. اعمل كل مبنى لوحده من "مبنى جديد" فوق.', 'A STAAD check takes one building at a time. Make each building on its own with "New building" above.');
 const stPrev = (ctx, j, to) => ({ to, job: j.id, job_fields: { id: j.id, fields: stFields(ctx, j) } });   // the way back if RAFCO-Frame fails
+// RAFCO-Frame fills a group that is left out with the one of the interior frame. So every part of every frame goes with the approved ones, as it was designed
+function stFull(sections, ap) {
+  const all = sections?.frames || {}, frames = {}; let ewc = ap.ewc || String(sections?.ewc || '').toLowerCase();
+  for (const [k, gs] of Object.entries(all)) for (const [g, v] of Object.entries(gs || {})) {
+    if (!Array.isArray(v?.segs) || !v.segs.length) throw new Error(`${ST_KIND[k] || k} — ${stGrp(g)}: ${L('قطاعه مش راجع مع التصميم، فما اتبعتش حاجة. صمّم تاني.', 'its section did not come back with the design, so nothing was sent. Design again.')}`);
+    (frames[k] ||= {})[g] = ap.frames[k]?.[g] || { splices: [...(v.splices || [])], segs: v.segs.map(s => [...s]) };
+  }
+  return { frames, ewc };
+}
+/** the parts that RAFCO-Frame did not keep as approved; before the final check */
+function stNotKept(row, j) {
+  let want; try { const ap = stApply(row.sections, row.result?.proposals || [], row.accepted || []); if (ap.errors.length) return [ap.errors[0]]; want = stFull(row.sections, ap); } catch (e) { return [e.message]; }
+  const got = j.result?.sections || {}, bad = [], near = (a, b, d) => Math.abs(Number(a) - Number(b)) < d;
+  for (const [k, gs] of Object.entries(want.frames)) for (const [g, v] of Object.entries(gs)) { const s = got.frames?.[k]?.[g]?.segs;
+    if (!Array.isArray(s) || s.length !== v.segs.length || v.segs.some((x, i) => x.some((q, n) => !near(q, s[i]?.[n], n < 2 ? 0.02 : 0.21)))) bad.push(`${ST_KIND[k] || k} — ${stGrp(g)}`); }
+  if (want.ewc && String(got.ewc || '').toLowerCase() !== want.ewc) bad.push(ST_KIND.ewc);
+  return bad;
+}
 // approved sections → a new RAFCO-Frame job that checks them with its connections, base plates, weights and drawings
 async function stToFrame(root, ctx, j, row) {
   const ap = stApply(j.result?.sections, row.result?.proposals || [], row.accepted || []); if (ap.errors.length) throw new Error(ap.errors[0]);
   if (!row.editor) throw new Error(L('محطة STAAD لسه ما جهزتش القطاعات المعتمدة', 'The STAAD station has not prepared the approved sections yet'));
   if (stKey(row.editor.frames || {}) + (row.editor.ewc || '') !== stKey(ap.frames) + (ap.ewc || '')) throw new Error(L('القطاعات اللي جهزتها محطة STAAD مختلفة عن اللي هنا، فما اتبعتش حاجة', 'The sections prepared by the STAAD station differ from the ones here, so nothing was sent'));
-  const off = String(j.id).match(/^off:(\d+)$/); let opt = {};
+  const full = stFull(j.result?.sections, ap), off = String(j.id).match(/^off:(\d+)$/); let opt = {};
   if (off) { const { data } = await S.sb.from('rf_jobs').select('options').eq('id', Number(off[1])).maybeSingle(); opt = data?.options || {}; }
   else opt = { ...rfExtraOpt($('#rf-form', root)), drawings: true, calcnote: true };
   const shape = soShape(root, ctx);                                      // as it is when it is sent, not when the engine has answered
-  const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: ap.frames, ...(ap.ewc ? { ewc: ap.ewc } : {}), source: 'STAAD job ' + row.id } } });
+  const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: full.frames, ...(full.ewc ? { ewc: full.ewc } : {}), source: 'STAAD job ' + row.id } } });
   const { error } = await S.sb.rpc('st_applied', { p_job: row.id, p_rf_job: String(res.id) }); if (error) throw error;
   const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), st_shape: { job: res.id, shape }, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
   rfPoll(root, ctx, res.id);
@@ -297,7 +315,9 @@ async function stPanel(box, root, ctx, j) {
   if (row?.status === 'queued' && st?.on && st.info?.waiting === 'memory') h += `<div class="msg wait">${L('جهاز المحطة الميموري الفاضية فيه مش مكفية، فالطلب مستني. اقفل البرامج التقيلة على الجهاز، والفحص هيبدأ لوحده.', 'The station PC is short of free memory, so the request is waiting. Close the heavy programs on it, and the check starts by itself.')}</div>`;
   if (old && row.status !== 'cancelled' && !applied) h += `<div class="msg wait">${changed ? L('بيانات المبنى اتغيرت بعد التصميم، فنتيجة STAAD قديمة. صمّم تاني الأول.', 'The building data changed after the design, so the STAAD result is out of date. Design again first.') : L('النتيجة دي لتصميم أقدم. ابعت التصميم الحالي للفحص.', 'This result belongs to an older design. Send the current one to be checked.')}</div>`;
   if (changed && !row && std) h += `<div class="msg wait">${L('بيانات المبنى اتغيرت بعد التصميم. صمّم تاني، وبعدها ابعته لـ STAAD.', 'The building data changed after the design. Design again, then send it to STAAD.')}</div>`;
-  if (applied) h += `<div class="msg in">${L('RAFCO-Frame طبّق القطاعات المعتمدة. فاضل الفحص النهائي على STAAD.', 'RAFCO-Frame applied the approved sections. The final STAAD check is left.')}</div>`;
+  const lost = applied ? stNotKept(row, j) : [];
+  if (lost.length) h += `<div class="msg err" id="st-lost"><b>${L('RAFCO-Frame ما احتفظش بالقطاعات زي ما اتعمدت، فالفحص النهائي واقف', 'RAFCO-Frame did not keep the sections as approved, so the final check is on hold')}</b><ul style="margin:4px 0 0">${lost.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${L('صمّم المبنى تاني وابعته لـ STAAD من الأول.', 'Design the building again and send it to STAAD from the start.')}</div>`;
+  else if (applied) h += `<div class="msg in">${L('RAFCO-Frame طبّق القطاعات المعتمدة. فاضل الفحص النهائي على STAAD.', 'RAFCO-Frame applied the approved sections. The final STAAD check is left.')}</div>`;
   if (row?.status === 'error') h += `<div class="msg err"><b>${L('STAAD ما كملش الفحص', 'STAAD did not finish the check')}</b><br>${stWhy(row.error)}</div>`;
   if (row?.status === 'done' && !applied) h += stResultHtml(row, decide);
   if (row && row.decision !== 'pending' && !applied) h += `<div class="msg ${row.decision === 'rejected' ? 'err' : 'ok'}">${{ approved: L('اتعتمد كله', 'All approved'), partial: L('اتعتمد جزء', 'Partly approved'), rejected: L('رجع للمهندس', 'Sent back') }[row.decision]} — ${esc(row.decided_by_name || '')} · ${esc(row.decided_at ? new Date(row.decided_at).toLocaleString() : '')}${row.decision_note ? `<br>${esc(row.decision_note)}` : ''}</div>`;
@@ -316,7 +336,7 @@ async function stPanel(box, root, ctx, j) {
   if (decide) b.push(`<button class="btn" id="st-ok">${(r.proposals || []).length ? L('اعتمد المختار', 'Approve selected') : L('اعتمد النتيجة', 'Approve the result')}</button><button class="btn ghost" id="st-no">${L('رجّع التصميم بالسبب', 'Send back with the reason')}</button>`);
   if (ready && row.editor) b.push(`<button class="btn" id="st-rf">${sent ? L('ابعت القطاعات تاني لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame again') : L('ابعت القطاعات لـ RAFCO-Frame', 'Send the sections to RAFCO-Frame')}</button>`);
   if (sent && !ready && !byStaad) b.push(`<button class="btn" id="st-op">${L('افتح التصميم بالقطاعات المعتمدة', 'Open the design with the approved sections')}</button>`);
-  if (can && std && st && !noRail && !live && !changed && !waits && !closed && !(mine && row.decision === 'pending' && row.status === 'done' && stAgain(row) && stClean(r)) && !b.length) b.push(`<button class="btn" id="st-go">${applied || redo ? L('الفحص النهائي على STAAD', 'Final STAAD check') : stDesigns(st) ? L('صمّم على STAAD', 'Design in STAAD') : mine ? L('افحص تاني على STAAD', 'Check again in STAAD') : L('افحص على STAAD', 'Check in STAAD')}</button>`);
+  if (can && std && st && !noRail && !live && !changed && !waits && !closed && !lost.length && !(mine && row.decision === 'pending' && row.status === 'done' && stAgain(row) && stClean(r)) && !b.length) b.push(`<button class="btn" id="st-go">${applied || redo ? L('الفحص النهائي على STAAD', 'Final STAAD check') : stDesigns(st) ? L('صمّم على STAAD', 'Design in STAAD') : mine ? L('افحص تاني على STAAD', 'Check again in STAAD') : L('افحص على STAAD', 'Check in STAAD')}</button>`);
   const see = row?.status === 'done' && row.files?.['corrected.std'] && row.files?.['result.json'], cur3 = std && (!see || !mine);   // 3D review (r43.js)
   if (see) b.push(`<button class="btn ghost" id="st-3d">🧊 ${L('راجع موديل STAAD 3D', 'Review the STAAD model in 3D')}</button>`);
   if (see || std) b.push(`<button class="btn ghost" id="st-nt">💬 ${L('الملاحظات', 'Notes')}${open ? ` (${open})` : ''}</button>`);

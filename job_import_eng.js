@@ -1,0 +1,131 @@
+/* RAFCO ERP — "ديزاين / ديتيلنج جاهز": design or detailing made outside comes in as ONE file (rafco.job.v1 with a design or detailing block, or a zip of its folders)
+   and lands where the same work made inside would be: a new revision of its phase, as a task that waits for an engineer.
+   - Design: the RAFCO-Frame inputs open and run in "STAAD design"; STAAD files, drawings and the calculation note are files of the task, marked "Outside".
+   - Detailing: the assembly, part and bolt lists are read line by line, as when they are uploaded by hand; the Tekla model, drawings, NC and IFC are files of the task.
+   - Nothing is approved, released or assigned, and no earlier revision, list or file is changed. The program's own checks stay: geometry card, STAAD, review, approval.
+   - An order that is not a project yet keeps the files only; the same file comes in again as tasks once it is a project.
+   A large file can be a Drive link; the server copies it inside the Drive. Rows go in one step by import_eng_write (39_import_engineering.sql). CEO only.
+   Loaded after design_staad.js, design_ready_files.js, r27.js and job_import.js, before nav.js. */
+'use strict';
+Object.assign(JI_DIR, { calc: 'design', detailing: 'detailing', tekla: 'detailing', shop: 'detailing', lists: 'detailing', nc: 'detailing', ifc: 'detailing', erection: 'detailing' }); JI_FOLDER.detailing = ['الديتيلنج', 'Detailing'];
+const JE_LISTS = { assembly_list: L('ليستة الأسمبلي', 'Assembly list'), part_list: L('ليستة البارت', 'Part list'), bolt_list: L('ليستة المسامير', 'Bolt list') };
+const JE_OPEN = ['unassigned', 'assigned', 'in_progress', 'returned', 'review'];
+const jeRpc = (f, a) => S.sb.rpc(f, a).then(({ data, error }) => { if (error) throw error; return data; });
+const jeWhat = (s, p) => s === 'design' ? L('التصميم', 'Design') : p === 'erec' ? L('ديتيلنج التركيب', 'Erection detailing') : L('ديتيلنج التصنيع', 'Fabrication detailing');
+const jeRef = (s, ph, rev) => `Phase ${ph} · Rev${revS(rev)}`;
+// a Drive address: { id } of one file, { folder: true }, or null
+function jeDrive(url) { const m = /^https:\/\/(?:drive|docs)\.google\.com\/(.+)$/i.exec(jiS(url)); if (!m) return null; if (/folders\//i.test(m[1])) return { folder: true }; const id = /(?:file\/(?:u\/\d+\/)?d\/|[?&]id=)([A-Za-z0-9_-]{10,100})/.exec(m[1]); return id ? { id: id[1] } : null; }
+
+/** the lists that Tekla exports, told apart by their own header row; null = not one of them */
+function jeListKind(u8, name) {
+  let wb; try { wb = XLSX.read(u8, { type: 'array', sheetRows: 60 }); } catch (e) { return null; }
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]] || {}, { header: 1, raw: true, defval: null }), has = re => raw.some(r => r.some(c => re.test(String(c ?? ''))));
+  if (/bolt|مسام|بولت/i.test(jiBase(name))) return 'bolt_list'; if (has(/^\s*part\s*pos/i)) return 'part_list'; if (has(/assembly\s*mark/i)) return 'assembly_list'; return null;
+}
+
+/** Does this package bring design or detailing work for an order that exists? Returns what the window needs, or null: then it is a quotation and job_import.js goes on. */
+async function jeTake({ files, hash, man, mn }) {
+  const M = jiObj(man), names = Object.keys(files).filter(n => n !== mn), root = mn ? mn.slice(0, -'rafco_job.json'.length) : '', rel = n => root && n.startsWith(root) ? n.slice(root.length) : n, top = n => (rel(n).includes('/') ? rel(n).split('/')[0].toLowerCase() : '');
+  const Ds = jiObj(M.design), Dt = jiObj(M.detailing), eng = M.kind === 'engineering' || M.detailing || jiArr(Ds.models).length || names.some(n => JI_DIR[top(n)] === 'detailing'); if (!eng) return null;
+  const Q = jiObj(M.quotation), sale = jiArr(Q.items).length || jiNum(Q.agreed_total) > 0 || jiArr(M.buildings).some(b => jiS(b?.workbook)) || names.some(n => ['estimate', 'estimation', 'quotation'].includes(top(n)));
+  const J = jiObj(M.job), nos = [jiS(J.erp_no), jiS(J.no)].filter(Boolean), found = nos.length ? await jeOrders(nos) : [];
+  if (sale && M.kind !== 'engineering' && !found.some(o => o.project)) return null;      // a new job: the quotation goes first, its design and detailing files with it
+  if (!can.admin()) throw new Error(L('استيراد الديزاين والديتيلنج للمدير بس', 'Only the CEO can import design or detailing'));
+  await needXlsx(); const P = { eng: true, files, hash, nos, found, slots: [], out: [], notes: [], warn: [], design: null, detailing: null };
+  const find = n => { const k = root + jiS(n).replace(/^\.?\//, ''); return files[k] ? k : null; }, ph = v => { const x = jiNum(v); return x == null ? 1 : Number.isInteger(x) && x > 0 && x < 100 ? x : (() => { throw new Error(L('رقم الفيز لازم يكون رقم صحيح من 1', 'The phase must be a whole number from 1')); })(); };
+  const slot = (key, folder, kind, part, extra) => P.slots.push({ key, folder, kind, part, name: rel(key), size: files[key]?.length || 0, ...extra }), used = new Set();
+  // ---- design ----
+  const models = [], model = (b, m, n) => { if (n) used.add(n); if (!m) return; let k = jiS(b) || m.building || 'B' + String(models.length + 1).padStart(2, '0'), t = k, j = 2; while (models.some(x => x.building.toLowerCase() === t.toLowerCase())) t = `${k}-${j++}`; models.push({ building: t.slice(0, 60), M: m.M, dims: m.dims }); if (m.edited) P.warn.push(L(`${t}: فيه قطاعات اتعدلت بإيد في المحرر. دي ما بتتنقلش، والتصميم هيختارها من جديد`, `${t}: sections changed by hand in the editor do not come along; the design chooses them again`)); };
+  for (const x of [...jiArr(Ds.models), ...(jiArr(Ds.models).length ? [] : jiArr(M.buildings))].map(jiObj)) { const b = x.building || x.name, r = x.rframe; if (!r) continue; if (typeof r === 'string') { const n = find(r), m = n && jiModel(jiJson(files[n])); if (m) model(b, m, n); else P.warn.push(L(`موديل ${r} مش موجود أو مش مقروء`, `The model ${r} is missing or not readable`)); } else model(b, jiModel(r)); }
+  if (!models.length) for (const n of names) if (JI_DIR[top(n)] === 'design' && /\.json$/i.test(n) && jiBase(n) !== '_job.json') { const m = jiModel(jiJson(files[n])); if (m) model('', m, n); }
+  // ---- detailing: the three lists, named in the block or recognised ----
+  const lists = {}, L0 = jiObj(Dt.lists); for (const [k, kind] of [['assembly', 'assembly_list'], ['part', 'part_list'], ['bolt', 'bolt_list']]) if (jiS(L0[k])) { const n = find(L0[k]); if (n) lists[kind] = n; else P.warn.push(L(`${JE_LISTS[kind]} مكتوبة في الملف ومش موجودة: ${L0[k]}`, `${JE_LISTS[kind]} is named but is not there: ${L0[k]}`)); }
+  for (const n of names) { const t = top(n), f = JI_DIR[t] || jiFolder(rel(n)); if (used.has(n) && f === 'design') { slot(n, 'design', ST_FILE_KIND, null, { ok: true, why: L('مدخلات RAFCO-Frame، هتتعدل وتشتغل من جوه البرنامج', 'RAFCO-Frame inputs; edited and run inside the program') }); continue; }
+    const det = f === 'detailing' || (!JI_DIR[t] && /\.(ifc|ifczip|nc1?|db1|db2)$/i.test(n));
+    if (det) { const x = /\.xlsx?$|\.csv$/i.test(n) && t !== 'erection' && !Object.values(lists).includes(n) ? jeListKind(files[n], n) : null, named = Object.keys(lists).find(k => lists[k] === n); if (x && !lists[x]) lists[x] = n; else if (x) P.warn.push(L(`${rel(n)}: فيه ${JE_LISTS[x]} تانية (${rel(lists[x])})، فدي هتتحفظ مرفق بس`, `${rel(n)}: another ${JE_LISTS[x]} is there (${rel(lists[x])}); this one is attached only`));
+      const kind = named || (lists[x] === n ? x : null) || (t === 'erection' ? (/\.ifc(zip)?$/i.test(n) ? 'ifc' : 'erection') : /\.ifc(zip)?$/i.test(n) ? 'ifc' : t === 'tekla' || /\.db[12]$/i.test(n) ? 'model' : t === 'shop' ? 'drawings' : 'reports'); slot(n, 'detailing', kind, t === 'erection' ? 'erec' : 'fab'); }
+    else if (f === 'design') slot(n, 'design', ST_FILE_KIND, null); else P.out.push(rel(n)); }
+  const rows = {}; for (const [k, n] of Object.entries(lists)) { const s = P.slots.find(x => x.key === n); try { const blob = new Blob([files[n]]); let r = k === 'bolt_list' ? await parseBoltList(blob) : await parseTekla(blob, k); const tot = r._total;
+      if (k === 'assembly_list') { const raw = XLSX.utils.sheet_to_json((wb => wb.Sheets[wb.SheetNames[0]])(XLSX.read(files[n], { type: 'array' })), { header: 1, raw: true, defval: null }); if (parseTeklaExtras(raw).sections.length) P.warn.push(L('ليستة الأسمبلي فيها ساندوتش أو دك أو كوروجيتد: طلبات الشراء بتاعتهم تتعمل من جوه الشغلانة', 'The assembly list has panels, deck or sheeting: raise their purchase requests inside the task')); r = r.filter(x => x.kind === 'assembly'); }
+      if (!r.length) throw new Error(L('مفيش بنود مقروءة', 'no lines could be read')); rows[k] = r; const w = r.reduce((a, x) => a + nz(x.weight_kg) * (nz(x.qty) || 1), 0); Object.assign(s, { ok: true, kind: k, why: `${r.length} ${L('بند', 'lines')}${k === 'bolt_list' ? '' : ` · ${fmt(r.reduce((a, x) => a + nz(x.qty), 0))} ${L('قطعة', 'pieces')} · ${fmt(w / 1000, 3)} t`}`, w });
+      if (tot && k !== 'bolt_list' && Math.abs(tot - w) > Math.max(1, w * 0.005)) P.warn.push(L(`${JE_LISTS[k]}: مجموع البنود ${fmt(w / 1000, 3)} طن، والإجمالي المكتوب فيها ${fmt(tot / 1000, 3)} طن`, `${JE_LISTS[k]}: the lines add up to ${fmt(w / 1000, 3)} t, its own total says ${fmt(tot / 1000, 3)} t`));
+    } catch (e) { s.kind = 'reports'; P.warn.push(L(`${rel(n)}: ما اتقرتش كـ${JE_LISTS[k]}، هتتحفظ مرفق بس`, `${rel(n)}: could not be read as the ${JE_LISTS[k]}; attached only`) + ' (' + errText(e) + ')'); } }
+  // ---- links: one Drive file joins the task's files; anything else is written in the task's notes ----
+  for (const [D, folder] of [[Ds, 'design'], [Dt, 'detailing']]) for (const x of [...(jiObj(D.model).url ? [{ kind: 'model', title: 'Tekla model', ...D.model }] : []), ...jiArr(D.links)].map(jiObj)) { const url = jiS(x.url), d = jeDrive(url), t = jiS(x.title) || L('لينك', 'Link'); if (!/^https:\/\//i.test(url)) { if (url) P.warn.push(L(`لينك "${t}" مش https فاتساب`, `The link "${t}" is not https and was left out`)); continue; }
+    const kind = folder === 'design' ? ST_FILE_KIND : ['model', 'drawings', 'reports', 'ifc', 'erection'].includes(x.kind) ? x.kind : 'reports', part = folder === 'design' ? null : kind === 'erection' || x.part === 'erec' ? 'erec' : 'fab';
+    if (d?.id) P.slots.push({ src: d.id, folder, kind, part, name: t, size: 0, why: L('من لينك الدرايف: بيتنسخ جوه فولدر المشروع', 'from the Drive link: copied into the project’s folder') }); else { P.notes.push([folder, `${t}: ${url}`]); P.warn.push(L(`لينك "${t}" ${d ? 'لفولدر' : 'مش لملف على الدرايف'}، فهيتكتب في ملاحظات الشغلانة بس. عشان يتنسخ جوه المشروع ابعته ملف واحد مضغوط على الدرايف`, `The link "${t}" is ${d ? 'a folder' : 'not a Drive file'}: only written in the task's notes. To copy it into the project, make it one zip on the Drive`)); } }
+  const note = (D, f) => [jiS(D.notes), jiS(D.by) && L('اتعمل بـ', 'Made with') + ' ' + jiS(D.by), D.staad_run === true && L('STAAD اتشغل بره (للعلم، الفحص بيتعمل تاني جوه)', 'STAAD was run outside (for information; it is checked again inside)'), jiS(D.approved_outside) && L('حالة بره (للعلم، مش اعتماد)', 'Outside status (for information, not an approval)') + ': ' + jiS(D.approved_outside), ...P.notes.filter(x => x[0] === f).map(x => x[1])].filter(Boolean).join('\n');
+  if (models.length || P.slots.some(s => s.folder === 'design')) P.design = { phase: ph(Ds.phase), models, notes: note(Ds, 'design') };
+  if (P.slots.some(s => s.folder === 'detailing')) { const items = []; for (const [k, r] of Object.entries(rows)) for (const x of r) { if (k === 'assembly_list') for (let n = 1; n <= Math.max(1, Math.round(x.qty)); n++) items.push({ ...x, qty: 1, piece_no: n }); else items.push(x); }
+    P.detailing = { phase: ph(Dt.phase), items, rows, parts: ['fab', 'erec'].filter(p => P.slots.some(s => s.folder === 'detailing' && s.part === p)), notes: note(Dt, 'detailing') };
+    const w = k => P.slots.find(s => s.kind === k && s.ok)?.w, a = w('assembly_list'), b = w('part_list'); if (a && b && Math.abs(a - b) / Math.max(a, b) >= 0.0005) P.warn.push(L(`الأوزان مش واحدة: الأسمبلي ${fmt(a / 1000, 3)} طن والبارت ${fmt(b / 1000, 3)} طن`, `The weights differ: assemblies ${fmt(a / 1000, 3)} t, parts ${fmt(b / 1000, 3)} t`));
+    if (P.detailing.parts.includes('fab')) { const no = Object.keys(JE_LISTS).filter(k => !rows[k]); if (no.length) P.warn.push(L('ناقص في ديتيلنج التصنيع: ', 'Missing in the fabrication detailing: ') + no.map(k => JE_LISTS[k]).join('، ')); }
+    if (P.detailing.parts.includes('erec') && !P.slots.some(s => s.part === 'erec' && s.kind === 'ifc')) P.warn.push(L('موديل IFC مش موجود في فولدر erection، والبرنامج بيطلبه قبل تسليم رسومات التركيب', 'No IFC model in the erection folder; the program asks for it before the erection drawings are submitted')); }
+  if (!P.design && !P.detailing) throw new Error(L('مفيش شغل تصميم أو ديتيلنج في الملف', 'There is no design or detailing work in the file'));
+  if (P.design && !models.length) P.warn.push(L('مفيش مدخلات RAFCO-Frame، فالتصميم هيبقى مرفقات بس. لو هيتعدل جوه البرنامج، المهندس يبدأ من الاستيميشن أو من تصميم سابق', 'No RAFCO-Frame inputs, so the design is attachments only. To edit it inside, the engineer starts from the estimate or an earlier design'));
+  if (P.out.length) P.warn.push(L('ملفات مالهاش مكان في التصميم أو الديتيلنج، ومش هتدخل: ', 'Files that belong to neither design nor detailing, left out: ') + P.out.join('، ')); if (sale) P.warn.push(L('الملف فيه أسعار كمان. المشروع متعاقد عليه، فالأسعار مش هتدخل', 'The file has prices too. The project is under contract, so they are left out'));
+  return P;
+}
+const jeOrders = async nos => { const all = [...new Set(nos.flatMap(jiNos))], r = await jeRpc('import_eng_read', { what: 'orders', p: { nos: all } }); return r.filter(o => o.status !== 'cancelled'); };
+
+// the next revision of a phase, and who is working on it now
+function jePlan(o, stage, part, phase) { const js = o.jobs.filter(j => j.stage === stage && (j.phase || 1) === phase && (!part || j.part === part)); return { rev: js.length ? Math.max(...js.map(j => j.rev)) + 1 : 0, open: js.filter(j => JE_OPEN.includes(j.status)), had: js.length }; }
+
+function jeImport(P0) {
+  if (!can.admin()) return toast(L('للمدير بس', 'CEO only'), true);
+  let P = null, o = null, was = null, busy = false, turn = 0;
+  const m = modal({ wide: true, title: '📦 ' + L('ديزاين / ديتيلنج جاهز', 'Ready design / detailing'), foot: `<button class="btn green" id="je-go" disabled>${L('تمام، دخّله', 'Confirm and import')}</button><span class="muted" id="je-miss"></span>`,
+    body: `<p>${L('اختار الملف المجمّع (ZIP). مفيش حاجة هتتسجل قبل ما تراجع وتأكد.', 'Choose the one file (ZIP). Nothing is saved before you review and confirm.')}</p><input type="file" id="je-f" multiple ${P0 && !P0.pick ? 'style="display:none"' : ''}><div id="je-st" style="margin-top:12px"></div>` });
+  const st = h => { $('#je-st', m.el).innerHTML = h; }, go = $('#je-go', m.el), err = t => st(`<div class="msg err" id="je-err">✖ ${esc(t)}</div>`), ask = s => $(`[name=je-c-${s}]`, m.el), picked = s => $(`[name=je-c-${s}]:checked`, m.el)?.value;
+  const stages = () => ['design', 'detailing'].filter(s => P[s]), max = s => Math.max(0, ...o.jobs.filter(j => j.stage === s).map(j => j.phase || 1)), phase = s => (picked(s) === 'phase' ? max(s) + 1 : P[s].phase), parts = s => (s === 'design' ? [null] : P[s].parts);
+  const ready = () => { const no = !o ? L('رقم الأوردر', 'order number') : !was && o.project && stages().some(s => ask(s) && !picked(s)) ? L('هنعمل إيه في الشغل المفتوح', 'what to do beside the open work') : ''; go.disabled = busy || !P || !!no; $('#je-miss', m.el).textContent = P && no ? L('ناقص: ', 'Missing: ') + no : ''; if (o?.project) stages().forEach(s => { const x = $('#je-r-' + s, m.el); if (x) x.textContent = parts(s).map(p => `${s === 'design' ? '' : jeWhat(s, p) + ' '}${jeRef(s, phase(s), jePlan(o, s, p, phase(s)).rev)}`).join(' + '); }); };
+  const show = async () => {
+    const my = ++turn; o = P.found.length === 1 ? P.found[0] : null; was = null;
+    if (o) { const h = await jeRpc('import_eng_read', { what: 'hash', p: { pcode: o.pcode, hash: P.hash } }); if (my !== turn) return; if (h && (h.mode === 'jobs' || !o.project)) { if (h.files.every(f => f.path)) return st(`<div class="msg err" id="je-err">✖ ${L(`الملف ده دخل قبل كده على ${esc(o.pcode)}.`, `This file is already in, on ${esc(o.pcode)}.`)}</div>`); was = h; go.textContent = L('كمّل الرفع', 'Continue the upload'); st(`<div class="msg wait" id="je-res">${L(`الملف ده دخل على ${esc(o.pcode)}، بس ${h.files.filter(f => !f.path).length} ملف ما اترفعوش. هنكمّل الباقي بس.`, `This file is in on ${esc(o.pcode)}, but ${h.files.filter(f => !f.path).length} files were not uploaded. Only these are sent.`)}</div>`); return ready(); } }
+    const pill = (ok, t) => `<span class="pill ${ok ? 'in' : 'gray'}">${t}</span>`, fabOf = p => o?.fab.find(f => f.phase === p);
+    st(`<div class="form-grid"><div class="field"><label>${L('رقم الأوردر أو المشروع', 'Order or project number')} *</label><input id="je-no" class="ltr" value="${esc(o?.pcode || P.nos[0] || '')}"></div></div>
+      <div id="je-o">${o ? `<div class="msg ${o.project ? 'in' : 'wait'}"><b class="ltr">${esc(o.pcode)}</b>${o.job_no && o.job_no !== o.pcode ? ` <span class="ltr">(${esc(o.job_no)})</span>` : ''} — ${esc(o.project_name || '')}${o.project ? '' : `<br>⚠ ${L('الأوردر ده لسه مش مشروع، فالملفات هتتحفظ عليه بس. لما يترسي ويبقى مشروع، دخّل نفس الملف تاني وهيبقى شغلانة تصميم / ديتيلنج.', 'This order is not a project yet, so only the files are kept on it. Once it is won and becomes a project, bring the same file again and it becomes a design / detailing task.')}`}</div>` : P.found.length ? `<div class="msg wait" id="je-many">${L('الرقم ده على أكتر من أوردر، اكتب رقم الـ P', 'Several orders have this number; write the P number')}: <b class="ltr">${P.found.map(x => esc(x.pcode)).join(', ')}</b></div>` : `<div class="msg wait" id="je-none">${P.nos.length ? L('مفيش أوردر بالرقم ده. اكتب رقم الأوردر الصح', 'No order has this number. Write the right one') : L('الملف مفيهوش رقم أوردر. اكتبه', 'The file has no order number. Write it')}</div>`}</div>
+      ${stages().map(s => { const D = P[s], had = o?.project ? parts(s).map(p => jePlan(o, s, p, D.phase)) : [], open = had.flatMap(x => x.open), f = s === 'detailing' && fabOf(D.phase);
+        return `<h3 class="sec">${s === 'design' ? jeWhat(s) : L('الديتيلنج', 'Detailing')} ${o?.project ? `<span class="ltr muted" id="je-r-${s}"></span>` : ''}</h3>
+        ${open.length ? `<div class="msg wait" id="je-clash-${s}">⚠ ${L('فيه شغل مفتوح على نفس الفيز', 'Work is open on the same phase')}: ${open.map(j => `<span class="ltr">Rev${revS(j.rev)}</span> (${esc(j.assignee || L('من غير مهندس', 'no engineer'))})`).join('، ')}. ${L('مش هنلمسه. اختار', 'It is not touched. Choose')}:
+          <label class="chk" style="display:block"><input type="radio" name="je-c-${s}" value="rev"> ${L('ريفيجن جديدة جنبه على نفس الفيز', 'A new revision beside it, same phase')}</label><label class="chk" style="display:block"><input type="radio" name="je-c-${s}" value="phase"> ${L(`شغل تاني: فيز جديد (Phase ${max(s) + 1})`, `Other work: a new phase (Phase ${max(s) + 1})`)}</label></div>` : had.some(x => x.had) ? `<div class="muted">${L('عليه شغل قبل كده، فده بيدخل ريفيجن جديدة والقديم بيفضل زي ما هو', 'It has earlier work, so this comes in as a new revision and the earlier one stays as it is')}</div>` : ''}
+        ${f && f.approved ? `<div class="msg wait" id="je-fab">⚠ ${L(`الفيز ده عليه ${f.approved} قطعة معتمدة للتصنيع${f.started ? ` و${f.started} بدأت` : ''}. مش بيتغير فيها حاجة دلوقتي؛ المقارنة بتحصل لما الريفيجن الجديدة تتعتمد.`, `This phase has ${f.approved} pieces approved for fabrication${f.started ? `, ${f.started} started` : ''}. Nothing changes now; they are compared when the new revision is approved.`)}</div>` : ''}
+        ${s === 'design' && D.models.length ? `<div class="tbl-wrap"><table class="lines" id="je-m"><tbody>${D.models.map(x => `<tr><td class="ltr"><b>${esc(x.building)}</b></td><td class="ltr">${[x.dims.width, x.dims.length, x.dims.height].map(v => (v ? fmt(v, 2) : '؟')).join(' × ')} m</td><td>${pill(1, L('يتعدل ويشتغل جوه', 'edited and run inside'))}</td></tr>`).join('')}</tbody></table></div>` : ''}`; }).join('')}
+      ${P.warn.length ? `<div class="msg wait" id="je-warn">${P.warn.map(w => '⚠ ' + esc(w)).join('<br>')}</div>` : ''}
+      <h3 class="sec">${L('الملفات', 'Files')} (${P.slots.length})</h3><div class="tbl-wrap" style="max-height:260px;overflow:auto"><table class="lines" id="je-fl"><tbody>${P.slots.map(f => `<tr><td class="ltr" style="text-align:start">${esc(f.name)}</td><td>${jeWhat(f.folder, f.part)}</td><td>${esc(f.folder === 'design' ? '' : JE_LISTS[f.kind] || KIND_AR[f.kind] || f.kind)}</td><td>${pill(f.ok, f.ok ? L('اتقرا', 'read') : L('مرفق', 'attachment'))}</td><td class="muted">${esc(f.why || '')}</td></tr>`).join('')}</tbody></table></div>
+      <div class="msg in">${L('بيدخل شغلانة من غير مهندس ومن غير اعتماد: رئيس القسم يوزعها ويراجعها، والتصميم لازم يعدّي فحص STAAD جوه البرنامج.', 'It comes in as a task with no engineer and no approval: the department head assigns and reviews it, and a design still has to pass the STAAD check inside.')}</div>`);
+    $('#je-no', m.el).onchange = async e => { const no = e.target.value.trim(); go.disabled = true; try { P.nos = no ? [no] : []; P.found = no ? await jeOrders([no]) : []; await show(); } catch (x) { err(errText(x)); } };
+    go.textContent = L('تمام، دخّله', 'Confirm and import'); $$('[name^=je-c-]', m.el).forEach(i => { i.onchange = ready; }); ready(); };
+  const take = async x => { P = x; await show(); };
+  $('#je-f', m.el).onchange = async e => { const fs = [...e.target.files], my = ++turn; P = o = was = null; go.disabled = true; if (!fs.length) return st(''); st(`<div class="loading">${L('بيقرا الملف…', 'Reading the file…')}</div>`);
+    try { const x = await jiFiles(fs); let mn = Object.keys(x.files).find(n => jiBase(n) === 'rafco_job.json'), man = mn ? jiJson(x.files[mn]) : null; if (mn && man?.schema !== JI_SCHEMA) throw new Error(L('ملف rafco_job.json مش مكتوب صح', 'rafco_job.json is not valid')); const no = jiS(jiObj(man?.job).no) || jiS(jiObj(man?.job).erp_no) || P0?.pcode || '';
+      const t = await jeTake({ ...x, mn, man: { ...(man || {}), kind: 'engineering', job: { ...jiObj(man?.job), ...(no ? {} : {}), ...(!jiS(jiObj(man?.job).no) && !jiS(jiObj(man?.job).erp_no) ? { erp_no: no } : {}) } } }); if (my !== turn) return;
+      if (P0?.pcode && t.found.length && !t.found.some(q => q.pcode === P0.pcode)) t.warn.unshift(L(`الملف مكتوب عليه ${t.found[0].pcode}، وانت فاتح ${P0.pcode}`, `The file says ${t.found[0].pcode}, but you opened ${P0.pcode}`)); await take(t); } catch (x) { if (my === turn) err(errText(x)); } };
+  go.onclick = () => { run(); };
+  async function run() {
+    if (busy || !P || go.disabled) return; busy = true; go.disabled = true; const say = t => { $('#je-miss', m.el).textContent = t; }, inp = $('#je-no', m.el); if (inp) inp.disabled = true;
+    try {
+      if (!was) { say(L('بيسجّل البيانات…', 'Saving…')); const p = { pcode: o.pcode, hash: P.hash, mode: o.project ? 'jobs' : 'files', files: P.slots.map(({ name, folder, kind, part }) => ({ name, folder, kind: o.project ? kind : folder, part })) };
+        if (o.project) for (const s of stages()) { const D = P[s], ph = phase(s), ex = {}; parts(s).forEach(x => { ex[x || 'design'] = jePlan(o, s, x, ph).rev; });
+          p[s] = { phase: ph, notes: D.notes, expect: ex, ...(s === 'design' ? { models: D.models.map(x => { const M = sqClone(x.M); if (M.fields && 'job' in M.fields) M.fields.job = o.pcode; return { building: x.building, inputs: stInputs(M) }; }) } : { parts: D.parts, items: D.items }) }; }
+        was = await jeRpc('import_eng_write', { p }); }
+      let left = null; try { await jeUpload(o.pcode, was, P, say); } catch (e) { left = e; }
+      m.close(); refreshInbox(); if (o.project) await openProject(o.pcode, P.design ? 'design' : 'detailing');
+      if (left) fail(new Error(L('البيانات دخلت، بس رفع الملفات ما كملش. اختار نفس الملف تاني وهيكمّل الباقي', 'The data is in, but the upload did not finish. Choose the same file again to continue') + ' (' + errText(left) + ')')); else toast(L('✔ دخل', '✔ Imported') + ' ' + o.pcode);
+    } catch (e) { busy = false; if (inp) inp.disabled = false; fail(e); ready(); say('✖ ' + L('ما دخلش حاجة: ', 'Nothing was imported: ') + errText(e)); }
+  }
+  if (P0 && !P0.pick) take(P0).catch(e => err(errText(e)));
+}
+
+// sends what is not up yet; each finished file is recorded at once, so the same file continues where it stopped
+async function jeUpload(pcode, rec, P, say) {
+  const todo = rec.files.map((f, i) => ({ f, i })).filter(x => !x.f.path); let k = 0;
+  for (const { f, i } of todo) { const s = P.slots.find(x => x.name === f.name && x.folder === f.folder); if (!s) continue; k++; say(`${L('بيرفع', 'Uploading')} ${k} / ${todo.length}: ${f.name}`); let path;
+    if (s.src) { const r = await fnFetch('a=copy&src=' + encodeURIComponent(s.src), { method: 'POST', headers: { 'x-pcode': pcode, 'x-folder': f.folder, 'x-job': f.job ? String(f.job) : '' } }), j = await r.json().catch(() => ({})); if (!r.ok || !j.path) throw new Error(f.name + ': ' + (j.error || 'Drive ' + r.status)); path = j.path; }
+    else { const parts = f.name.split('/'), nm = parts.slice(JI_DIR[parts[0].toLowerCase()] ? 1 : 0).join('/'), file = new File([P.files[s.key]], jiBase(f.name), { type: mimeOf(jiBase(f.name), '') || 'application/octet-stream' }); file._rel = f.folder === 'design' ? 'Outside/' + (parts.length > 1 ? parts[0] + '/' : '') + nm : nm;
+      path = (await attachFiles(pcode, f.folder, [file], f.job ? { job_id: f.job, kind: f.kind } : { kind: f.kind }))[0]; }
+    await jeRpc('import_eng_file', { p: { id: rec.id, i, path } }); f.path = path; }
+}
+
+{ const base = openProject; openProject = async function (code, ...a) { await base(code, ...a); const h = $('#page .page-head'); if (!h || !can.admin() || $('#je-btn')) return;
+    h.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="je-btn">📦 ${L('ديزاين / ديتيلنج جاهز', 'Ready design / detailing')}</button>`); $('#je-btn').onclick = () => jeImport({ pick: true, pcode: code }); }; }

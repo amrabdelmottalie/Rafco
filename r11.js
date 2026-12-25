@@ -39,6 +39,8 @@ const isAr = s => /[؀-ۿ]/.test(s);
 prToPo = async function (pr, lines, stock = {}) {
   await reloadSuppliers(); const lim = await poLimit();
   const svc = pr.category === 'subcontract';   // N8: subcontract — procurement may change the unit and the quantity
+  // a request written before the rectangular tube fix still holds the one-side weight: a new order takes the right one (price per ton uses it)
+  lines = lines.map(l => Calc.isOldTubeWeight(l, l.unit_wt) ? { ...l, unit_wt: Math.round(Calc.unitWeight(l, S.sections || {}) * 1000) / 1000 } : l);
   const D = lines.map(l => ({ l, qty: svc ? nz(l.ordered) : Math.max(0, nz(l.ordered) - nz(l.store_qty)), unit: l.unit || '', price: '', auto: true }));
   const PL = await fetchAll(() => S.sb.from('price_list').select('*')).catch(() => []), PT = [];   // round 10: price list + instalments
   const plPrice = (code, sid) => { const c = PL.filter(x => x.code === code); const r = c.find(x => sid && x.supplier_id === sid) || c.find(x => !x.supplier_id) || c.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0]; return r ? nz(r.price) : ''; };

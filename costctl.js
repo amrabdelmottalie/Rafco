@@ -130,9 +130,13 @@ async function ccActuals(code, budgetLines) {
   if (fromStock > 0.001) push('material', 'store', L(`صرف من المخزن زيادة عن مشتريات المشروع (${fmt(fromStock, 2)} t × ${money(stockRate)})`, `Issued from stock beyond the project's purchases (${fmt(fromStock, 2)} t × ${money(stockRate)})`), fromStock * stockRate, { w: fromStock, est: !priced.length });
   // 3) hours × rate
   const H = { fabrication: 0, erection: 0, design: 0 }, MD = { erection: 0 };
-  wh.forEach(w => { const c = ['fabrication'].includes(w.stage) ? 'fabrication' : ['installation'].includes(w.stage) ? 'erection' : 'design'; H[c] += nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
-    push(c, 'hours', `${w.person_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * rateOfUser(w.person_id), { date: w.work_date, h: nz(w.hours), group: 'hours' }); });
   const dueEmp = new Set(dues.flatMap(d => (d.lines || []).map(x => x.employee_id)));
+  const onPieces = {}; sw.forEach(w => { const k = w.employee_id + '|' + w.work_date; onPieces[k] = (onPieces[k] || 0) + nz(w.hours); });   // the foreman's day sheet counts only above the hours on the pieces
+  if (sw.length) wh.forEach(w => { if (w.src === 'crew') w.hours = Math.max(0, nz(w.hours) - (onPieces[w.employee_id + '|' + w.work_date] || 0)); });
+  wh.forEach(w => { const c = w.stage === 'fabrication' ? 'fabrication' : w.stage === 'installation' ? 'erection' : !w.stage || ['design', 'detailing', 'procurement'].includes(w.stage) ? 'design' : 'other';
+    if (c === 'erection' && w.src === 'crew' && dueEmp.has(w.employee_id)) return;   // paid by the day in "dues" below
+    H[c] = (H[c] || 0) + nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
+    push(c, 'hours', `${w.person_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * (rateOfUser(w.person_id) || rateOfEmp(w.employee_id)), { date: w.work_date, h: nz(w.hours), group: 'hours' }); });
   const logs = sw.length ? sw : wl;
   logs.forEach(w => { const c = w.dept === 'installation' ? 'erection' : 'fabrication'; H[c] += nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
     if (c === 'erection' && dueEmp.has(w.employee_id)) return; push(c, 'hours', `${w.person_name || w.employee_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * rateOfEmp(w.employee_id), { date: w.work_date || w.log_date, h: nz(w.hours), group: 'hours' }); });
@@ -178,6 +182,7 @@ async function ccProjectView(el, code) {
   const steelB = bud.filter(l => l.cat === 'material' && ccKindOfLabel(l.label)).reduce((a, l) => a + nz(l.weight_t), 0);
   const mdB = bud.filter(l => l.cat === 'erection').reduce((a, l) => a + nz(l.man_days), 0);
   const erProg = A.steel.designed ? A.steel.erected / A.steel.designed : 0;
+  const pre = nz((await S.sb.rpc('wh_before', { p_project: code })).data);   // hours before the contract: overhead, shown only (nothing before SQL 36)
   el.innerHTML = `
     <div class="page-head" style="margin:0 0 8px"><h3 style="margin:0">💹 ${L('التكلفة: البادجت قدام الفعلي', 'Cost: budget vs actual')}</h3><div class="grow"></div>
       ${ed ? `<button class="btn ghost sm" id="cc-seed">⟳ ${L('ابني البادجت من الاستيميشن', 'Build budget from estimate')}</button><button class="btn ghost sm" id="cc-add">+ ${L('سطر بادجت', 'Budget line')}</button>` : ''}
@@ -189,6 +194,7 @@ async function ccProjectView(el, code) {
       <div class="kpi"><div class="v num ${cls(tFull, tB)}">${money(tFull)}</div><div class="l">${L('التكلفة الكاملة (مع التوزيع)', 'Full cost (with allocations)')}</div></div>
       ${sell ? `<div class="kpi"><div class="v num ${sell - tFull < 0 ? 'neg' : ''}">${money(sell - tFull)}</div><div class="l">${L('الهامش الحالي', 'Current margin')} — ${fmt(pctOf(sell - tFull, sell), 1)}% ${L('من', 'of')} ${money(sell)}</div></div>` : ''}
     </div>
+    ${pre ? `<p class="muted" id="cc-pre">🕘 ${L('ساعات قبل العقد:', 'Hours before the contract:')} <b class="num">${fmt(pre, 1)}</b> — ${L('للعلم بس، محسوبة أوفر هيد ومش داخلة في تكلفة المشروع.', 'for information only: they are overhead, not in this project\'s cost.')}</p>` : ''}
     <div class="card"><table class="grid bud"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('البادجت', 'Budget')}</th><th>${L('الفعلي المباشر', 'Actual direct')}</th><th>${L('موزّع', 'Allocated')}</th><th>${L('الفرق', 'Variance')}</th><th>%</th><th></th></tr></thead><tbody>
       ${cats.map(c => { const b = sumB(c), a = sumA(c, false), x = sumA(c, true); if (!b && !a && !x) return ''; const t = a + x;
         return `<tr data-cc="${c}" style="cursor:pointer"><td><b>${esc(ccCat(c))}</b></td><td class="num">${money(b)}</td><td class="num">${money(a)}</td><td class="num">${x ? money(x) : ''}</td>

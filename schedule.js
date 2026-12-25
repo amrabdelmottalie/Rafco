@@ -30,7 +30,7 @@ async function pcActuals(code) {
   const [wh, wl, pos] = await Promise.all([fetchAll(() => S.sb.from('work_hours').select('*').eq('project_no', code)).catch(() => []), fetchAll(() => S.sb.from('work_logs').select('*').eq('project_no', code)).catch(() => []),
     fetchAll(() => S.sb.from('v_pos').select('*').eq('project_no', code).neq('status', 'cancelled')).catch(() => [])]);
   const A = {}; const add = (d, i, v, h = 0) => { const k = d + '|' + i; A[k] = A[k] || { v: 0, h: 0 }; A[k].v += v; A[k].h += h; };
-  wh.forEach(w => add(w.stage, 'labour', nz(w.hours) * rateOfUser(w.person_id), nz(w.hours)));
+  wh.forEach(w => add(w.stage, 'labour', nz(w.hours) * (rateOfUser(w.person_id) || rateOfEmp(w.employee_id)), nz(w.hours)));
   wl.forEach(w => { if (!nz(w.hours)) return; const it = w.dept === 'fabrication' ? (FAB_STAGE_ITEM[w.stage] || 'fabrication') : 'labour'; add(w.dept, it, nz(w.hours) * rateOfEmp(w.employee_id), nz(w.hours)); });
   pos.forEach(p => { if (p.category === 'consumables') add(p.pr_no && /inst/i.test(p.notes || '') ? 'installation' : 'fabrication', 'consumables', nz(p.subtotal)); else add('procurement', 'material', nz(p.subtotal)); });
   return A;

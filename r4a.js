@@ -92,7 +92,8 @@ PAGES.ceo_revert = { t: 'تراجع وتعديل (CEO)', ico: '⟲', r: () => pa
 FOLDER_AR.rfq = L('ملفات العميل', 'Client files');
 if (PAGES.estim) PAGES.estim.t = 'الاستيميشن';
 Object.assign(EN, { 'الاستيميشن': 'Estimation', 'ملفات العميل': 'Client files' });
-const driveUrl = path => String(path).startsWith('gdrive:') ? `https://drive.google.com/file/d/${encodeURIComponent(path.slice(7))}/view` : null;
+// /preview = Drive's plain page of the one file
+const driveUrl = path => String(path).startsWith('gdrive:') ? `https://drive.google.com/file/d/${encodeURIComponent(path.slice(7))}/preview` : null;
 filesPanel = async function (el, pcode, { folder = 'rfq', canUpload = true, only = null } = {}) {
   let fs = await listFiles(pcode); if (only) fs = fs.filter(f => only.includes(f.folder));
   const up = canUpload ? Object.entries(FOLDER_AR).filter(([k]) => k !== 'rfq' || can.sales()) : [];

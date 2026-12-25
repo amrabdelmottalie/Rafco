@@ -429,5 +429,7 @@ async function qcfPick(r, o = {}) {
 // "Send to client" attaches the chosen set (pre-ticked); the other estimation files are offered unticked
 { const base = composeToClient; composeToClient = async function (o = {}) {
     if (o.dept === 'commercial' && /^RAFCO Quotation /.test(o.subject || '') && !o.fileChoices) { try { const r = (S.curRfq?.pcode === o.pno ? S.curRfq : null) || (await S.sb.from('rfqs').select('id,pcode').eq('pcode', o.pno).maybeSingle()).data;
-        if (r) { const d = await qcfDoc(r), all = await qcfAll(r), saved = d?.data?._client_files; if (all.length) o = { ...o, fileChoices: all.map(f => ({ name: f.name, path: f.path, size: f.size, on: saved ? saved.includes(f.path) : QCF_CLIENT.test(f.name) })) }; } } catch (e) { console.warn('qcf', e); } }
+        if (r) { const d = await qcfDoc(r), all = await qcfAll(r), saved = d?.data?._client_files; if (all.length) o = { ...o, fileChoices: all.map(f => ({ name: f.name, path: f.path, size: f.size, on: saved ? saved.includes(f.path) : QCF_CLIENT.test(f.name) })) };
+          const qp = await qpChoices(r.id);   // the quality papers that are ready for this order (qa_before_contract.js)
+          if (qp.length) { const c = [...(o.fileChoices || []), ...qp], sent = o.onSent; o = { ...o, fileChoices: c, onSent: async x => { if (sent) await sent(x); await qpSent(c); } }; } } } catch (e) { console.warn('qcf', e); } }
     return base(o); }; }
