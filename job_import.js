@@ -141,6 +141,7 @@ async function jiRead(list) {
   const { data: dv, error } = await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle(); if (error) throw error; const defaults = dv?.value || {};
   let man = null, mn = names.find(n => jiBase(n) === 'rafco_job.json');
   if (mn) { man = jiJson(files[mn]); if (!man || man.schema !== JI_SCHEMA) throw new Error(L(`ملف rafco_job.json مش مكتوب صح (لازم schema يكون ${JI_SCHEMA})`, `rafco_job.json is not valid (its schema must be ${JI_SCHEMA})`)); }
+  { const cur = jiS(jiObj(man?.quotation).currency).toUpperCase(); if (cur && cur !== 'SAR') throw new Error(L(`أسعار الملف بالـ ${cur}، والبرنامج بيشتغل بالريال بس. حوّلها لريال، واكتب السعر الأصلي وسعر التحويل في الملاحظات`, `The prices are in ${cur}; the program works in SAR only. Convert them, and write the original price and the rate in the notes`)); }
   const M = jiObj(man), J = jiObj(M.job), C = jiObj(M.client), Q = jiObj(M.quotation), state = {}, warn = [], blds = [], say = (n, ok, why) => { state[n] = [ok, why]; };
   const root = mn ? mn.slice(0, -'rafco_job.json'.length) : '', find = n => { const k = root + jiS(n).replace(/^\.?\//, ''); return files[k] ? k : null; };
   // 1) the buildings the manifest names, 2) whatever else is recognised in the files
@@ -160,20 +161,31 @@ async function jiRead(list) {
   if (W) say(W.n, 1, L('بياناته وأسعاره دخلت الكوتيشن، والملف نفسه مرفق', 'Its data and prices fill the quotation; the file itself is attached'));
   const why = n => /\.pdf$/i.test(n) ? L('مرفق بس: الـ PDF بيتقري بالعين، مفيهوش بيانات تتعدل', 'attachment only: a PDF has no data that can be edited') : /\.(std|anl)$/i.test(n) ? L('مرفق: ملف STAAD بيتعمل من جديد من موديل المبنى جوه البرنامج', 'attached: inside the program the STAAD file is made again from the building’s model')
     : /\.(dxf|dwg)$/i.test(n) ? L('مرفق: الرسمة بتتعمل من جديد بعد التصميم جوه البرنامج', 'attached: the drawing is made again after the design inside the program') : L('مرفق', 'attached');
-  const out = names.filter(n => n !== mn).map(n => ({ name: root && n.startsWith(root) ? n.slice(root.length) : n, key: n, size: files[n].length, ok: !!state[n]?.[0], why: state[n]?.[1] || why(n) })).map(f => ({ ...f, folder: jiFolder(f.name) }));
+  // files: [{ path, for: 'internal' | 'client' }]: an internal file never lands beside the client's quotation
+  const marks = {}; for (const x of jiArr(M.files).map(jiObj)) if (jiS(x.path) && x.for === 'internal') { const k = jiS(x.path).replace(/^\.?\//, ''); marks[k.toLowerCase()] = jiFolder(k) === 'quotation' ? { folder: 'estimation', internal: true } : { internal: true }; }
+  const out = names.filter(n => n !== mn).map(n => ({ name: root && n.startsWith(root) ? n.slice(root.length) : n, key: n, size: files[n].length, ok: !!state[n]?.[0], why: state[n]?.[1] || why(n) })).map(f => ({ ...f, folder: jiFolder(f.name), ...jiObj(marks[f.name.toLowerCase()]) }));
   const D = { ...(W?.D || {}) }, qk = [...Object.keys(QT_DEF), 'attn', 'date', 'project_title', 'location', 'ref']; for (const k of qk) if (jiS(Q[k])) D[k] = jiS(Q[k]); if (jiList(Q.notes).length) D.notes = jiList(Q.notes); if (jiList(Q.payment).length) D.payment = jiList(Q.payment);
   if (jiArr(Q.items).length) { D.items = jiArr(Q.items).map(jiObj).map(i => { const qty = jiNum(i.qty) ?? 1, a = jiNum(i.amount), u = jiNum(i.unit_price); return { desc: jiS(i.desc || i.description), unit: jiS(i.unit) || 'No.', qty, unit_price: u ?? (qty ? (a || 0) / qty : 0), amount: a ?? sqR2(qty * (u || 0)) }; }).filter(i => i.desc); }
   if (jiArr(Q.buildings).length) D.buildings = jiArr(Q.buildings).map(jiObj);
   if (/^\d{4}-\d\d-\d\d$/.test(D.date || '')) D.date = dotDate(D.date);
-  const h = blds.find(b => b.est)?.est.head || {}, est = blds.reduce((a, b) => a + (b.est?.results.total || 0), 0), qt = D.items ? hal(D.items.reduce((a, i) => a + nz(i.amount), 0)) : null;
+  const opts = jiArr(Q.options).map(jiObj).filter(o => jiS(o.title)).map(o => `Option: ${jiS(o.title)}${jiNum(o.amount) == null ? '' : ` = SAR ${n2(jiNum(o.amount))} excluding VAT`}${jiS(o.text) ? ` (${jiS(o.text)})` : ''}`);
+  const h = blds.find(b => b.est)?.est.head || {}, est = blds.reduce((a, b) => a + (b.est?.results.total || 0), 0), agreed = jiNum(Q.agreed_total);
+  if (agreed > 0 && D.items) { const sum = hal(D.items.reduce((a, i) => a + nz(i.amount), 0)); if (!jiClose(sum, agreed, 0.05)) warn.push(L(`مجموع بنود الكوتيشن (${n2(sum)}) غير السعر المتفق عليه (${n2(agreed)}). البنود هي اللي هتدخل`, `The quotation's lines add up to ${n2(sum)}, not the agreed price ${n2(agreed)}. The lines come in`)); }
+  const qt = D.items ? hal(D.items.reduce((a, i) => a + nz(i.amount), 0)) : agreed > 0 && est ? agreed : null;
   if (W?.total != null && D.items && !jiArr(Q.items).length && !jiClose(qt, W.total, 0.05)) warn.push(L(`مجموع بنود الكوتيشن (${n2(qt)}) مش هو الإجمالي المكتوب فيها (${n2(W.total)})`, `The quotation's lines add up to ${n2(qt)}, but it says ${n2(W.total)}`));
   if (qt != null && est && !jiClose(qt, est, 1)) warn.push(L(`الكوتيشن (${n2(qt)}) غير الاستيميشن (${n2(est)}) بفرق ${n2(qt - est)}. الاتنين هيدخلوا زي ما هما`, `The quotation (${n2(qt)}) differs from the estimate (${n2(est)}) by ${n2(qt - est)}. Both come in as they are`));
   if (!blds.some(b => b.est) && !D.items) warn.push(L('مفيش أسعار مقروءة في الملف: الأوردر هيتفتح بالمرفقات، والتسعير يتعمل من جوه البرنامج', 'No readable prices: the order opens with the attachments and is priced inside the program'));
   if (!blds.some(b => b.model)) warn.push(L('مفيش مدخلات RAFCO-Frame في الملف (job.json): التصميم مش هيبقى قابل للتعديل لحد ما يتعمل من جوه البرنامج', 'No RAFCO-Frame inputs in the file (job.json): the design cannot be edited until it is made inside the program'));
-  return { hash, files, list: out, blds, D, est, total: qt ?? (est || null), warn, charter: jiObj(M.charter), history: jiArr(M.history).map(x => (typeof x === 'string' ? x : [x?.date, x?.by, x?.text].map(jiS).filter(Boolean).join(' — '))).filter(Boolean).slice(0, 50), open: jiList(M.open_points),
-    job: { no: jiS(J.no) || jiS(D.ref) || h.no || '', rev: jiNum(J.rev) ?? W?.rev ?? h.rev ?? 0, date: /^\d{4}-\d\d-\d\d$/.test(jiS(J.date)) ? jiS(J.date) : '', project: jiS(J.project_name) || jiS(D.project_title) || h.project || '', location: jiS(J.location) || jiS(D.location) || h.location || '', end_user: jiS(J.end_user), engineer: jiS(J.engineer), due: /^\d{4}-\d\d-\d\d$/.test(jiS(J.due_date)) ? jiS(J.due_date) : '', notes: jiS(J.notes) },
+  const DS = jiObj(M.design), by = { 'rafco-frame': 'RAFCO-Frame', staad: 'STAAD', script: L('سكريبت حساب', 'a calculation script'), hand: L('حساب يدوي', 'hand calculation'), none: L('مفيش تصميم، أوزان تقديرية', 'no design, estimated weights') }[jiS(DS.by).toLowerCase()] || jiS(DS.by);
+  const told = [...(by ? [L(`التصميم بره: ${by}`, `Design outside: ${by}`) + (typeof DS.staad_run === 'boolean' ? DS.staad_run ? L('، واتشغل على STAAD', ', run in STAAD') : L('، وما اتشغلش على STAAD', ', not run in STAAD') : '')] : []), ...jiArr(M.revisions).map(jiObj).map(x => [x.rev == null ? '' : 'Rev' + revS(jiNum(x.rev) || 0), jiS(x.date), jiS(x.status)].filter(Boolean).join(' — ')).filter(Boolean)];
+  const links = jiArr(M.links).map(jiObj).filter(x => /^https:\/\/[^\s]+$/.test(jiS(x.url))).map(x => `${jiS(x.title) || L('لينك', 'Link')}: ${jiS(x.url)}`), assumed = jiList(M.assumed).map(t => L('افتراض محتاج تأكيد العميل', 'Assumed, the client must confirm') + ': ' + t);
+  return { hash, files, list: out, opts, agreed: !D.items && agreed > 0 && est ? agreed : null, gap: !!(agreed > 0 && D.items && !jiClose(qt, agreed, 0.05)), blds, D, est, total: qt ?? (est || null), warn, charter: jiObj(M.charter), history: jiArr(M.history).map(x => (typeof x === 'string' ? x : [x?.date, x?.by, x?.text].map(jiS).filter(Boolean).join(' — '))).filter(Boolean).concat(told).slice(0, 50), open: [...jiList(M.open_points), ...assumed], links,
+    job: { no: jiS(J.no) || jiS(D.ref) || h.no || '', rev: jiNum(J.rev) ?? W?.rev ?? h.rev ?? 0, date: /^\d{4}-\d\d-\d\d$/.test(jiS(J.date)) ? jiS(J.date) : '', project: jiS(J.project_name) || jiS(D.project_title) || h.project || '', location: jiS(J.location) || jiS(D.location) || h.location || '', end_user: jiS(J.end_user), engineer: jiS(J.engineer), due: /^\d{4}-\d\d-\d\d$/.test(jiS(J.due_date)) ? jiS(J.due_date) : '', notes: jiS(J.notes), erp_no: /^P\d{4,}/.test(jiS(J.erp_no)) ? jiS(J.erp_no) : '' },
     client: { ...Object.fromEntries(['name_ar', 'vat_no', 'cr_no', 'contact_person', 'phone', 'email', 'city'].map(k => [k, jiS(C[k])]).filter(x => x[1])), name: jiS(C.name) || jiS(D.client) || h.client || '' } };
 }
+
+// 09.58.1226 and 09.058.1226 are the same job
+const jiNos = no => { const m = /^(\d{1,2})\.(\d{1,4})((?:\.\d+)?)$/.exec(no); if (!m) return [no]; const a = String(+m[1]), b = String(+m[2]); return [...new Set([no, ...[a, a.padStart(2, '0')].flatMap(x => [b, b.padStart(2, '0'), b.padStart(3, '0')].map(y => `${x}.${y}${m[3]}`))])]; };
 
 // ---------------------------------------------------------------- the client ----------------------------------------------------------------
 const jiName = s => jiS(s).toLowerCase().normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640\u0300-\u036f]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}]+/gu, ' ')
@@ -215,12 +227,14 @@ function jiQuote(P, r, client, blds, ests, rev) {
   D.ref = P.fresh ? r.pcode : W.ref || P.outNo || D.ref;   // a number that belongs to another order is not printed
   if (W.items) D.items = sqClone(W.items);
   else for (const k of ['roof', 'wall']) { const i = D.items.find(x => x._k === k), t = ests.reduce((x, e) => x + nz(e.results?.[k]?.total), 0); if (i && t && i.qty) { i.amount = t; i.unit_price = t / i.qty; } }   // whole m2 in the text, the given price in the amount
+  if (P.agreed && !W.items) { const p = D.items.filter(i => nz(i.amount)), sum = p.reduce((a, i) => a + nz(i.amount), 0); let left = hal(P.agreed); p.forEach((i, k) => { i.amount = k === p.length - 1 ? hal(left) : hal(i.amount * P.agreed / sum); left -= i.amount; i.unit_price = i.qty ? i.amount / i.qty : i.amount; }); }   // the agreed price, shared over the lines
+  if (P.opts?.length) D.notes = [...(D.notes || []), ...P.opts];
   if (W.buildings) W.buildings.forEach((q, i) => { let b = D.buildings.find(x => x.name === q.name) || (W.buildings.length === D.buildings.length ? D.buildings[i] : null); if (!b) { b = { ...QT_BLD, name: q.name, width: '', length: '', eave_height: '', width_module: '', bay_spacing: '' }; D.buildings.push(b); }
     for (const [k, v] of Object.entries(q)) if (k !== 'name' && jiS(v) && (k in QT_BLD || ['width', 'length', 'eave_height', 'width_module', 'bay_spacing'].includes(k))) b[k] = jiS(v); });
   else if (P.word && !blds.some(b => b.length)) D.buildings = [];
   return D;
 }
-const jiRec = P => ({ v: 1, hash: P.hash, no: P.outNo, at: new Date().toISOString(), by: myName(), files: P.list.map(f => ({ name: f.name, folder: f.folder, size: f.size, ok: f.ok, why: f.why, path: null })) });
+const jiRec = P => ({ v: 1, hash: P.hash, no: P.outNo, at: new Date().toISOString(), by: myName(), files: P.list.map(f => ({ ...(f.internal ? { internal: true } : {}), name: f.name, folder: f.folder, size: f.size, ok: f.ok, why: f.why, path: null })) });
 
 // sends what is not up yet; each finished file is recorded at once, so choosing the same file again continues
 async function jiUpload(r, store, P, say) {
@@ -229,8 +243,8 @@ async function jiUpload(r, store, P, say) {
     const file = new File([P.files[src.key]], f.name.split('/').slice(JI_DIR[f.name.split('/')[0].toLowerCase()] ? 1 : 0).join(' - '), { type: mimeOf(jiBase(f.name), '') || 'application/octet-stream' });
     f.path = (await attachFiles(r.pcode, f.folder, [file], { kind: f.folder === 'rfq' ? 'client' : 'imported' }))[0]; await store.save(); }
 }
-const jiStore = (r, doc) => (doc ? { rec: doc.data._imp, save: async () => { const { error } = await S.sb.from('quote_docs').update({ data: doc.data }).eq('id', doc.id); if (error) throw error; } }
-  : { rec: r.charter._imp, save: async () => { const { error } = await S.sb.from('rfqs').update({ charter: r.charter }).eq('id', r.id); if (error) throw error; } });
+function jiStore(r, doc) { return doc ? { rec: doc.data._imp, save: async () => { const { error } = await S.sb.from('quote_docs').update({ data: doc.data }).eq('id', doc.id); if (error) throw error; } }
+  : { rec: r.charter._imp, save: async () => { const { error } = await S.sb.from('rfqs').update({ charter: r.charter }).eq('id', r.id); if (error) throw error; } }; }
 
 // writes everything as drafts; on failure takes back what it opened. target: null = new order, or the order that gets a new revision
 async function jiWrite(P, target, say) {
@@ -244,12 +258,14 @@ async function jiWrite(P, target, say) {
       cl = P.clientId === 'new' ? await add('clients', { ...P.client, name: P.client.name.trim(), ...(P.client.contact_person || !P.D.attn ? {} : { contact_person: P.D.attn }) }) : (S.clients || []).find(c => String(c.id) === String(P.clientId)); if (!cl) throw new Error(L('اختار العميل', 'Choose the client'));
       const C = jiCharter(P), J = P.job; const hasQ = P.blds.some(b => b.est) || P.D.items; if (!hasQ) C._imp = jiRec(P);
       r = await add('rfqs', { ...(J.no ? { job_no: J.no } : {}), ...(P.pcode ? { pcode: P.pcode } : {}), client_id: cl.id, project_name: J.project, location: J.location, received_date: J.date || today(), due_date: J.due || null, engineer: J.engineer || null, end_user: J.end_user || null, charter: C,
-        scope: [C.wp.steel && 'Steel Skeleton', C.wp.roof && 'Roof cladding', C.wp.wall && 'Wall cladding'].filter(Boolean).join(' + '), source: 'Outside quotation', notes: [J.notes, P.open.length && L('نقط مفتوحة', 'Open points') + ':\n- ' + P.open.join('\n- ')].filter(Boolean).join('\n\n') || null, status: 'estimating' });
+        scope: [C.wp.steel && 'Steel Skeleton', C.wp.roof && 'Roof cladding', C.wp.wall && 'Wall cladding'].filter(Boolean).join(' + '), source: 'Outside quotation', notes: [J.notes, P.open.length && L('نقط مفتوحة', 'Open points') + ':\n- ' + P.open.join('\n- '), P.links?.length && P.links.join('\n')].filter(Boolean).join('\n\n') || null, status: 'estimating' });
       if (!r.pcode) r = { ...r, ...(await chk(S.sb.from('rfqs').select('*').eq('id', r.id).single())) };
     }
     const ebs = [], ests = [];
     for (const [i, b] of P.blds.entries()) {
       const c = jiCharter(P).buildings[i], eb = { rfq_id: r.id, name: b.name, sort: i, width: mmToM(c.width), length: mmToM(c.length), eave_height: mmToM(c.eave_height), spans: c.width_module, bay_spacing: c.bay_spacing, roof_slope: c.roof_slope, frame_type: c.main_frames, end_walls: c.wall_cladding, side_walls: c.wall_cladding };
+      { const g = jiObj(b.given), B = jiObj(g.design_basis), put = (k, v) => { if (jiS(v)) eb[k] = jiS(v); }; for (const k of ['dead_load', 'live_load', 'collateral', 'wind_speed']) put(k, B[k]); put('crane', g.crane);
+        put('notes', [jiS(g.notes), ['code', 'exposure', 'seismic', 'snow', 'mezzanine_load'].filter(k => jiS(B[k])).map(k => `${k.replace('_', ' ')}: ${jiS(B[k])}`).join(', ')].filter(Boolean).join('\n')); }
       ebs.push(target ? eb : await add('est_buildings', eb));
       if (!b.est && !b.model) continue; const I = jiInputs(P, b, r, cl.name), e = { rfq_id: r.id, building: b.name, inputs: I, results: Est.create(b.est ? I : { ...P.defaults, ...I }).results() };
       if (target) { if (b.est) ests.push(e); } else { const row = await add('estimations', e); if (b.est) ests.push(row); }
@@ -277,17 +293,18 @@ function jiImport() {
   let P = null, target = null, resume = null, clash = null, busy = false, turn = 0;
   const m = modal({ wide: true, title: '📦 ' + L('استورد تسعيرة جاهزة', 'Import a ready quotation'), foot: `<button class="btn green" id="ji-go" disabled>${L('تمام، اعمل الأوردر', 'Confirm and create the order')}</button><span class="muted" id="ji-miss"></span>`,
     body: `<p>${L('اختار الملف المجمّع (ZIP)، أو اختار ملفات التسعيرة كلها مع بعض: شيت الاستيميشن، الكوتيشن Word، وملف job.json بتاع RAFCO-Frame. مفيش حاجة هتتسجل قبل ما تراجع وتأكد.', 'Choose the one file (ZIP), or all the files of the quotation together: the estimate workbook, the Word quotation and RAFCO-Frame’s job.json. Nothing is saved before you review and confirm.')}</p><input type="file" id="ji-f" multiple><div id="ji-st" style="margin-top:12px"></div>` });
+  if (can.admin()) { const a = document.createElement('span'); a.className = 'link'; a.id = 'ji-key'; a.textContent = '🔑 ' + L('مفتاح الإدخال من الشات', 'Key for importing from the chat'); a.onclick = jiKey; m.el.querySelector('#ji-st').before(a); }
   const st = h => { $('#ji-st', m.el).innerHTML = h; }, go = $('#ji-go', m.el), v = id => ($('#' + id, m.el)?.value || '').trim(), err = t => st(`<div class="msg err" id="ji-err">✖ ${esc(t)}</div>`);
-  const look = async no => { for (const c of ['job_no', 'pcode']) { const { data, error } = await S.sb.from('rfqs').select('*').eq(c, no); if (error) throw error; if (data[0]) return data[0]; } const { data, error } = await S.sb.from('projects').select('project_no,name').eq('project_no', no).maybeSingle(); if (error) throw error; return data ? { project: true, pcode: data.project_no, project_name: data.name } : null; };
+  const look = async no => { for (const [c, v] of [['job_no', jiNos(no)], ['pcode', [no, P?.job.erp_no].filter(Boolean)]]) { const { data, error } = await S.sb.from('rfqs').select('*').in(c, v); if (error) throw error; if (data[0]) return data.find(x => x[c] === no) || data[0]; } const { data, error } = await S.sb.from('projects').select('project_no,name').eq('project_no', no).maybeSingle(); if (error) throw error; return data ? { project: true, pcode: data.project_no, project_name: data.name } : null; };
   const miss = () => { const o = []; if (!P) return ['']; if (!v('ji-proj') && !target) o.push(L('اسم المشروع', 'project name')); if (!v('ji-loc') && !target) o.push(L('الموقع', 'location')); if (!target && !v('ji-cl')) o.push(L('العميل', 'client')); if (!target && v('ji-cl') === 'new' && !v('ji-cn')) o.push(L('اسم العميل الجديد', 'new client’s name')); if (clash && !$('[name=ji-c]:checked', m.el)) o.push(L('هنعمل إيه في الرقم المكرر', 'what to do about the number')); return o; };
   const ready = () => { const o = miss(); go.disabled = busy || !P || !!o.length; $('#ji-miss', m.el).textContent = P && o.length ? L('ناقص: ', 'Missing: ') + o.join('، ') : ''; };
   const number = async () => {   // the number line under the field, and the choice when it is taken
-    const my = ++turn, no = v('ji-no').replace(/["\\,()]/g, ''), box = $('#ji-nb', m.el); clash = target = null; go.disabled = true; box.innerHTML = `<div class="loading">…</div>`; const x = no ? await look(no) : null; if (my !== turn || !P) return;
+    const my = ++turn, no = v('ji-no').replace(/["\\,()]/g, ''), box = $('#ji-nb', m.el); clash = target = null; go.disabled = true; box.innerHTML = `<div class="loading">…</div>`; const x = no || P.job.erp_no ? await look(no) : null; if (my !== turn || !P) return;
     P.job.no = P.outNo = no; P.fresh = false; P.pcode = /^P\d{4,}$/.test(no) && !x ? no : null; $('#ji-new', m.el).style.display = '';
     if (!x) box.innerHTML = `<div class="muted">${no ? P.pcode ? L(`الأوردر هياخد نفس الرقم ${no}`, `The order takes the same number, ${no}`) : L(`الرقم ${esc(no)} فاضي وهيتسجل على الأوردر، والبرنامج هيديله كمان رقم P من عنده`, `${esc(no)} is free and is kept on the order; the program also gives its own P number`) : L('من غير رقم خارجي: البرنامج هيدي رقم من عنده', 'No outside number: the program gives its own')}</div>`;
     else { clash = x; const add = !x.project && !['won', 'lost', 'cancelled'].includes(x.status); let rv = P.rev0;
       if (add) { const { data, error } = await S.sb.from('quote_docs').select('rev').eq('rfq_id', x.id); if (error) throw error; if (my !== turn) return; const used = data.map(d => Number(d.rev)); if (used.includes(rv)) rv = Math.max(...used) + 1; }
-      box.innerHTML = `<div class="msg wait" id="ji-clash">⚠ ${L(`الرقم ${esc(no)} مستخدم قبل كده: ${esc(x.pcode)} — ${esc(x.project_name || '')}. مش هنكتب فوقه. اختار:`, `${esc(no)} is already used: ${esc(x.pcode)} — ${esc(x.project_name || '')}. It is not overwritten. Choose:`)}
+      box.innerHTML = `<div class="msg wait" id="ji-clash">⚠ ${L(`الرقم ${esc(no || x.pcode)} مستخدم قبل كده: ${esc(x.pcode)}${x.job_no && x.job_no !== no && x.job_no !== x.pcode ? ' (' + esc(x.job_no) + ')' : ''} — ${esc(x.project_name || '')}. مش هنكتب فوقه. اختار:`, `${esc(no || x.pcode)} is already used: ${esc(x.pcode)}${x.job_no && x.job_no !== no && x.job_no !== x.pcode ? ' (' + esc(x.job_no) + ')' : ''} — ${esc(x.project_name || '')}. It is not overwritten. Choose:`)}
         <label class="chk" style="display:block"><input type="radio" name="ji-c" value="new"> ${L('ده شغل تاني: افتح أوردر جديد برقم جديد من البرنامج', 'Another job: open a new order with a new number from the program')}</label>
         ${add && P.total != null ? `<label class="chk" style="display:block"><input type="radio" name="ji-c" value="rev"> ${L(`نفس الشغل: ضيف الكوتيشن كريفيجن Rev${revS(rv)} على ${esc(x.pcode)} (الاستيميشن والتصميم اللي هناك ما بيتغيروش، والملفات بتتحفظ مرفقات)`, `The same job: add the quotation as Rev${revS(rv)} on ${esc(x.pcode)} (its estimate and design stay as they are; the files are attached)`)}</label>` : ''}</div>`;
       $$('[name=ji-c]', box).forEach(i => i.onchange = () => { target = i.value === 'rev' ? x : null; P.job.no = ''; P.fresh = !target; P.job.rev = target ? rv : P.rev0; $('#ji-new', m.el).style.display = target ? 'none' : ''; go.textContent = target ? L('تمام، ضيف الريفيجن', 'Confirm and add the revision') : L('تمام، اعمل الأوردر', 'Confirm and create the order'); ready(); }); }
@@ -335,6 +352,18 @@ function jiImport() {
       if (left) fail(new Error(L('البيانات دخلت، بس رفع الملفات ما كملش. اختار نفس الملف تاني وهيكمّل الباقي', 'The data is in, but the upload did not finish. Choose the same file again to continue') + ' (' + errText(left) + ')')); else toast(L(`✔ الأوردر جاهز: ${x.r.pcode}`, `✔ The order is ready: ${x.r.pcode}`));
     } catch (e) { busy = false; $('#ji-f', m.el).disabled = false; say(''); fail(e); ready(); $('#ji-miss', m.el).textContent = '✖ ' + (/متسجل قبل كده|already registered|ما عرفناش نشيلها|could not be taken back/.test(errText(e)) ? '' : L('ما دخلش حاجة: ', 'Nothing was imported: ')) + errText(e); }
   }
+}
+
+// the key that lets Claude put a file sent in the chat into the program (33_import_from_chat.sql). Shown once; the server keeps only its fingerprint
+async function jiKey() {
+  const rpc = f => S.sb.rpc(f).then(({ data, error }) => { if (error) throw error; return data; }); let i; try { i = await rpc('import_key_info'); } catch (e) { return fail(e); }
+  const m = modal({ title: '🔑 ' + L('مفتاح الإدخال من الشات', 'Key for importing from the chat'), body: `<p>${L('بيخلي Claude يدخل التسعيرة اللي بتبعتها في الشات من غير ما تفتح البرنامج. بيفتح أوردر ومسودات بس، وما يقدرش يعتمد أو يمسح أو يغيّر حاجة موجودة.', 'It lets Claude enter a quotation you send in the chat without opening the program. It opens an order and drafts only; it cannot approve, delete or change anything that exists.')}</p>
+      <p id="jk-i">${i ? L(`فيه مفتاح شغال من ${esc(String(i.made_at).slice(0, 10))}، ودخّل ${i.uses} مرة${i.last_used ? '، آخرها ' + esc(String(i.last_used).slice(0, 10)) : ''}.`, `A key is on since ${esc(String(i.made_at).slice(0, 10))}; used ${i.uses} times.`) : L('مفيش مفتاح شغال.', 'No key is on.')}</p><div id="jk-k"></div>`,
+    foot: `<button class="btn green" id="jk-new">${i ? L('اعمل مفتاح جديد (القديم يقف)', 'Make a new key (the old one stops)') : L('اعمل مفتاح', 'Make a key')}</button>${i ? `<button class="btn red" id="jk-off">${L('اقفل المفتاح', 'Switch it off')}</button>` : ''}` });
+  $('#jk-new', m.el).onclick = async () => { try { const k = await rpc('import_key_new'); $('#jk-i', m.el).textContent = ''; $('#jk-new', m.el).remove(); $('#jk-off', m.el)?.remove();
+    $('#jk-k', m.el).innerHTML = `<div class="msg wait">${L('انسخه دلوقتي: مش هيظهر تاني. حطه في إعدادات بيئة Claude بس، وماتبعتوش في أي شات.', 'Copy it now: it is not shown again. Put it only in the Claude environment settings, never in a chat.')}</div><input class="ltr" id="jk-v" readonly style="width:100%" value="${esc(k)}"><button class="btn" id="jk-c" style="margin-top:8px">${L('نسخ', 'Copy')}</button>`;
+    $('#jk-c', m.el).onclick = async () => { const f = $('#jk-v', m.el); f.select(); try { await navigator.clipboard.writeText(f.value); } catch (e) { document.execCommand('copy'); } toast(L('اتنسخ', 'Copied')); }; } catch (e) { fail(e); } };
+  if (i) $('#jk-off', m.el).onclick = async () => { try { await rpc('import_key_off'); m.close(); toast(L('المفتاح اتقفل', 'The key is off')); } catch (e) { fail(e); } };
 }
 
 // ---------------------------------------------------------------- where it shows ----------------------------------------------------------------
