@@ -41,6 +41,11 @@ async function ccProjectRates(code) {
 }
 
 // ---------- budget from the estimate ----------
+// the erection plan has its own table (project_plans), so that Sales employees, who read projects, don't read rents and man-days
+async function ccPlanOf(code) {
+  const { data } = await S.sb.from('project_plans').select('plan').eq('project_no', code).maybeSingle().then(r => r, () => ({ data: null }));
+  return data?.plan || (S.projects || []).find(p => p.project_no === code)?.install_plan || [];
+}
 async function ccEstimateBudget(code) {
   const pj = (S.projects || []).find(p => p.project_no === code); if (!pj?.rfq_id) throw new Error(L('المشروع مش مربوط بعرض سعر / استيميشن', 'The project is not linked to an estimate'));
   const ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', pj.rfq_id).order('id'));
@@ -63,7 +68,7 @@ async function ccEstimateBudget(code) {
     if (c.overhead) add({ cat: 'overhead', label: L('مصروفات غير مباشرة (نسبة الاستيميشن)', 'Overheads (estimate %)'), amount: c.overhead, est_id: e.id });
   }
   { const e = use[0];
-    const plan = (pj.install_plan && pj.install_plan.length) ? pj.install_plan : oldPlans;   // 2.16: the erection plan lives in Cost Control (per project)
+    const own = await ccPlanOf(code), plan = own.length ? own : oldPlans;   // 2.16: the erection plan lives in Cost Control (per project)
     const labour = plan.filter(p => p.kind === 'labour'), equip = plan.filter(p => p.kind === 'equip');
     if (labour.length) { const md = labour.reduce((a, p) => a + nz(p.man_days), 0); labour.forEach(p => add({ cat: 'erection', label: p.item || L('تركيب', 'Erection'), man_days: nz(p.man_days), amount: md ? erectTot * nz(p.man_days) / md : 0, est_id: null })); }
     else if (erectTot) add({ cat: 'erection', label: L('تركيب', 'Erection'), amount: erectTot, est_id: null });
@@ -231,7 +236,7 @@ async function ccProjectView(el, code) {
   on('cc-add', () => ccEditLine(code, null, () => ccProjectView(el, code)));
   // 2.16: the erection plan (man-days per item, equipment days + monthly rent) is set here per project, not in the estimate
   on('cc-iplan', async () => { const pj = (S.projects || []).find(p => p.project_no === code) || {};
-    let plan = pj.install_plan; if (!plan || !plan.length) { const ests = pj.rfq_id ? await fetchAll(() => S.sb.from('estimations').select('install_plan,status').eq('rfq_id', pj.rfq_id)).catch(() => []) : []; plan = ests.flatMap(e => e.install_plan || []); }
+    let plan = await ccPlanOf(code); if (!plan.length) { const ests = pj.rfq_id ? await fetchAll(() => S.sb.from('estimations').select('install_plan,status').eq('rfq_id', pj.rfq_id)).catch(() => []) : []; plan = ests.flatMap(e => e.install_plan || []); }
     const m = modal({ wide: true, title: `🏗️ ${L('خطة التركيب', 'Erection plan')} — ${code} — ${pname(code)}`, body: '<div id="ip-b"></div>' });
     instPlanTab($('#ip-b', m.el), { install_plan: plan }, true, async clean => { const r = await S.sb.from('projects').update({ install_plan: clean }).eq('project_no', code); if (!r.error) { pj.install_plan = clean;
       if (await confirmBox(L('تحدّث سطور التركيب والمعدات في البادجت من الخطة دي؟', 'Update the erection and equipment budget lines from this plan?'))) { try { await ccSeedBudget(code); } catch (e) { fail(e); } } m.close(); ccProjectView(el, code); } return r; }); });
