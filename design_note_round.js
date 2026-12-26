@@ -13,7 +13,9 @@ let NR_AUTO = 0, NR_ASK = null;                                           // the
 const NR_FIELD = { purlin_sp: L('المسافة بين المدادات', 'Purlin spacing'), girt_sp: L('المسافة بين الجيرتات', 'Girt spacing') }, NR_RANGE = [.3, 3], NR_PICS = 6, NR_MB = 10;
 const NR_PLACE = { conn: L('وصلة', 'Connection'), draw: L('لوحة رسم', 'Drawing') };
 const nrFieldTxt = c => `${esc(NR_FIELD[c.field] || c.field)}: <bdi dir="ltr">${esc(c.value)} m</bdi>`;
-const nrTakes = st => { const a = (st?.accepts || []).map(x => x?.changes?.check); return a.length && a.every(Array.isArray) ? Object.keys(ST3_CH).filter(t => t !== 'lighter' && a.every(x => x.includes(t))) : []; };
+// "unbraced" only from stations after 0.9.1: they give such a result a blocking code of its own. Up to 0.9.1 STAAD only assumes the bracing, and the building could be closed on bracing that RAFCO-Frame's model does not have
+const nrBrace = v => { const m = String(v ?? '').match(/^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/), n = m && m.slice(1).map(Number); return !!n && (n[0] - 0 || n[1] - 9 || n[2] - 1) > 0; };
+const nrTakes = st => { const a = (st?.accepts || []).map(x => x?.changes?.check); return a.length && a.every(Array.isArray) ? Object.keys(ST3_CH).filter(t => t !== 'lighter' && a.every(x => x.includes(t)) && (t !== 'unbraced' || ((st.versions || []).length > 0 && st.versions.every(nrBrace)))) : []; };
 const nrWho = (n, takes) => (n.kind === 'change' && n.change?.type === 'frame_field' ? 'frame' : n.kind === 'change' && takes.includes(n.change?.type) ? 'staad' : 'hand');
 
 // ---------- reading ----------
