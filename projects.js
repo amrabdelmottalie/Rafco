@@ -34,6 +34,8 @@ async function editCharter(r) {
   const add = !!r._add;   // somebody outside Sales who may add an order (person_options.js): the server saves it, and it is closed once Estimation takes it
   if (add) { S.page = 'add_order'; buildNav(); }
   const ed = add ? isNew || ['new', 'est_rejected'].includes(r.status) : can.sales();
+  if (!add && ed) await reloadClients().catch(fail);   // a client added or given since sign-in shows without signing in again
+  const ownOnly = ed && ownProfile()?.pos === 'employee' && ownProfile()?.role === 'sales' && !fullSys();   // the server gives a Sales employee their own clients only
   const chk = (grp, k, l) => `<label class="chk"><input type="checkbox" data-c="${grp}.${k}" ${C[grp]?.[k] ? 'checked' : ''} ${ed ? '' : 'disabled'}> ${esc(l)}</label>`;
   function draw() {
     $('#page').innerHTML = `<div class="page-head"><span class="link" id="ch-back">→ ${isNew ? L('الأوردرات', 'Orders') : esc(r.pcode)}</span>
@@ -46,7 +48,7 @@ async function editCharter(r) {
         <div class="field"><label>Date</label><input type="date" id="q-rec" value="${esc(r.received_date || today())}"></div>
         <div class="field span2"><label>Project Name *</label><input id="q-proj" value="${esc(r.project_name || '')}"></div>
         <div class="field"><label>Project Location *</label><input id="q-loc" value="${esc(r.location || '')}"></div>
-        <div class="field span2"><label>The Client *</label><div style="display:flex;gap:6px"><select id="q-client" style="flex:1">${clientOptions(r.client_id)}</select>${ed ? `<button class="btn ghost sm" type="button" id="q-newc">+</button>` : ''}</div></div>
+        <div class="field span2"><label>The Client *</label><div style="display:flex;gap:6px"><select id="q-client" style="flex:1">${clientOptions(r.client_id)}</select>${ed ? `<button class="btn ghost sm" type="button" id="q-newc">+</button>` : ''}</div>${ownOnly ? `<div class="muted" style="font-size:12px">${L('بيظهرلك عملاءك بس. لو العميل مش هنا ضيفه من +، ولو متسجل مع زميل ليك ارجع للـ CEO عشان يفتحهولك.', 'Only your own clients show. If the client is not here, add it with +. If a colleague has it, ask the CEO to open it for you.')}</div>` : ''}</div>
         <div class="field"><label>End User</label><input id="q-eu" value="${esc(r.end_user || '')}"></div>
         <div class="field"><label>Sales Engineer</label><input id="q-eng" value="${esc(r.engineer || (add ? '' : S.profile.full_name) || '')}"></div>
         <div class="field"><label>Quotation due date</label><input type="date" id="q-due" value="${esc(r.due_date || '')}"></div>
