@@ -105,8 +105,8 @@ function aiModelSvg(b) {
 // one line per building with what was read, for the answer under "draw the model"
 function aiModelText(m) {
   const one = b => [`${b.building || L('المبنى', 'Building')}: ${b.span} × ${b.length} ${L('م', 'm')}`, `${L('ارتفاع', 'eave')} ${b.eave} ${L('م', 'm')}`, `${L('الباكيات', 'bays')} ${b.bays}`, `${L('الميل', 'slope')} ${b.slope}`, b.int_cols ? `${L('أعمدة داخلية عند', 'interior columns at')} ${b.int_cols} ${L('م', 'm')}` : '', Number(b.cr_count) > 0 ? `${L('أوناش', 'cranes')} ${b.cr_count}` : ''].filter(Boolean).join(L('، ', ', '));
-  const u = m.uncertain || [];
-  return `🧊 ${L('الموديل اللي قريته:', 'The model I read:')}\n${(m.buildings || []).map(b => '• ' + one(b)).join('\n')}${u.length ? `\n\n⚠ ${L('راجع القيم دي قبل ما تعتمد عليه:', 'Check these values before you use it:')}\n${u.map(x => '• ' + x).join('\n')}` : ''}${(m.notes || []).length ? `\n\n${m.notes.join('\n')}` : ''}`;
+  const u = m.uncertain || [], f = m.fields || {}, loads = [['DL', 'DL'], ['COLL', L('إضافي', 'collateral')], ['LR', L('حي', 'live')], ['V', L('رياح م/ث', 'wind m/s')], ['exposure', 'exposure']].filter(([k]) => f[k]).map(([k, t]) => `${t} ${f[k]}`).join(L('، ', ', '));
+  return `🧊 ${L('الموديل اللي قريته:', 'The model I read:')}\n${(m.buildings || []).map(b => '• ' + one(b)).join('\n')}${loads ? `\n${L('الأحمال من الملفات:', 'Loads from the files:')} ${loads}` : ''}${u.length ? `\n\n⚠ ${L('راجع القيم دي قبل ما تعتمد عليه:', 'Check these values before you use it:')}\n${u.map(x => '• ' + x).join('\n')}` : ''}${(m.notes || []).length ? `\n\n${m.notes.join('\n')}` : ''}`;
 }
 async function aiSend() {
   const t = $('#ac-in').value.trim() || (AI.files.some(f => !f.sent) ? L('متطلبات العميل', 'Client requirements') : ''); if (!t || AI.busy) return;

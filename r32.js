@@ -47,7 +47,10 @@ const RF_AI_RULES = `RULES FOR THE BUILDING DATA (RAFCO-Frame):
 - block = "Yes" with block_h in metres when the drawings show a block / masonry wall under the cladding, else "No".
 - Files arrive as PDF, pictures and text. For an AutoCAD drawing you get the list of its texts and dimensions with coordinates, taken from the drawing itself, and pictures of its views: take the numbers from the list, and use the pictures to see what each one belongs to. "[typed by hand; the drawn length is N]" means the number and the drawing disagree: put both in "uncertain". Excel cells come as "A5=value".
 - Never invent a dimension. When the span, the length or the eave height of the building is in no file and in no message of the user, do not make a model: answer {"found": false, "notes": "<what is missing, as short questions in Arabic>"}. Any other value that no file and no message of the user gives: put a usual value so that the model opens, and name it in "uncertain" as "ASSUMED: <item> = <value>, not in the files".
-- Every number needs its source (file and page, view or cell); anything assumed goes to "uncertain".`;
+- Every number needs its source (file and page, view or cell); anything assumed goes to "uncertain".
+- Also give, next to "buildings", the design loads the files state: "fields": {"DL":, "COLL":, "LR":, "LR_purlin":, "V":, "exposure":"B|C|D", "enclosure":"Enclosed|Partially enclosed|Open"}. Loads in kN/m2, V = basic wind speed in m/s (km/h divided by 3.6). Leave out what no file states. When two sheets give different values, take the heavier one and write both, with their sheets, in "uncertain".
+- "ewc" and "braced_bays" of each building: take them from the plan (bay 1 is between the first two frames).
+- When the files show several separate buildings: model each TYPE once, name it in "building" as the files do, and write in "notes" how many of each there are and that they are separate buildings shown side by side.`;
 // interior columns: positions in metres, never a count or grid numbers (same rule as the engine 1.0.5)
 function rfAiColCheck(b) {
   const s = String(b.int_cols ?? '').replace(/[،;]/g, ',').trim(), W = Number(b.span); if (!s || /^(none|no|-)$/i.test(s)) { b.int_cols = ''; return ''; }
@@ -63,7 +66,7 @@ function rfAiCheck(m) {
   const num = v => Number.isFinite(Number(v)) && Number(v) > 0;
   for (let i = 0; i < m.buildings.length; i++) { const b = m.buildings[i] || {}, w = `building ${i + 1}`;
     for (const k of ['span', 'length', 'eave']) if (!num(b[k])) return `${w}: "${k}" must be a number > 0`;
-    const by = String(b.bays ?? '').trim(); if (!(/^\d+$/.test(by) && Number(by) >= 1) && !/^\s*\d+\s*@\s*[\d.]+/.test(by)) return `${w}: "bays" must be a whole number >= 1 or a text like "10@7.5, 6"`;
+    const by = String(b.bays ?? '').trim(); if (!(/^\d+$/.test(by) ? Number(by) >= 1 : /[@,+]/.test(by) && rfBays(by).length)) return `${w}: "bays" must be a whole number >= 1 or a text like "7.85, 13@7.7, 7.85"`;
     const sl = String(b.slope ?? '').trim(); if (!/^1\s*:\s*[\d.]+$/.test(sl) && !(Number(sl) > 0 && Number(sl) < 1)) return `${w}: "slope" must be like "1:10" or a number between 0 and 1`;
     const ic = rfAiColCheck(b); if (ic) return `${w}: ${ic}`;
     if (b.cr_count != null && b.cr_count !== '' && !(Number.isInteger(Number(b.cr_count)) && Number(b.cr_count) >= 0 && Number(b.cr_count) <= 3)) return `${w}: "cr_count" must be 0 to 3`;
@@ -75,7 +78,16 @@ function rfAiTidy(m) {   // numbered building names when they repeat; lists ever
   out.sources = Array.isArray(m.sources) ? m.sources : m.sources && typeof m.sources === 'object' ? Object.entries(m.sources).map(([item, v]) => typeof v === 'object' ? { item, ...v } : { item, value: '', from: String(v) }) : [];
   const names = out.buildings.map(b => String(b.building || '').trim());
   if (out.buildings.length > 1 && (new Set(names).size < names.length || names.some(n => !n))) out.buildings.forEach((b, i) => { b.building = `B${String(i + 1).padStart(2, '0')}`; });
+  out.fields = rfAiLoads(out.fields);
   out.buildings.forEach(b => { if (b.cr_count != null && b.cr_count !== '') b.cr_count = String(b.cr_count); if (Number(b.cr_count) > 0 && !b.crane) b.crane = 'Yes'; rfAiClad(b); });
+  return out;
+}
+// the design loads of the client's files, only the boxes RAFCO-Frame has; a wind speed in km/h is turned into m/s
+function rfAiLoads(f) {
+  const out = {}; if (!f || typeof f !== 'object') return out;
+  for (const k of ['DL', 'COLL', 'LR', 'LR_purlin', 'V']) { const n = parseFloat(f[k]); if (n > 0) out[k] = String(k === 'V' && n >= 90 ? Math.round(n / 3.6 * 10) / 10 : n); }
+  const x = String(f.exposure || '').trim().toUpperCase(); if (/^[BCD]$/.test(x)) out.exposure = x;
+  const e = String(f.enclosure || ''); if (/^part/i.test(e)) out.enclosure = 'Partially enclosed'; else if (/^enclos/i.test(e)) out.enclosure = 'Enclosed'; else if (/^open/i.test(e)) out.enclosure = 'Open';
   return out;
 }
 // 2.37 (N107): the cladding as RAFCO-Frame writes it ("sandwich panel 50 mm") + the panel fields (core, skins …),
