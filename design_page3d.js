@@ -24,7 +24,7 @@ async function p3Box(dd, row) {
     ${url ? `<div class="msg ok" id="p3-link"><a class="link ltr" href="${esc(url)}" target="_blank" rel="noopener" style="word-break:break-all">${esc(url)}</a> <button class="btn ghost sm" id="p3-copy">${L('انسخ اللينك', 'Copy the link')}</button>${s.link.stale ? `<div>⚠ ${L('الصفحة دي من تصميم أقدم من الحالي.', 'This page shows an earlier design than the present one.')}</div>` : ''}</div>` : ''}
     ${open ? `<div class="msg wait">⏳ ${job.status === 'running' ? L('الصفحة بتتعمل…', 'The page is being made…') : pdFresh(s.pc_seen) ? L('في الطابور.', 'Waiting in the queue.') : L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ.', 'The drawing PC is off or not connected. The order is kept.')}</div>` : ''}
     ${job?.status === 'error' ? `<div class="msg err">${esc(P3_ERR[job.error_code] || job.error || job.error_code || '')}</div>` : ''}
-    ${s.approved && !s.ready ? `<div class="msg wait" id="p3-wait">${L('مستني تركيب نسخة برنامج الرسم اللي بتعمل الصفحة على الجهاز.', 'Waiting for the drawing program version that makes the page to be installed on the PC.')}</div>` : ''}
+    ${s.approved && !s.ready ? `<div class="msg wait" id="p3-wait">${L('مستني تجهيز جهاز الرسم لصفحة 3D.', 'Waiting for the drawing PC to be set up for the 3D page.')}</div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
       ${can ? `<button class="btn ${url ? 'ghost sm' : ''}" id="p3-go">🌐 ${url ? L('حدّث الصفحة', 'Update the page') : L('اعمل صفحة 3D', 'Make the 3D page')}</button>` : ''}
       ${open ? `<button class="btn ghost sm" id="p3-x">✕ ${L('إلغاء', 'Cancel')}</button>` : ''}</div>`;
