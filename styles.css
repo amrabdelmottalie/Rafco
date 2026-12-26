@@ -962,3 +962,10 @@ tr.att-abs td{opacity:.6}
 .ac-pics figure:hover { border-color: #7c3aed; }
 .ac-pics figcaption { font-size: 12px; font-weight: 700; color: #1f3160; display: flex; justify-content: space-between; }
 .ac-pics svg { width: 100%; height: auto; display: block; }
+
+/* the geometry card in Design: dimensions are typed there only, so RAFCO-Frame's own boxes for them are not shown */
+#ge-box.ge-on .ef[data-k="span"], #ge-box.ge-on .ef[data-k="length"], #ge-box.ge-on .ef[data-k="eave"], #ge-box.ge-on .ef[data-k="slope"] { display: none !important; }
+.ge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-top: 8px; }
+.ge-h { margin: 14px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--navy2); font-size: 13.5px; }
+#ge-box > .panels { margin-top: 8px; }
+#rf-blds > .rf-bld { margin-top: 12px; }

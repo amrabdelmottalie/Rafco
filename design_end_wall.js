@@ -6,7 +6,7 @@ const EW_SAY = { carry: L('شايلة الرافتر (بوست آند بيم)', 
 const ewFields = root => $$('#rf-form [data-rf="endwall"], #rf-form [data-rfb="endwall"]', root);
 /** the recorded answer, when it is still what the form says for every building; otherwise null */
 const ewAnswer = (ctx, root) => { const a = ctx.est().inputs?._rframe?.end_wall; if (!a || !EW_SAY[a.answer]) return null; const f = root ? ewFields(root) : []; return f.every(i => EW_KIND(i.value) === a.answer) ? a : null; };
-const EW_ASK = L('جاوب الأول على سؤال أعمدة الحائط النهائي اللي فوق: شايلة الرافتر، ولا للرياح بس؟', 'First answer the question about the end wall columns above: do they carry the rafter, or only the wind?');
+const EW_ASK = L('جاوب الأول على سؤال أعمدة الحائط النهائي: شايلة الرافتر، ولا للرياح بس؟', 'First answer the question about the end wall columns: do they carry the rafter, or only the wind?');
 function ewSet(root, ctx, v) {
   const f = ewFields(root); if (!f.length) return toast(L('خانة نوع الإند وول مش موجودة في الفورم. اتأكد إن محرك RAFCO-Frame متصل.', 'The end wall type is not on the form. Make sure RAFCO-Frame’s engine is connected.'), true);
   for (const i of f) if (EW_KIND(i.value) !== v) { i.value = v === 'carry' ? 'Post and beam' : 'Rigid frame'; i.dispatchEvent(new Event('change', { bubbles: true })); }
