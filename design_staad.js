@@ -511,8 +511,9 @@ async function pageStaadDesign(job, modelId, start) {
   $('#sd-back').onclick = () => leave(() => go('design_work'));
   $$('[data-sdm]').forEach(b => b.onclick = () => leave(() => pageStaadDesign(job, Number(b.dataset.sdm))));
   if (ed) $('#sd-new').onclick = () => leave(() => stNewBuilding(job, models));
-  if (!cur) return;
+  if (!cur) { const { data: r } = await S.sb.from('rfqs').select('id,project_name,client_name,client_id').eq('pcode', job.project_no).limit(1).maybeSingle(); if ($('#sd-b')) aiDesignOpen(job, r && { ...r, pcode: job.project_no }); return; }
   ctx = await stCtx(job, cur, (t, bad) => { const x = $('#sd-save'); if (x) { x.textContent = t; x.className = bad ? 'neg' : 'muted'; } });
+  if ($('#sd-b')) aiDesignOpen(job, ctx.r);
   const el = $('#sd-b'); if (el) { await stBack(ctx); await rfTab(el, ctx); }
   if (start === 'files') $('#rf-aim', el)?.click();
 }
