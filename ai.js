@@ -45,7 +45,7 @@ function aiDraw() {
   $('#ac-fl').style.display = c ? '' : 'none'; $('#ac-files').checked = !AI.filesOff;
   const B = $('#ac-body');
   B.innerHTML = (AI.msgs.length ? '' : `<div class="ac-m a">${L('أهلاً 👋 أنا RAFCO AI (السيلزمان). افتح أي أوردر واسأل، وأنا هرجع لملفاته لوحدي: "ادرس المشروع"، "سعّر المباني"، "إيه الناقص في الـ Charter؟"، أو اسألني أي حاجة عن الشغل.', 'Hi 👋 I am RAFCO AI (Salesman). Open an order and ask, I use its files by myself: "study the project", "price the buildings", "what is missing in the charter?" — or ask anything.')}</div>`) +
-    AI.msgs.map((m, i) => `<div class="ac-m ${m.role === 'user' ? 'u' : m.err ? 'e' : 'a'}">${esc(m.content)}${m.proposal ? `<div style="margin-top:8px"><button class="btn green sm" data-ap="${i}">${L('طبّق الاقتراح على الاستيميشن', 'Apply to the estimation')}</button> <span class="muted">${(m.proposal.buildings || []).length} ${L('مبنى', 'buildings')}</span></div>` : ''}${m.model ? `${(m.model.model?.buildings || []).slice(0, 4).map(aiModelSvg).join('')}<div style="margin-top:8px"><button class="btn green sm" data-md="${i}">🧊 ${L('افتح الموديل 3D', 'Open the 3D model')}</button></div>` : ''}${aiFilesHtml(m.files)}</div>`).join('') +
+    AI.msgs.map((m, i) => `<div class="ac-m ${m.role === 'user' ? 'u' : m.err ? 'e' : 'a'}">${esc(m.content)}${m.proposal ? `<div style="margin-top:8px"><button class="btn green sm" data-ap="${i}">${L('طبّق الاقتراح على الاستيميشن', 'Apply to the estimation')}</button> <span class="muted">${(m.proposal.buildings || []).length} ${L('مبنى', 'buildings')}</span></div>` : ''}${m.model ? `${(m.model.model?.buildings || []).slice(0, 4).map((b, i) => aiModelSvg(b, (m.model.model.openings || []).filter(o => parseInt(o.wall, 10) === i))).join('')}<div style="margin-top:8px"><button class="btn green sm" data-md="${i}">🧊 ${L('افتح الموديل 3D', 'Open the 3D model')}</button></div>` : ''}${aiFilesHtml(m.files)}</div>`).join('') +
     (AI.busy ? `<div class="ac-m a" id="ac-step">… ${esc(AI.step || L('RAFCO AI بيفكر', 'RAFCO AI is thinking'))}</div>` : '');
   $$('[data-ap]', B).forEach(b => b.onclick = () => {
     const m = AI.msgs[Number(b.dataset.ap)]; if (!c) return;
@@ -88,7 +88,7 @@ function aiChips() {
 const aiMarkSent = (fs, fl) => fs.forEach(f => { f.sent = true; f.bad = !!fl?.skipped?.some(x => x.name === f.name); });
 const aiStep = t => { AI.step = t; const e = $('#ac-step'); if (e) e.textContent = `… ${t}`; };
 // a line picture of a building from the model's own numbers: it shows also on a phone or a PC without RAFCO-Frame's engine
-function aiModelSvg(b) {
+function aiModelSvg(b, ops = []) {
   const W = Number(b.span), L0 = Number(b.length), H = Number(b.eave); if (!(W > 0 && L0 > 0 && H > 0)) return '';
   const t = String(b.bays ?? '').trim(), sl = String(b.slope ?? ''), k = /:/.test(sl) ? 1 / Number(sl.split(':')[1]) : Number(sl) || 0;
   let ys = [0]; if (/^\d+$/.test(t)) ys = Array.from({ length: Math.min(60, Number(t)) + 1 }, (_, i) => i * L0 / Math.min(60, Number(t)));
@@ -98,15 +98,23 @@ function aiModelSvg(b) {
   const ln = (a, c, cls = '') => [P(...a), P(...c), cls], ls = [];
   for (const y of ys) { const e = y === ys[0] || y === ys[ys.length - 1] ? 'e' : ''; const r = single ? [0, W] : [0, W / 2, W]; ls.push(ln([0, y, 0], [0, y, H], e), ln([W, y, 0], [W, y, top(W)], e)); for (let i = 1; i < r.length; i++) ls.push(ln([r[i - 1], y, top(r[i - 1])], [r[i], y, top(r[i])], e)); cols.forEach(x => ls.push(ln([x, y, 0], [x, y, top(x)], 'c'))); }
   const Y = ys[ys.length - 1]; for (const [x, z] of [[0, 0], [W, 0], [0, H], [W, top(W)], ...(single ? [] : [[W / 2, top(W / 2)]])]) ls.push(ln([x, 0, z], [x, Y, z], z ? '' : 'g')); ls.push(ln([0, 0, 0], [W, 0, 0], 'g'), ln([0, Y, 0], [W, Y, 0], 'g'));
+  for (const o of ops) { const m = String(o.wall || '').match(/([SE])([12])$/); if (!m) continue; const q = (d, z) => m[1] === 'S' ? [m[2] === '1' ? 0 : W, o.u + d, z] : [o.u + d, m[2] === '1' ? 0 : Y, z], z0 = Number(o.sill) || 0, c = [q(0, z0), q(0, z0 + Number(o.h)), q(o.w, z0 + Number(o.h)), q(o.w, z0)]; c.forEach((a, i) => ls.push(ln(a, c[(i + 1) % 4], o.type === 'win' ? 'w' : 'd'))); }
   const pt = ls.flatMap(l => [l[0], l[1]]), x0 = Math.min(...pt.map(p => p[0])), x1 = Math.max(...pt.map(p => p[0])), y0 = Math.min(...pt.map(p => p[1])), y1 = Math.max(...pt.map(p => p[1])), s = Math.min(290 / (x1 - x0), 170 / (y1 - y0)), X = p => (20 + (p[0] - x0) * s).toFixed(1), Q = p => (16 + (p[1] - y0) * s).toFixed(1);
-  const C = { '': '#8a99b8', e: '#1f3160', c: '#c8102e', g: '#c9d1df' }, tx = (p, v, dx, dy) => `<text x="${(+X(p) + dx).toFixed(1)}" y="${(+Q(p) + dy).toFixed(1)}" font-size="11" fill="#1f3160" text-anchor="middle">${v}</text>`;
+  const C = { '': '#8a99b8', e: '#1f3160', c: '#c8102e', g: '#c9d1df', d: '#e07b00', w: '#0a9bd6' }, tx = (p, v, dx, dy) => `<text x="${(+X(p) + dx).toFixed(1)}" y="${(+Q(p) + dy).toFixed(1)}" font-size="11" fill="#1f3160" text-anchor="middle">${v}</text>`;
   return `<svg class="ac-svg" direction="ltr" viewBox="0 0 ${Math.ceil(40 + (x1 - x0) * s)} ${Math.ceil(40 + (y1 - y0) * s)}">${ls.map(([a, c, cl]) => `<line x1="${X(a)}" y1="${Q(a)}" x2="${X(c)}" y2="${Q(c)}" stroke="${C[cl]}" stroke-width="${cl === 'e' ? 1.8 : 1}"/>`).join('')}${tx(P(W / 2, 0, 0), `${W} m`, -14, 14)}${tx(P(W, Y / 2, 0), `${L0} m`, 12, 16)}${tx(P(0, 0, H / 2), `${H}`, -9, 4)}</svg>`;
+}
+// "15 rolling doors 4 × 4 m on side wall 1", counted per building, wall, kind and size
+function aiOpeningsText(m) {
+  const T = { door: L('باب', 'door'), rollup: L('باب رول', 'rolling door'), win: L('شباك', 'window'), open: L('فتحة', 'open bay') }, W = { S1: L('الجانبي A', 'side wall A'), S2: L('الجانبي التاني', 'other side wall'), E1: L('النهائي عند 1', 'end wall at 1'), E2: L('النهائي التاني', 'other end wall') }, by = new Map();
+  for (const o of m.openings || []) { const [i, w] = String(o.wall).split(':'), k = `${i}|${w}|${o.type}`; if (!by.has(k)) by.set(k, []); by.get(k).push(o); }
+  const range = v => { const a = Math.min(...v), b = Math.max(...v); return a === b ? `${a}` : `${a}-${b}`; };
+  return [...by].map(([k, l]) => { const [i, w, t] = k.split('|'); return `• ${m.buildings?.[i]?.building || L('المبنى', 'Building')}, ${W[w]}: ${l.length} ${T[t] || t} ${range(l.map(o => o.w))} × ${range(l.map(o => o.h))} ${L('م', 'm')}`; }).join('\n');
 }
 // one line per building with what was read, for the answer under "draw the model"
 function aiModelText(m) {
   const one = b => [`${b.building || L('المبنى', 'Building')}: ${b.span} × ${b.length} ${L('م', 'm')}`, `${L('ارتفاع', 'eave')} ${b.eave} ${L('م', 'm')}`, `${L('الباكيات', 'bays')} ${b.bays}`, `${L('الميل', 'slope')} ${b.slope}`, b.int_cols ? `${L('أعمدة داخلية عند', 'interior columns at')} ${b.int_cols} ${L('م', 'm')}` : '', Number(b.cr_count) > 0 ? `${L('أوناش', 'cranes')} ${b.cr_count}` : ''].filter(Boolean).join(L('، ', ', '));
-  const u = m.uncertain || [];
-  return `🧊 ${L('الموديل اللي قريته:', 'The model I read:')}\n${(m.buildings || []).map(b => '• ' + one(b)).join('\n')}${u.length ? `\n\n⚠ ${L('راجع القيم دي قبل ما تعتمد عليه:', 'Check these values before you use it:')}\n${u.map(x => '• ' + x).join('\n')}` : ''}${(m.notes || []).length ? `\n\n${m.notes.join('\n')}` : ''}`;
+  const u = m.uncertain || [], f = m.fields || {}, loads = [['DL', 'DL'], ['COLL', L('إضافي', 'collateral')], ['LR', L('حي', 'live')], ['V', L('رياح م/ث', 'wind m/s')], ['exposure', 'exposure']].filter(([k]) => f[k]).map(([k, t]) => `${t} ${f[k]}`).join(L('، ', ', '));
+  return `🧊 ${L('الموديل اللي قريته:', 'The model I read:')}\n${(m.buildings || []).map(b => '• ' + one(b)).join('\n')}${loads ? `\n${L('الأحمال من الملفات:', 'Loads from the files:')} ${loads}` : ''}${(m.openings || []).length ? `\n\n${L('الفتحات:', 'Openings:')}\n${aiOpeningsText(m)}` : `\n${L('مفيش فتحات اتقرت من الملفات.', 'No openings were read from the files.')}`}${u.length ? `\n\n⚠ ${L('راجع القيم دي قبل ما تعتمد عليه:', 'Check these values before you use it:')}\n${u.map(x => '• ' + x).join('\n')}` : ''}${(m.notes || []).length ? `\n\n${m.notes.join('\n')}` : ''}`;
 }
 async function aiSend() {
   const t = $('#ac-in').value.trim() || (AI.files.some(f => !f.sent) ? L('متطلبات العميل', 'Client requirements') : ''); if (!t || AI.busy) return;

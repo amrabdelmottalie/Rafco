@@ -47,7 +47,11 @@ const RF_AI_RULES = `RULES FOR THE BUILDING DATA (RAFCO-Frame):
 - block = "Yes" with block_h in metres when the drawings show a block / masonry wall under the cladding, else "No".
 - Files arrive as PDF, pictures and text. For an AutoCAD drawing you get the list of its texts and dimensions with coordinates, taken from the drawing itself, and pictures of its views: take the numbers from the list, and use the pictures to see what each one belongs to. "[typed by hand; the drawn length is N]" means the number and the drawing disagree: put both in "uncertain". Excel cells come as "A5=value".
 - Never invent a dimension. When the span, the length or the eave height of the building is in no file and in no message of the user, do not make a model: answer {"found": false, "notes": "<what is missing, as short questions in Arabic>"}. Any other value that no file and no message of the user gives: put a usual value so that the model opens, and name it in "uncertain" as "ASSUMED: <item> = <value>, not in the files".
-- Every number needs its source (file and page, view or cell); anything assumed goes to "uncertain".`;
+- Every number needs its source (file and page, view or cell); anything assumed goes to "uncertain".
+- Also give, next to "buildings", the design loads the files state: "fields": {"DL":, "COLL":, "LR":, "LR_purlin":, "V":, "exposure":"B|C|D", "enclosure":"Enclosed|Partially enclosed|Open"}. Loads in kN/m2, V = basic wind speed in m/s (km/h divided by 3.6). Leave out what no file states. When two sheets give different values, take the heavier one and write both, with their sheets, in "uncertain".
+- "openings": every door, rolling door, window and open bay in the OUTER walls of the buildings (not in inside partitions), from the client's drawings, architectural plans and elevations too. Each: {"wall":"0:S1","type":"door|rollup|win|open","u":,"w":,"h":,"sill":,"n":,"step":}. "wall" = building number counted from 0, then S1 (side wall of grid A), S2 (the other side wall), E1 (end wall of grid 1) or E2. "u" = metres to the near edge of the first one, from grid 1 on side walls and from S1 on end walls; "w","h","sill" in metres; equal openings at equal spacing are ONE entry with "n" and "step". In a CAD file count them from the "DOOR, WINDOW AND COLUMN SYMBOLS" list and place them against the column positions. A height that is nowhere drawn: door 2.1, rolling door 4, window 1.2 with sill 1.0, and name it in "uncertain". When the walls are by others (block wall), still give the openings and ask in "uncertain" whether their steel frames are ours.
+- "ewc" and "braced_bays" of each building: take them from the plan (bay 1 is between the first two frames).
+- When the files show several separate buildings: model each TYPE once, name it in "building" as the files do, and write in "notes" how many of each there are and that they are separate buildings shown side by side.`;
 // interior columns: positions in metres, never a count or grid numbers (same rule as the engine 1.0.5)
 function rfAiColCheck(b) {
   const s = String(b.int_cols ?? '').replace(/[،;]/g, ',').trim(), W = Number(b.span); if (!s || /^(none|no|-)$/i.test(s)) { b.int_cols = ''; return ''; }
@@ -63,7 +67,7 @@ function rfAiCheck(m) {
   const num = v => Number.isFinite(Number(v)) && Number(v) > 0;
   for (let i = 0; i < m.buildings.length; i++) { const b = m.buildings[i] || {}, w = `building ${i + 1}`;
     for (const k of ['span', 'length', 'eave']) if (!num(b[k])) return `${w}: "${k}" must be a number > 0`;
-    const by = String(b.bays ?? '').trim(); if (!(/^\d+$/.test(by) && Number(by) >= 1) && !/^\s*\d+\s*@\s*[\d.]+/.test(by)) return `${w}: "bays" must be a whole number >= 1 or a text like "10@7.5, 6"`;
+    const by = String(b.bays ?? '').trim(); if (!(/^\d+$/.test(by) ? Number(by) >= 1 : /[@,+]/.test(by) && rfBays(by).length)) return `${w}: "bays" must be a whole number >= 1 or a text like "7.85, 13@7.7, 7.85"`;
     const sl = String(b.slope ?? '').trim(); if (!/^1\s*:\s*[\d.]+$/.test(sl) && !(Number(sl) > 0 && Number(sl) < 1)) return `${w}: "slope" must be like "1:10" or a number between 0 and 1`;
     const ic = rfAiColCheck(b); if (ic) return `${w}: ${ic}`;
     if (b.cr_count != null && b.cr_count !== '' && !(Number.isInteger(Number(b.cr_count)) && Number(b.cr_count) >= 0 && Number(b.cr_count) <= 3)) return `${w}: "cr_count" must be 0 to 3`;
@@ -71,12 +75,36 @@ function rfAiCheck(m) {
   return '';
 }
 function rfAiTidy(m) {   // numbered building names when they repeat; lists everywhere
-  const out = { ...m, buildings: m.buildings.map(b => ({ ...b })), openings: Array.isArray(m.openings) ? m.openings : [], uncertain: [].concat(m.uncertain || []), notes: [].concat(m.notes || []) };
+  const out = { ...m, buildings: m.buildings.map(b => ({ ...b })), openings: [], uncertain: [].concat(m.uncertain || []), notes: [].concat(m.notes || []) };
   out.sources = Array.isArray(m.sources) ? m.sources : m.sources && typeof m.sources === 'object' ? Object.entries(m.sources).map(([item, v]) => typeof v === 'object' ? { item, ...v } : { item, value: '', from: String(v) }) : [];
   const names = out.buildings.map(b => String(b.building || '').trim());
   if (out.buildings.length > 1 && (new Set(names).size < names.length || names.some(n => !n))) out.buildings.forEach((b, i) => { b.building = `B${String(i + 1).padStart(2, '0')}`; });
+  out.fields = rfAiLoads(out.fields);
+  const op = rfAiOpenings(m.openings, out.buildings); out.openings = op.list;
+  if (op.dropped) out.uncertain.push(L(`${op.dropped} فتحة ما اتحطتش: مكانها أو مقاسها بره الحيطة`, `${op.dropped} openings were left out: their place or size is outside the wall`));
   out.buildings.forEach(b => { if (b.cr_count != null && b.cr_count !== '') b.cr_count = String(b.cr_count); if (Number(b.cr_count) > 0 && !b.crane) b.crane = 'Yes'; rfAiClad(b); });
   return out;
+}
+// the design loads of the client's files, only the boxes RAFCO-Frame has; a wind speed in km/h is turned into m/s
+function rfAiLoads(f) {
+  const out = {}; if (!f || typeof f !== 'object') return out;
+  for (const k of ['DL', 'COLL', 'LR', 'LR_purlin', 'V']) { const n = parseFloat(f[k]); if (n > 0) out[k] = String(k === 'V' && n >= 90 ? Math.round(n / 3.6 * 10) / 10 : n); }
+  const x = String(f.exposure || '').trim().toUpperCase(); if (/^[BCD]$/.test(x)) out.exposure = x;
+  const e = String(f.enclosure || ''); if (/^part/i.test(e)) out.enclosure = 'Partially enclosed'; else if (/^enclos/i.test(e)) out.enclosure = 'Enclosed'; else if (/^open/i.test(e)) out.enclosure = 'Open';
+  return out;
+}
+// openings as RAFCO-Frame takes them, one by one; a row of equal ones ("n", "step") is written out
+function rfAiOpenings(list, buildings) {
+  const out = []; let dropped = 0;
+  for (const o of Array.isArray(list) ? list : []) {
+    const at = String(o?.wall || '').toUpperCase().match(/^(?:(\d+)\s*:\s*)?([SE])([12])$/), i = Number(at?.[1] || 0), b = buildings[i], n = Math.min(Math.max(1, Math.round(Number(o?.n) || 1)), 200);
+    const t = String(o?.type || ''), type = /roll|shutter/i.test(t) ? 'rollup' : /^w|louv/i.test(t) ? 'win' : /^open/i.test(t) ? 'open' : 'door';
+    const w = Number(o?.w), h = Number(o?.h) || { rollup: 4, win: 1.2, door: 2.1, open: 4 }[type], sill = Number(o?.sill) > 0 ? Number(o.sill) : 0, step = Number(o?.step) || 0, u0 = Number(o?.u) || 0;
+    for (let k = 0; k < n; k++) {
+      const u = Math.round((u0 + k * step) * 1000) / 1000, wall = at && b ? Number(at[2] === 'S' ? b.length : b.span) : 0;
+      if (!(wall > 0 && w > 0 && h > 0 && u >= 0 && u + w <= wall + 0.05) || (k && !(step > 0)) || out.length >= 600) { dropped++; continue; }
+      out.push({ wall: `${i}:${at[2]}${at[3]}`, type, u, w, h, sill }); } }
+  return { list: out, dropped };
 }
 // 2.37 (N107): the cladding as RAFCO-Frame writes it ("sandwich panel 50 mm") + the panel fields (core, skins …),
 // so a free text like "50 mm PIR sandwich panel" never falls back to the engine default (75 mm)
