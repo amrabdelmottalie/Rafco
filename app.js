@@ -58,7 +58,7 @@ const can = {
   edit: () => hasR(['storekeeper', 'admin']),
   admin: () => S.profile?.role === 'admin',
   sales: () => hasR(['sales', 'admin']) || (estHead() && !!S._estNew),
-  seeSales: () => ['sales', 'admin', 'viewer', 'engineering'].includes(estRole()),
+  seeSales: () => hasR(['sales', 'admin', 'viewer', 'engineering']) || estHead(),
   seeStore: () => hasR(['storekeeper', 'procurement', 'admin', 'viewer']),
   proc: () => hasR(['procurement', 'admin']),
   receive: () => hasR(['storekeeper', 'admin']),

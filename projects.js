@@ -34,6 +34,7 @@ async function editCharter(r) {
   const add = !!r._add;   // somebody outside Sales who may add an order (person_options.js): the server saves it, and it is closed once Estimation takes it
   if (add) { S.page = 'add_order'; buildNav(); }
   const ed = add ? isNew || ['new', 'est_rejected'].includes(r.status) : can.sales();
+  if (!add && ed) await reloadClients().catch(fail);   // a client added or given since sign-in shows without signing in again
   const chk = (grp, k, l) => `<label class="chk"><input type="checkbox" data-c="${grp}.${k}" ${C[grp]?.[k] ? 'checked' : ''} ${ed ? '' : 'disabled'}> ${esc(l)}</label>`;
   function draw() {
     $('#page').innerHTML = `<div class="page-head"><span class="link" id="ch-back">→ ${isNew ? L('الأوردرات', 'Orders') : esc(r.pcode)}</span>
