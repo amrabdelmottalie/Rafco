@@ -180,7 +180,8 @@ async function jiRead(list) {
   const DS = jiObj(M.design), by = { 'rafco-frame': 'RAFCO-Frame', staad: 'STAAD', script: L('سكريبت حساب', 'a calculation script'), hand: L('حساب يدوي', 'hand calculation'), none: L('مفيش تصميم، أوزان تقديرية', 'no design, estimated weights') }[jiS(DS.by).toLowerCase()] || jiS(DS.by);
   const told = [...(by ? [L(`التصميم بره: ${by}`, `Design outside: ${by}`) + (typeof DS.staad_run === 'boolean' ? DS.staad_run ? L('، واتشغل على STAAD', ', run in STAAD') : L('، وما اتشغلش على STAAD', ', not run in STAAD') : '')] : []), ...jiArr(M.revisions).map(jiObj).map(x => [x.rev == null ? '' : 'Rev' + revS(jiNum(x.rev) || 0), jiS(x.date), jiS(x.status)].filter(Boolean).join(' — ')).filter(Boolean)];
   const links = jiArr(M.links).map(jiObj).filter(x => /^https:\/\/[^\s]+$/.test(jiS(x.url))).map(x => `${jiS(x.title) || L('لينك', 'Link')}: ${jiS(x.url)}`), assumed = jiList(M.assumed).map(t => L('افتراض محتاج تأكيد العميل', 'Assumed, the client must confirm') + ': ' + t);
-  return { hash, files, list: out, opts, agreed: !D.items && agreed > 0 && est ? agreed : null, gap: !!(agreed > 0 && D.items && !jiClose(qt, agreed, 0.05)), blds, D, est, total: qt ?? (est || null), warn, charter: jiObj(M.charter), history: jiArr(M.history).map(x => (typeof x === 'string' ? x : [x?.date, x?.by, x?.text].map(jiS).filter(Boolean).join(' — '))).filter(Boolean).concat(told).slice(0, 50), open: [...jiList(M.open_points), ...assumed], links,
+  const final = Q.final !== false && !(W?.total != null && D.items && !jiArr(Q.items).length && !jiClose(qt, W.total, 0.05));
+  return { hash, files, list: out, opts, final, word_n: W?.n || null, agreed: !D.items && agreed > 0 && est ? agreed : null, gap: !!(agreed > 0 && D.items && !jiClose(qt, agreed, 0.05)), blds, D, est, total: qt ?? (est || null), warn, charter: jiObj(M.charter), history: jiArr(M.history).map(x => (typeof x === 'string' ? x : [x?.date, x?.by, x?.text].map(jiS).filter(Boolean).join(' — '))).filter(Boolean).concat(told).slice(0, 50), open: [...jiList(M.open_points), ...assumed], links,
     job: { no: jiS(J.no) || jiS(D.ref) || h.no || '', rev: jiNum(J.rev) ?? W?.rev ?? h.rev ?? 0, date: /^\d{4}-\d\d-\d\d$/.test(jiS(J.date)) ? jiS(J.date) : '', project: jiS(J.project_name) || jiS(D.project_title) || h.project || '', location: jiS(J.location) || jiS(D.location) || h.location || '', end_user: jiS(J.end_user), engineer: jiS(J.engineer), due: /^\d{4}-\d\d-\d\d$/.test(jiS(J.due_date)) ? jiS(J.due_date) : '', notes: jiS(J.notes), erp_no: /^P\d{4,}/.test(jiS(J.erp_no)) ? jiS(J.erp_no) : '' },
     client: { ...Object.fromEntries(['name_ar', 'vat_no', 'cr_no', 'contact_person', 'phone', 'email', 'city'].map(k => [k, jiS(C[k])]).filter(x => x[1])), name: jiS(C.name) || jiS(D.client) || h.client || '' } };
 }
@@ -246,6 +247,28 @@ async function jiUpload(r, store, P, say) {
 }
 function jiStore(r, doc) { return doc ? { rec: doc.data._imp, save: async () => { const { error } = await S.sb.from('quote_docs').update({ data: doc.data }).eq('id', doc.id); if (error) throw error; } }
   : { rec: r.charter._imp, save: async () => { const { error } = await S.sb.from('rfqs').update({ charter: r.charter }).eq('id', r.id); if (error) throw error; } }; }
+
+// a finished price: a quotation with its price, and the client's own copy of it (Word, PDF or both) in the file. Then the order comes in as Estimation leaves it after
+// "issue the quotation": waiting for the CEO. Anything unclear (which copy is the client's, a price that doesn't add up, "final": false) stays "being priced"
+function jiReady(P) {
+  if (!P.D.items && !P.agreed || !(P.total > 0) || P.gap || P.final === false) return null;
+  const own = P.list.filter(f => f.folder === 'quotation' && !f.internal), stem = f => jiBase(f.name).replace(/\.\w+$/, '').toLowerCase(), ar = f => /arabic|عرب|[_\-\s]ar(?=[_\-\s.]|$)/i.test(jiBase(f.name));
+  const of = re => { const l = own.filter(f => re.test(f.name)), k = l.filter(f => /quot|عرض|offer/i.test(jiBase(f.name))), a = k.length ? k : l, en = a.filter(f => !ar(f)); return en.length ? en : a; };
+  const ws = of(/\.docx$/i), ps = of(/\.pdf$/i), word = ws.find(f => f.key === P.word_n) || (ws.length === 1 ? ws[0] : null); if (ws.length && !word) return null;
+  const pdf = word ? ps.find(f => stem(f) === stem(word)) || null : ps.length === 1 ? ps[0] : null;   // a PDF with another name beside the Word may be another offer: the program makes the PDF from the Word
+  return word || pdf ? { word: word?.name || null, pdf: pdf?.name || null } : null;
+}
+// after every file is up: the same steps as "issue the quotation" (quote.js), with the attached copy as the client's. Never approves, whoever imports
+async function jiPriced(r, doc, P) {
+  const k = doc && jiReady(P), at = n => (n && doc.data._imp.files.find(f => f.name === n)?.path) || null; if (!k || ['won', 'lost', 'cancelled', 'contract_review'].includes(r.status)) return false;
+  const w = at(k.word), p = at(k.pdf); if ((k.word && !w) || (k.pdf && !p)) return false;
+  const { data, error } = await S.sb.from('quote_docs').update({ docx_path: w, pdf_path: p, released_at: new Date().toISOString() }).eq('id', doc.id).is('released_at', null).select('id'); if (error) throw error; if (!data?.length) return false;
+  { const { error: e } = await S.sb.from('quote_docs').update({ status: 'superseded' }).eq('rfq_id', r.id).lt('rev', doc.rev).in('status', ['draft', 'sent']); if (e) throw e; }
+  { const { error: e } = await S.sb.from('rfqs').update({ status: 'quote_review' }).eq('id', r.id); if (e) throw e; }
+  await logEvent(r, 'note', L(`الكوتيشن Rev${revS(doc.rev)} متسعرة بره البرنامج — مستنية اعتماد المدير. نسخة العميل هي الملف المرفق`, `Quotation Rev${revS(doc.rev)} was priced outside the program — waiting for the CEO approval. The client's copy is the attached file`));
+  if (S.profile?.role !== 'admin' && typeof notify === 'function') await notify('ceo', `📄 ${r.pcode}: عرض سعر Rev${revS(doc.rev)} دخل متسعر من بره — مستني اعتمادك`, { project_no: r.pcode, kind: 'rfq_c', ref: r.id });
+  return true;
+}
 
 // writes everything as drafts; on failure takes back what it opened. target: null = new order, or the order that gets a new revision
 async function jiWrite(P, target, say) {
@@ -324,7 +347,7 @@ function jiImport() {
       ${P.total != null ? `<h3 class="sec">${L('الكوتيشن', 'Quotation')}</h3><table class="res" id="ji-q"><tr><td>Rev</td><td class="ltr">${revS(P.rev0)}</td></tr>${P.D.items ? P.D.items.map(i => `<tr><td class="ltr" style="text-align:start">${esc(i.desc.split('\n')[0].slice(0, 110))}</td><td class="num">${n2(i.amount)}</td></tr>`).join('') : ''}<tr class="t"><td>${L('قبل الضريبة', 'Before VAT')}</td><td class="num" id="ji-t">${n2(P.total)}</td></tr><tr class="t"><td>${L('شامل الضريبة', 'With VAT')}</td><td class="num">${n2(hal(P.total + hal(P.total * 0.15)))}</td></tr></table>` : ''}
       ${P.warn.length ? `<div class="msg wait" id="ji-warn">${P.warn.map(w => '⚠ ' + esc(w)).join('<br>')}</div>` : ''}${P.open.length ? `<div class="msg wait">☑ ${L('نقط مفتوحة هتتكتب في ملاحظات الأوردر', 'Open points, written in the order’s notes')}:<br>${P.open.map(esc).join('<br>')}</div>` : ''}${P.history.length ? `<div class="msg in" id="ji-hist">🕘 ${L('هيتكتب في التاريخ للعلم بس، ومش بيعتمد حاجة في البرنامج', 'Written in the history for information only; it approves nothing here')}:<br>${P.history.map(esc).join('<br>')}</div>` : ''}
       <h3 class="sec">${L('الملفات', 'Files')} (${P.list.length})</h3><div class="tbl-wrap" style="max-height:260px;overflow:auto"><table class="lines" id="ji-fl"><tbody>${P.list.map(f => `<tr><td class="ltr" style="text-align:start">${esc(f.name)}</td><td>${L(...JI_FOLDER[f.folder])}</td><td>${pill(f.ok, f.ok ? ed : at)}</td><td class="muted">${esc(f.why)}</td></tr>`).join('')}</tbody></table></div>
-      <div class="msg in">${L('كله هيدخل مسودة: مفيش استيميشن هيتعتمد ولا كوتيشن هتصدر لوحدها.', 'Everything comes in as a draft: no estimate is approved and no quotation is released by itself.')}</div>`);
+      <div class="msg in" id="ji-as">${jiReady(P) ? L(`التسعيرة خلصانة: الأوردر هيدخل بحالة "${RFQ_ST.quote_review}"، ونسخة العميل هي: `, 'The price is finished: the order comes in as "waiting for the CEO approval", and the client’s copy is: ') + `<span class="ltr">${Object.values(jiReady(P)).filter(Boolean).map(n => esc(jiBase(n))).join(' + ')}</span>. ` + L('مفيش حاجة بتتعتمد لوحدها.', 'Nothing is approved by itself.') : L('كله هيدخل مسودة: مفيش استيميشن هيتعتمد ولا كوتيشن هتصدر لوحدها.', 'Everything comes in as a draft: no estimate is approved and no quotation is released by itself.')}</div>`);
     const sel = $('#ji-cl', m.el), nf = () => { $('#ji-cnf', m.el).style.display = sel.value === 'new' ? '' : 'none'; ready(); }; if (!k.same && !k.near.length) sel.value = 'new'; sel.onchange = nf; nf();
     ['ji-cn', 'ji-proj', 'ji-loc'].forEach(i => { $('#' + i, m.el).oninput = ready; }); $('#ji-no', m.el).onchange = () => number().catch(e => err(errText(e))); return number();
   };
@@ -349,9 +372,10 @@ function jiImport() {
       let x = resume;
       if (!x) { P.clientId = v('ji-cl'); P.job.project = v('ji-proj'); P.job.location = v('ji-loc'); if (P.clientId === 'new') { P.client.name = v('ji-cn'); await reloadClients(); const k = jiClients(P.client); if (k.same && !target) { $('#ji-cl', m.el).innerHTML = `<option value="new"></option>${clientOptions(k.same.id).replace('<option value=""></option>', '')}`; $('#ji-cnf', m.el).style.display = 'none'; throw new Error(L(`العميل "${k.same.name}" متسجل قبل كده. اخترناه بدل ما يتكرر، راجعه وأكد تاني`, `"${k.same.name}" is already registered. It is chosen instead of a duplicate; check it and confirm again`)); } }
         P.defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {}; x = await jiWrite(P, target, say); resume = x; }
-      let left = null; try { await jiUpload(x.r, jiStore(x.r, x.doc), P, say); } catch (e) { left = e; }
+      let left = null, late = null; try { await jiUpload(x.r, jiStore(x.r, x.doc), P, say); } catch (e) { left = e; }
+      if (!left) try { await jiPriced(x.r, x.doc, P); } catch (e) { late = e; }
       m.close(); refreshInbox(); S.page = 'estim'; await openRfq(x.r.id, target ? 'quotes' : 'est');
-      if (left) fail(new Error(L('البيانات دخلت، بس رفع الملفات ما كملش. اختار نفس الملف تاني وهيكمّل الباقي', 'The data is in, but the upload did not finish. Choose the same file again to continue') + ' (' + errText(left) + ')')); else toast(L(`✔ الأوردر جاهز: ${x.r.pcode}`, `✔ The order is ready: ${x.r.pcode}`));
+      if (left) fail(new Error(L('البيانات دخلت، بس رفع الملفات ما كملش. اختار نفس الملف تاني وهيكمّل الباقي', 'The data is in, but the upload did not finish. Choose the same file again to continue') + ' (' + errText(left) + ')')); else if (late) fail(new Error(L('الأوردر دخل بكل ملفاته، بس حالته فضلت "جاري التسعير". أصدر الكوتيشن من شاشتها', 'The order is in with all its files, but it still says "being priced". Issue the quotation from its screen') + ' (' + errText(late) + ')')); else toast(L(`✔ الأوردر جاهز: ${x.r.pcode}`, `✔ The order is ready: ${x.r.pcode}`));
     } catch (e) { busy = false; $('#ji-f', m.el).disabled = false; say(''); fail(e); ready(); $('#ji-miss', m.el).textContent = '✖ ' + (/متسجل قبل كده|already registered|ما عرفناش نشيلها|could not be taken back/.test(errText(e)) ? '' : L('ما دخلش حاجة: ', 'Nothing was imported: ')) + errText(e); }
   }
 }
