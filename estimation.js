@@ -569,8 +569,10 @@ async function renderEstimation(B, r, blds) {
         const hint = $('#ai-h', m.el).value, schema = estSchema(eng || Est.create(defaults));
         if (mode === 'frame') { const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: 'Design with RAFCO-Frame: ' + names.join(', ') + (hint ? ' — ' + hint : '') }); if (error) throw error; await logEvent(r, 'ai:salesman', 'RAFCO-Frame ' + names.join(', ')); }
         // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
-        st.innerHTML = `<div class="loading">${L('بيقرا ملفات الطلب…', 'Reading the order files…')}</div>`;
-        const got = await rfAiItems(rfAiFiles(await listFiles(r.pcode).catch(() => []))), pk = await aiPack(got.items), body = await aiBody(pk), fl = { read: pk.read, skipped: pk.skipped.concat(got.failed) };
+        st.innerHTML = ''; const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${r.pcode || ''}`, st);
+        let got, pk, body;
+        try { got = await rfAiItems(rfAiFiles(await listFiles(r.pcode).catch(() => [])), rd.files); pk = await aiPack(got.items, { onProgress: rd.read }); body = await aiBody(pk); } finally { rd.done(); }
+        const fl = { read: pk.read, skipped: pk.skipped.concat(got.failed) };
         const jobs = []; jobs.files = fl;
         st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
         for (const nm of names) {

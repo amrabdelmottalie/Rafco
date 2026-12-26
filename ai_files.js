@@ -229,3 +229,25 @@ aiRead = async function (kind, items, hint) {
   if (data?.job_id) S.sb.from('ai_jobs').update({ result: null }).eq('id', data.job_id).then(() => {}, () => {});   // other accounts can read that table: what came from the client's files does not stay there
   Object.defineProperty(r, '_files', { value: p, enumerable: false }); return r;
 };
+
+// what the user sees while RAFCO AI reads a project: the step, the file, the time passed. The AI itself gives no percent, so none is shown.
+// host: where to put the card; without one it sits in a corner of the screen and can be worked around
+function aiReading(title, host) {
+  const t0 = Date.now(), el = document.createElement('div'); el.className = 'ai-reading'; el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="air-h"><b>✨ ${esc(title || L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project'))}</b><span class="air-t ltr">0:00</span></div>
+    <ol>${[L('بينزّل ملفات العميل', 'Downloading the client files'), L('بيقرا الملفات على الجهاز', 'Reading the files on this device'), L('RAFCO AI بيقرا المشروع ويفهمه (ممكن ياخد من دقيقتين لـ 5)', 'RAFCO AI is studying the project (can take 2 to 5 minutes)')].map(x => `<li><span class="air-l">${x}</span> <span class="air-n"></span></li>`).join('')}</ol><div class="air-bar"><i></i></div>`;
+  let box = host;
+  if (!box) { box = document.getElementById('air-corner'); if (!box) { box = document.createElement('div'); box.id = 'air-corner'; document.body.appendChild(box); } }
+  box.appendChild(el);
+  const at = (k, note, part) => {
+    el.querySelectorAll('li').forEach((li, i) => { li.className = i < k ? 'done' : i === k ? 'now' : ''; if (i === k) li.querySelector('.air-n').textContent = note || ''; });
+    const bar = el.querySelector('.air-bar'); bar.classList.toggle('run', part == null); bar.firstChild.style.width = part == null ? '' : Math.round(part * 100) + '%';
+  };
+  const tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); el.querySelector('.air-t').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+  at(0, '', 0);
+  return { el,
+    files: (i, n) => at(0, `${i}/${n}`, n ? (i - 1) / n : 0),
+    read: (i, n, name) => at(1, `${i}/${n} — ${name}`, n ? (i - 1) / n : 0),
+    ai: again => at(2, again ? L('(محاولة تانية)', '(second try)') : '', null),
+    done: () => { clearInterval(tick); el.remove(); } };
+}

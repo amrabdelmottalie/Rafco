@@ -87,6 +87,14 @@ function rfVis(scope, get) {   // show only what applies
     $$('[data-md]', box).forEach(c => c.onclick = () => { root.dataset.mode = c.dataset.md; R.mode = c.dataset.md; $$('[data-md]', box).forEach(x => x.classList.toggle('on', x === c)); drawB(); drawF(); vis(); });
     $$('[data-rf]', box).forEach(i => i.addEventListener('change', vis));
     drawB(); drawF(); vis();
+    // what the user types stays with the building, so that the 3D preview and the next opening show it
+    if (!ro && !ctx.design) box.onchange = e => {
+      if (!e.isTrusted || !e.target.matches('[data-rf],[data-rfb]')) return;
+      const cur = ctx.est(); if (cur.status === 'approved') return;
+      const R0 = cur.inputs?._rframe || {}, fields = { ...(R0.fields || {}), ...rfFields(box) };
+      $$('[data-rf]', box).forEach(i => { if (!i.value.trim()) delete fields[i.dataset.rf]; });
+      cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R0, fields, ...(root.dataset.mode === 'free' ? {} : { buildings: blds.map(rfClean) }) } }; ctx.markDirty();
+    };
     $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))], null, ro ? null : {
       fields: d => { let n = 0;
         Object.entries(d.fields || {}).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); if (!i || v == null) return; const sv = rfTxt(v);

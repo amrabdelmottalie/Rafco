@@ -941,3 +941,24 @@ tr.att-abs td{opacity:.6}
 .fb-say{display:flex;gap:8px;align-items:flex-end;margin-top:8px;flex-wrap:wrap}.fb-say textarea{flex:1;min-width:200px}
 #fb-fab.has-new{opacity:1;overflow:visible}
 #fb-n{position:absolute;top:-6px;inset-inline-start:-6px;min-width:20px;height:20px;line-height:20px;padding:0 5px;border-radius:10px;background:#1d4ed8;color:#fff;font-size:12px;text-align:center}
+
+/* RAFCO AI reading a project */
+#air-corner { position: fixed; inset-inline-start: 14px; bottom: 14px; z-index: 1200; display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 28px)); }
+.ai-reading { background: #f5f3ff; border: 1px solid #c4b5fd; border-radius: 10px; padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 20px rgba(31,49,96,.18); white-space: normal; }
+.ai-reading .air-h { display: flex; gap: 10px; justify-content: space-between; }
+.ai-reading ol { margin: 6px 0; padding-inline-start: 18px; }
+.ai-reading li { color: #8a94a8; overflow-wrap: anywhere; }
+.ai-reading li.now { color: #1f3160; font-weight: 700; }
+.ai-reading li.done { color: #2e7d4f; }
+.ai-reading li.done::after { content: " ✓"; }
+.ai-reading li.done .air-n { display: none; }
+.air-bar { height: 6px; background: #e4ddfb; border-radius: 4px; overflow: hidden; }
+.air-bar i { display: block; height: 100%; width: 0; background: #7c3aed; border-radius: 4px; transition: width .3s; }
+.air-bar.run i { width: 35%; animation: air-run 1.4s ease-in-out infinite alternate; }
+@keyframes air-run { from { margin-inline-start: 0; } to { margin-inline-start: 65%; } }
+
+.ac-pics { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; white-space: normal; }
+.ac-pics figure { margin: 0; background: #fff; border: 1px solid #dbe1ec; border-radius: 8px; padding: 4px; cursor: pointer; }
+.ac-pics figure:hover { border-color: #7c3aed; }
+.ac-pics figcaption { font-size: 12px; font-weight: 700; color: #1f3160; display: flex; justify-content: space-between; }
+.ac-pics svg { width: 100%; height: auto; display: block; }

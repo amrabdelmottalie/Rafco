@@ -446,25 +446,28 @@ async function stSources(job) {
 async function stFromFiles(ctx, box) {
   const { job } = ctx, files = rfAiFiles(await listFiles(job.project_no));
   if (!files.length) return toast(L('مفيش ملفات عميل في فولدر الطلب', 'No client files in the RFQ folder'), true);
-  const tk = toast(`${L('بيقرا الموديل من', 'Reading the model from')} ${files.length} ${L('ملف…', 'files…')}`), skipped = [];
+  const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${job.project_no}`), skipped = [];
   let m = null, err = '', fl = null;
   try {
-    const items = []; for (const f of files) { try { items.push(await getBlob(f.path)); } catch (e) { skipped.push(f.name); } }
+    const items = []; for (const [i, f] of files.entries()) { rd.files(i + 1, files.length); try { items.push(await getBlob(f.path)); } catch (e) { skipped.push(f.name); } }
+    if (items.length) await aiPack(items, { onProgress: rd.read });
     if (!items.length) err = L('الملفات ما اتفتحتش', 'The files could not be opened');
     const hint0 = `${job.project_no}\n\n${RF_AI_RULES}`;
     for (let t = 0; t < 2 && !m && items.length; t++) {
+      rd.ai(t > 0);
       const j = await aiRead('rf_model', items, t ? `${hint0}\nYour previous answer was rejected: ${err}. Fix it and answer with the full JSON again.` : hint0).catch(e => ({ _e: e.message }));
       if (j?._e) { err = j._e; if (/صلاحية|kind\?/.test(err)) break; continue; }
       fl = j?._files; if (j?.found === false && !j.buildings) { err = String(j.notes || ''); if (err || !fl?.files.length) break; continue; }
       err = rfAiCheck(j); if (!err) m = rfAiTidy(j);
     }
-  } finally { tk?.remove?.(); }
+  } finally { rd.done(); }
   if (!m) return modal({ title: L('موديل من ملفات العميل', 'Model from client files'), body: `<div class="msg err">${esc(RF_AI_FAIL)}</div><p><b>${L('السبب', 'Reason')}:</b> <span class="ltr">${esc(err || L('مش معروف', 'unknown'))}</span></p>${aiFilesHtml(fl)}` });
   if (!box.isConnected) return toast(L('اتقفلت شاشة المبنى قبل ما القراية تخلص. افتحه واقرا تاني.', 'The building was closed before the reading ended. Open it and read again.'), true);
-  const blds = m.buildings.map((b, i) => rfClean(i ? b : { ...(m.fields || {}), ...b })), lost = new Set();
+  const blds = m.buildings.map((b, i) => rfClean(rfAiStrip(i ? b : { ...(m.fields || {}), ...b }))), lost = new Set(), groups = rfAiGroups(m), found = rfAiFound(m);
   const row = (i, k, v) => { const d = rfDef(k); if (!d && k !== 'building') lost.add(k); return `<tr><td>${i + 1}</td><td>${esc(d ? L(d.ar, d.en) : k)}</td><td class="ltr">${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`; };
   const rows = blds.flatMap((b, i) => Object.entries(b).map(([k, v]) => row(i, k, v))).join(''), list = a => `<ul>${a.map(x => `<li>${esc(typeof x === 'object' ? JSON.stringify(x) : x)}</li>`).join('')}</ul>`;
   const md = modal({ wide: true, title: L('راجع القيم اللي اتقرت من ملفات العميل', 'Check the values read from the client files'), body: `
+    ${found ? `<div class="ai-box" style="white-space:pre-wrap"><b>${esc(found)}</b>${groups.length > 1 ? '\n' + L('كل نوع هيتضاف مبنى لوحده في الشغلانة دي.', 'Each type is added as its own building in this job.') : ''}</div>` : ''}
     ${m.uncertain.length ? `<div class="msg wait"><b>${L('قيم مش مؤكدة', 'Uncertain values')}</b>${list(m.uncertain)}</div>` : ''}
     ${lost.size ? `<div class="msg wait">${L('القيم دي مالهاش خانة في الفورم ومش هتتنقل', 'These have no field in the form and will not be carried over')}: <span class="ltr">${esc([...lost].join(', '))}</span></div>` : ''}
     ${skipped.length ? `<div class="msg err">${L('ملفات ما اتفتحتش', 'Files that could not be opened')}: ${esc(skipped.join(', '))}</div>` : ''}${aiFilesHtml(fl)}
@@ -477,8 +480,19 @@ async function stFromFiles(ctx, box) {
     const root = box.closest('.rf'), cur = ctx.est(); if (!root?.isConnected) return md.close();
     const { job: _j, summary: _s, at: _a, free: _f, ...R } = cur.inputs?._rframe || {};   // the old result does not belong to the new values
     const { _est: _e, ...I } = cur.inputs || {}; $('#sd-est')?.remove();   // these values no longer come from the estimation
-    cur.inputs = { ...I, _rframe: { ...R, mode: 'frame', fields: { ...(R.fields || {}), ...blds[0] }, buildings: blds.slice(1), openings: m.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) } };
-    ctx.markDirty(); md.close(); if (await ctx.save()) await rfTab(root.parentElement, ctx);
+    // one separate building (with its attached spans) per building of the design job
+    const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], buildings: g.idx.slice(1).map(i => blds[i]), openings: m.openings.flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
+    const first = part(groups[0]);
+    cur.inputs = { ...I, _rframe: { ...R, ...first, fields: { ...(R.fields || {}), ...first.fields } } };
+    ctx.markDirty(); md.close(); if (!(await ctx.save())) return;
+    if (groups.length > 1) {
+      const { data: have, error } = await S.sb.from('design_models').select('building').eq('job_id', job.id); if (error) return fail(error);
+      const names = new Set((have || []).map(x => x.building)), add = groups.slice(1).filter(g => !names.has(g.name));
+      if (add.length) { const { error: e2 } = await S.sb.from('design_models').insert(add.map(g => ({ job_id: job.id, building: g.name, inputs: stInputs(part(g)) }))); if (e2) return fail(e2); }
+      if (add.length < groups.length - 1) toast(L('فيه مبنى بنفس الاسم موجود من قبل، وسيبته زي ما هو', 'A building with the same name was there already and was kept as it is'));
+      return pageStaadDesign(job, cur.id || undefined);
+    }
+    await rfTab(root.parentElement, ctx);
   };
 }
 
