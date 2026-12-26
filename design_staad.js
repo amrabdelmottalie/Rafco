@@ -164,7 +164,7 @@ async function stSend(ctx, j, kind, parent) {
   const blob = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name);   // no path: the file is still on this PC
   const path = await stPut(ctx.r.pcode, f.name, blob);
   const { error } = await S.sb.from('st_jobs').insert({ model_id: est.id, kind, parent_id: parent || null, rf_job: String(j.id),
-    std_path: path, std_name: f.name, sections: j.result?.sections || null, design, options: kind === 'verify' ? { propose: false } : kind === 'design' ? { propose: true, optimise: true, ...syDepthOpt(ctx) } : {}, ...(kind === 'design' ? syGeo(ctx) : {}) });
+    std_path: path, std_name: f.name, sections: j.result?.sections || null, design, options: kind === 'verify' ? { propose: false } : kind === 'design' ? { propose: true, optimise: true, ...syDepthOpt(ctx) } : { ...(ctx._stMore?.options || {}) }, ...(kind === 'design' ? syGeo(ctx) : {}), ...(kind === 'check' && ctx._stMore?.note_round ? { note_round: ctx._stMore.note_round } : {}) });   // _stMore: design_note_round.js
   if (error) throw new Error(/st_jobs_one_live|duplicate/.test(error.message) ? L('فيه طلب شغال للمبنى ده بالفعل', 'This building already has a running request') : error.message);
 }
 
@@ -179,14 +179,18 @@ function stFull(sections, ap) {
   }
   return { frames, ewc };
 }
-/** the parts that RAFCO-Frame did not keep as approved; before the final check */
-function stNotKept(row, j) {
-  let want; try { const ap = stApply(row.sections, row.result?.proposals || [], row.accepted || []); if (ap.errors.length) return [ap.errors[0]]; want = stFull(row.sections, ap); } catch (e) { return [e.message]; }
+/** the parts that RAFCO-Frame did not keep as they were sent: want = {frames, ewc} */
+function stDiffer(want, j) {
   const got = j.result?.sections || {}, bad = [], near = (a, b, d) => Math.abs(Number(a) - Number(b)) < d;
   for (const [k, gs] of Object.entries(want.frames)) for (const [g, v] of Object.entries(gs)) { const s = got.frames?.[k]?.[g]?.segs;
     if (!Array.isArray(s) || s.length !== v.segs.length || v.segs.some((x, i) => x.some((q, n) => !near(q, s[i]?.[n], n < 2 ? 0.02 : 0.21)))) bad.push(`${ST_KIND[k] || k} — ${stGrp(g)}`); }
   if (want.ewc && String(got.ewc || '').toLowerCase() !== want.ewc) bad.push(ST_KIND.ewc);
   return bad;
+}
+/** the parts that RAFCO-Frame did not keep as approved; before the final check */
+function stNotKept(row, j) {
+  let want; try { const ap = stApply(row.sections, row.result?.proposals || [], row.accepted || []); if (ap.errors.length) return [ap.errors[0]]; want = stFull(row.sections, ap); } catch (e) { return [e.message]; }
+  return stDiffer(want, j);
 }
 // approved sections → a new RAFCO-Frame job that checks them with its connections, base plates, weights and drawings
 async function stToFrame(root, ctx, j, row) {
@@ -244,7 +248,7 @@ async function stShowLoose(box, row) {
       const { data, error } = await ST_FILES().download(row.files['result.json']); if (error) throw error; ST_LOOSE.set(row.id, (JSON.parse(await data.text()).bracing || []).filter(b => b.type === 'strut' && b.unconfirmed?.length)); }
     const a = ST_LOOSE.get(row.id), of = k => a.filter(b => b.unconfirmed.includes(k)), nums = l => `<span class="ltr">${l.map(b => esc(b.member)).join(', ')}</span>`, by = new Map(), other = a.filter(b => b.unconfirmed.some(k => !['support', 'section', 'bending'].includes(k))); if (!el.isConnected) return;
     for (const b of of('support')) by.set(b.length_used, [...(by.get(b.length_used) || []), b]);
-    el.innerHTML = `<ul>${[...by].map(([len, l]) => `<li>${L('ناجحة بس لو متثبتة كل', 'Pass only if held every')} <span class="ltr">${esc(len)} m</span>${L('، ومش مكتوب إيه اللي مثبّتها. الأعضاء', ', and what holds them is not given. Members')}: ${nums(l)}</li>`).join('')}${of('section').length ? `<li>${L('اسم القطاع مش مكتوب، فالالتواء وانبعاج أجزاء القطاع ما اتراجعوش. الأعضاء', 'The section name is not given, so torsional and local buckling were not checked. Members')}: ${nums(of('section'))}</li>` : ''}${of('bending').length ? `<li>${L('عليها حمل رياح بيعمل انحناء، وSTAAD فحص القوة المحورية بس. الأعضاء', 'They also bend under wind load, and STAAD checked the axial force only. Members')}: ${nums(of('bending'))}</li>` : ''}${other.length ? `<li>${L('سبب تاني، مكتوب في ملاحظات المراجعة. الأعضاء', 'Another reason, given in the review notes. Members')}: ${nums(other)}</li>` : ''}</ul>`;
+    el.innerHTML = `<ul>${[...by].map(([len, l]) => `<li>${L('ناجحة بس لو متثبتة كل', 'Pass only if held every')} <span class="ltr">${esc(len)} m</span>${L('، ومش مكتوب إيه اللي مثبّتها. الأعضاء', ', and what holds them is not given. Members')}: ${nums(l)}</li>`).join('')}${of('section').length ? `<li>${L('المحطة ما قدرتش تتأكد من القطاع: اسمه مش مكتوب، أو ما بتعرفش تفحصه (زي الـ Z الدبل)، فتحملها عندها ممكن يكون أعلى من الحقيقي. راجع نسبة RAFCO-Frame. الأعضاء', 'The station could not confirm the section: its name is not given, or the station cannot check it (such as a double Z), so its capacity there may be higher than the real one. See RAFCO-Frame’s ratio. Members')}: ${nums(of('section'))}</li>` : ''}${of('bending').length ? `<li>${L('عليها حمل رياح بيعمل انحناء، وSTAAD فحص القوة المحورية بس. الأعضاء', 'They also bend under wind load, and STAAD checked the axial force only. Members')}: ${nums(of('bending'))}</li>` : ''}${other.length ? `<li>${L('سبب تاني، مكتوب في ملاحظات المراجعة. الأعضاء', 'Another reason, given in the review notes. Members')}: ${nums(other)}</li>` : ''}</ul>`;
   } catch (e) { if (el.isConnected) el.innerHTML = `<div class="muted">${L('قايمة الشكالات ما اتفتحتش، والسبب في ملاحظات المراجعة', 'The list of struts could not be opened; the reason is in the review notes')}: ${esc(e.message || e)}</div>`; }
 }
 // From RAFCO-Frame 1.0.9 a limit comes with a key in place of a name, and the station names no frame for it

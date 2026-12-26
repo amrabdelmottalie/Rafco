@@ -21,16 +21,15 @@ function cpOver(sum) {
   // only the end frames' own 2D figures: a warning from RAFCO-Frame's 3D check is a real difference and gets no such explanation
   return { frames: [...top], sway, said, joints, other: rest.filter(cpBad), notes: rest.filter(t => !cpBad(t)), ends: sum?.end_frame_basis === '3d_shared' || !end3 && ([...top.keys()].some(isEnd) || Object.entries(sum?.serviceability || {}).some(([k, s]) => isEnd(k) && cpNum(s?.drift) > CP_FAR)) };
 }
-/** what nobody has designed: RAFCO-Frame's own list in its drawing data, and what no version up to 1.0.11 designs */
+/** what nobody has designed: RAFCO-Frame's own list in its drawing data, and what its version does not design: the head of the end wall columns unless the run lists that connection, the stair connections before 1.0.11.7 */
 const CP_DATA = new Map();
 async function cpUndesigned(ctx, j) {
   const out = [], s = j.result.summary || {}, F = stFields(ctx, j) || {}, f = (j.result.files || []).find(x => x.kind === 'design_data'), str = v => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
   if (f) { if (!CP_DATA.has(j.id)) { const b = f.path ? (await getBlob(f.path)).blob : await rfBlob(j.id, f.name); CP_DATA.set(j.id, JSON.parse(await b.text())); }
     for (const m of Array.isArray(CP_DATA.get(j.id)?.missing) ? CP_DATA.get(j.id).missing : []) if (/not designed/i.test(m?.why || '')) out.push(/end_wall_columns.*head/.test(m.path || '') ? CP_HEAD : `${m.path}: ${m.why}`); }
-  if (String(j.result.version || '').split('.').slice(0, 3).map(Number).reduce((a, x) => a * 1000 + (x || 0), 0) <= 1000011) {
-    if ((s.geometry?.ewc || []).length) out.push(CP_HEAD);
-    if (/stair/i.test(str(F.mezzanine)) && !/"stair":(""|null|"no")(?![^]*"stair":"[^"n])/i.test(str(F.mezzanine))) out.push(L('وصلات السلم', 'Stair connections'));
-  }
+  const old = v => rf75Old(j.result.version, v), heads = (Array.isArray(s.connections) ? s.connections : []).some(c => /(end ?wall|ewc).*head|head.*(end ?wall|ewc)/i.test(String(c?.name ?? '')));
+  if (old('1.0.12') && !heads && (s.geometry?.ewc || []).length) out.push(CP_HEAD);
+  if (old('1.0.11.7') && /stair/i.test(str(F.mezzanine)) && !/"stair":(""|null|"no")(?![^]*"stair":"[^"n])/i.test(str(F.mezzanine))) out.push(L('وصلات السلم', 'Stair connections'));
   return [...new Set(out)];
 }
 const CP_HEAD = L('وصلة راس عمود الحائط النهائي', 'Head connection of the end wall columns');
