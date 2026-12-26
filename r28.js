@@ -22,7 +22,7 @@ async function pcAuto(code) {
   let items = [];
   if (rf) { const { data: q } = await S.sb.from('quote_docs').select('data,rev').eq('rfq_id', rf.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle();
     items = (q?.data?.items || []).filter(i => pcN(i.amount) || pcN(i.unit_price)).map(i => ({ desc: String(i.desc || '').replace(/\s*\n\s*/g, ' ').trim(), unit: i.unit || 'L.S', qty: pcN(i.qty) || 1, price: pcN(i.unit_price) || pcN(i.amount), total: pcN(i.amount) || pcN(i.qty) * pcN(i.unit_price) })); }
-  if (!items.length && pcN(p?.contract_value)) items = [{ desc: 'Contract works', unit: 'L.S', qty: 1, price: pcN(p.contract_value), total: pcN(p.contract_value) }];
+  if (!items.length && pcN(p?.contract_value)) items = [{ desc: 'Contract works', unit: 'L.S', qty: 1, price: noVat(p.contract_value), total: noVat(p.contract_value) }];
   const paidOf = s => { const ir = irs.find(r => r.id === s.ir_id && r.status !== 'rejected'); const c = ir && cols.find(x => x.move_id === ir.move_id && x.status === 'collected'); return c ? pcN(c.collected_amount) : 0; };
   const ms = ps.length ? ps.map(s => ({ label: s.description?.trim() || `${PC_EV[s.event] || PC_EV.other} ${fmt(s.pct || 0)}%`, pct: pcN(s.pct), paid: paidOf(s), done: s.event === 'contract' || s.status !== 'waiting' }))
     : [{ label: 'Advance Payment 100%', pct: 100, paid: 0, done: false }];
@@ -199,7 +199,7 @@ async function claimsTab(el, code) {
         <p class="muted">${L('القيمة = إجمالي الشغل المنفّذ ناقص اللي اتطلب فواتير بيه قبل كده — تقدر تعدّلها.', 'Amount = total work done minus what was already requested — editable.')}</p>`,
       foot: `<button class="btn green" id="pi-ok">📤 ${L('إرسال للحسابات', 'Send to accounts')}</button>` });
     $('#pi-ok', m.el).onclick = async () => { const amt = Number($('#pi-a', m.el).value); if (!(amt > 0)) return toast(L('اكتب القيمة', 'Enter the amount'), true);
-      try { const { data: p } = await S.sb.from('v_projects').select('contract_value').eq('project_no', code).maybeSingle(); const cv = pcN(p?.contract_value);
+      try { const { data: p } = await S.sb.from('v_projects').select('contract_value').eq('project_no', code).maybeSingle(); const cv = noVat(p?.contract_value);
         const { data: r, error } = await S.sb.from('invoice_requests').insert({ status: 'requested', project_no: code, milestone: $('#pi-m', m.el).value, pct: cv ? Math.round(amt / cv * 10000) / 100 : null, amount: amt, description: $('#pi-d', m.el).value.trim() || null, requested_by_name: ME().full_name || null }).select().single(); if (error) throw error;
         try { const f = await pcFile(c); await attachFiles(code, 'accounts', [f], { job_id: r.id, kind: 'inv_request' }); } catch (e) { console.warn(e); }
         try { const ds = await fetchAll(() => S.sb.from('pay_schedule').select('id,event,status').eq('project_no', code).eq('status', 'due').order('seq')).catch(() => []);

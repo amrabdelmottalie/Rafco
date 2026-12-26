@@ -483,10 +483,12 @@ async function setStage({ items, stage, val, dept, pno, roles, title }) {
 { const order = ['pdash', 'pr_requests', 'pos', 'suppliers']; const ent = Object.entries(PAGES); for (const k of Object.keys(PAGES)) delete PAGES[k];
   const firstProc = ent.findIndex(([, v]) => v.g === 'proc');
   ent.forEach(([k, v], i) => { if (i === firstProc) order.forEach(o => { const e = ent.find(x => x[0] === o); if (e) PAGES[o] = e[1]; }); if (!order.includes(k)) PAGES[k] = v; }); }
+// contract values and the payment schedule are kept WITH VAT; invoice requests are before VAT, and Accounts add it once
+const noVat = v => hal(nz(v) / 1.15);
 async function invoiceReqTab(el, code) {
   const [{ data: p }, reqs, cols] = await Promise.all([S.sb.from('v_projects').select('*').eq('project_no', code).maybeSingle(), fetchAll(() => S.sb.from('invoice_requests').select('*').eq('project_no', code).order('id')),
     fetchAll(() => S.sb.from('collections').select('*').eq('project_no', code).order('id')).catch(() => [])]);
-  const cv = nz(p?.contract_value), live = reqs.filter(r => r.status !== 'rejected'), pctUsed = cv ? live.reduce((a, r) => a + nz(r.amount), 0) / cv * 100 : live.reduce((a, r) => a + nz(r.pct), 0);
+  const cv = noVat(p?.contract_value), live = reqs.filter(r => r.status !== 'rejected'), pctUsed = cv ? live.reduce((a, r) => a + nz(r.amount), 0) / cv * 100 : live.reduce((a, r) => a + nz(r.pct), 0);
   const pm = can.pm();
   el.innerHTML = `<div class="card"><div class="kpis"><div class="kpi"><div class="v num">${money(cv)}</div><div class="l">${L('قيمة العقد (قبل الضريبة)', 'Contract value (before VAT)')}</div></div>
       <div class="kpi"><div class="v num">${fmt(pctUsed, 1)}%</div><div class="l">${L('اتطلب فواتير بيه', 'Already requested')}</div></div><div class="kpi"><div class="v num">${fmt(Math.max(0, 100 - pctUsed), 1)}%</div><div class="l">${L('فاضل من العقد', 'Remaining')}</div></div>
@@ -624,12 +626,20 @@ async function payEvents(pno) {   // which project events already happened
   return { contract: cons.some(c => c.status === 'approved') || S.projects.some(p => p.project_no === pno), design_ab: ab('design'), shop_ab: ab('detailing'), supply: dns.length > 0,
     erection: nz(prog.installation) > 0, handover: nz(prog.installation) >= 99.9 || ords.some(o => o.stage === 'installation' && o.status === 'done'), other: false };
 }
+// The schedule RAFCO AI read from a contract, as rows WITH VAT like the contract value. The contract may state its amounts before VAT (vat_included: false).
+// A payment with a % is that % of the contract value; its own amount is kept only where it says the same (the % is rounded, the amount is exact).
+function aiPayRows(x, cv) {
+  const k = x.vat_included === false ? 1.15 : 1, v = nz(cv) || hal(nz(x.contract_value) * k);
+  return { v, rows: (x.payments || []).map(p => { const a = nz(p.amount) ? hal(nz(p.amount) * k) : null, c = v && nz(p.pct) ? hal(v * nz(p.pct) / 100) : null;
+    return { description: p.description || '', pct: p.pct ?? (v && a ? Math.round(a / v * 10000) / 100 : null), amount: c != null && (a == null || Math.abs(a - c) > c * 0.005) ? c : a, event: PAY_EV[p.event] ? p.event : 'other' }; }) };
+}
+// The payments must add up to the contract value, both with VAT: returns the sum when they don't, otherwise 0
+function paySumOff(rows, v) { if (!nz(v)) return 0; const t = hal(rows.reduce((a, r) => a + (nz(r.amount) || v * nz(r.pct) / 100), 0)); return Math.abs(t - v) > Math.max(1, v * 0.005) ? t : 0; }
+const paySumAsk = (t, v) => confirmBox(L(`مجموع الدفعات ${money(t)} وقيمة العقد ${money(v)}، والاتنين المفروض شامل الضريبة.${Math.abs(t * 1.15 - v) <= Math.max(1, v * 0.005) ? ' شكل الدفعات مكتوبة قبل الضريبة.' : ''} الفواتير بتتحسب من الدفعات. تكمل برضه؟`, `The payments add up to ${money(t)} and the contract value is ${money(v)}; both should be with VAT.${Math.abs(t * 1.15 - v) <= Math.max(1, v * 0.005) ? ' The payments look like they are before VAT.' : ''} Invoices are worked out from the payments. Continue anyway?`));
 async function readSchedule(pno, contract) {
-  try { const f = await getBlob(contract.file_path); const x = await aiRead('payment_schedule', [f], `Project ${pno}, contract value ${contract.value || ''}`);
+  try { const f = await getBlob(contract.file_path); const x = await aiRead('payment_schedule', [f], `Project ${pno}, contract value ${contract.value ? contract.value + ' (with 15% VAT)' : ''}`);
     if (!x.found || !(x.payments || []).length) throw new Error(x.notes || 'not found');
-    const cv = nz(contract.value) || nz(x.contract_value);
-    await S.sb.from('pay_schedule').insert(x.payments.map((p, i) => ({ project_no: pno, seq: p.seq || i + 1, description: p.description || null, pct: p.pct ?? (cv && p.amount ? Math.round(p.amount / cv * 10000) / 100 : null),
-      amount: p.amount ?? (cv && p.pct ? Math.round(cv * p.pct) / 100 : null), event: PAY_EV[p.event] ? p.event : 'other', status: 'waiting', source: 'ai' })));
+    await S.sb.from('pay_schedule').insert(aiPayRows(x, contract.value).rows.map((p, i) => ({ project_no: pno, seq: x.payments[i].seq || i + 1, ...p, description: p.description || null, status: 'waiting', source: 'ai' })));
     await S.sb.from('contracts').update({ schedule_status: 'read' }).eq('id', contract.id);
     await notify('sales', `💰 ${pno}: ${L('RAFCO AI قرأ جدول الدفعات من العقد — راجعه وأكده', 'RAFCO AI read the payment schedule from the contract — review and confirm')}`, { project_no: pno, kind: 'pm' });
     return true;
@@ -641,12 +651,12 @@ async function paySchedTab(el, pno) {
   let rows = await paySchedCheck(pno);
   const sales = can.sales() || isCEO(), pm = can.pm(), cv = nz(p?.contract_value || con?.value), redraw = () => paySchedTab(el, pno);
   const confirmed = rows.length && rows.every(r => r.confirmed_by_name);
-  el.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>💰 ${L('جدول الدفعات', 'Payment schedule')}</b><span class="muted">${L('قيمة العقد', 'Contract value')}: <b class="num">${money(cv)}</b></span>
+  el.innerHTML = `<div class="card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>💰 ${L('جدول الدفعات', 'Payment schedule')}</b><span class="muted">${L('قيمة العقد (شامل الضريبة)', 'Contract value (incl. VAT)')}: <b class="num">${money(cv)}</b></span>
       ${confirmed ? `<span class="pill in">✔ ${L('متأكد', 'Confirmed')}</span>` : rows.length ? `<span class="pill ret">${L('محتاج تأكيد السيلز', 'Needs sales confirmation')}</span>` : ''}<div class="grow"></div>
       ${sales && con?.file_path && !rows.length ? `<button class="btn ghost sm" id="ps-ai">✨ ${L('اقرأ من العقد', 'Read from the contract')}</button>` : ''}${sales ? `<button class="btn ghost sm" id="ps-add">+ ${L('دفعة', 'Payment')}</button>` : ''}
       ${sales && rows.length && !confirmed ? `<button class="btn green sm" id="ps-cf">✔ ${L('تأكيد الجدول', 'Confirm the schedule')}</button>` : ''}</div>
     ${con?.schedule_status === 'manual_needed' && !rows.length ? `<div class="msg wait">${L('مقدرناش نقرا جدول الدفعات من العقد — السيلز يدخله يدوي.', 'The schedule could not be read from the contract — sales enters it manually.')}</div>` : ''}
-    <table class="grid"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>%</th><th>${L('القيمة', 'Amount')}</th><th>${L('مربوطة بـ', 'Linked to')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
+    <table class="grid"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>%</th><th>${L('القيمة شامل الضريبة', 'Amount incl. VAT')}</th><th>${L('مربوطة بـ', 'Linked to')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
     ${rows.map(r => `<tr><td class="num">${r.seq}</td><td>${esc(r.description || '')}${r.source === 'ai' ? ' <span class="muted">✨</span>' : ''}</td><td class="num">${r.pct ?? ''}</td><td class="num">${money(r.amount)}</td><td>${esc(PAY_EV[r.event] || r.event)}</td>
       <td><span class="pill ${PS_ST2[r.status][1]}">${esc(PS_ST2[r.status][0])}</span></td>
       <td>${pm && r.status === 'due' ? `<button class="btn green sm" data-irq="${r.id}">🧾 ${L('اطلب الفاتورة', 'Request invoice')}</button>` : ''}${sales && ['waiting', 'due'].includes(r.status) ? ` <span class="link" data-pse="${r.id}">✎</span> <span class="del-line" data-psd="${r.id}">✕</span>` : ''}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">${L('مفيش جدول دفعات لسه', 'No payment schedule yet')}</td></tr>`}</tbody>
@@ -654,7 +664,7 @@ async function paySchedTab(el, pno) {
   const ai = $('#ps-ai', el); if (ai) ai.onclick = async () => { ai.disabled = true; ai.textContent = L('RAFCO AI بيقرا العقد…', 'RAFCO AI is reading…'); await readSchedule(pno, con); refreshInbox(); redraw(); };
   const edit = r => { const m = modal({ title: r ? `${L('دفعة', 'Payment')} ${r.seq}` : L('دفعة جديدة', 'New payment'), body: `<div class="form-grid"><div class="field"><label>#</label><input type="number" id="pe-s" value="${esc(r?.seq ?? rows.length + 1)}"></div>
       <div class="field span2"><label>${L('الوصف', 'Description')}</label><input id="pe-d" value="${esc(r?.description || '')}"></div><div class="field"><label>%</label><input type="number" step="0.01" id="pe-p" value="${esc(r?.pct ?? '')}"></div>
-      <div class="field"><label>${L('القيمة', 'Amount')}</label><input type="number" step="0.01" id="pe-a" value="${esc(r?.amount ?? '')}"></div>
+      <div class="field"><label>${L('القيمة شامل الضريبة', 'Amount incl. VAT')}</label><input type="number" step="0.01" id="pe-a" value="${esc(r?.amount ?? '')}"></div>
       <div class="field span2"><label>${L('مربوطة بحدث', 'Linked to event')}</label><select id="pe-e">${Object.entries(PAY_EV).map(([k, v]) => `<option value="${k}" ${k === r?.event ? 'selected' : ''}>${v}</option>`).join('')}</select></div></div>`, foot: `<button class="btn green" id="pe-ok">${L('حفظ', 'Save')}</button>` });
     $('#pe-p', m.el).oninput = () => { if (cv) $('#pe-a', m.el).value = Math.round(cv * nz($('#pe-p', m.el).value)) / 100; };
     $('#pe-a', m.el).oninput = () => { if (cv) $('#pe-p', m.el).value = Math.round(nz($('#pe-a', m.el).value) / cv * 10000) / 100; };
@@ -666,14 +676,16 @@ async function paySchedTab(el, pno) {
   $$('[data-psd]', el).forEach(a => a.onclick = async () => { if (!(await confirmBox(L('حذف الدفعة؟', 'Delete the payment?')))) return; await S.sb.from('pay_schedule').delete().eq('id', Number(a.dataset.psd)); redraw(); });
   const cf = $('#ps-cf', el); if (cf) cf.onclick = async () => { const tp = rows.reduce((a, r) => a + nz(r.pct), 0);
     if (Math.abs(tp - 100) > 0.5 && !(await confirmBox(`${L('مجموع النسب', 'Total %')} = ${fmt(tp, 1)}% — ${L('تأكد برضه؟', 'confirm anyway?')}`))) return;
+    const off = paySumOff(rows, cv); if (off && !(await paySumAsk(off, cv))) return;
     for (const r of rows) await S.sb.from('pay_schedule').update({ confirmed_by_name: myName() }).eq('id', r.id);
     if (con) await S.sb.from('contracts').update({ schedule_status: 'confirmed' }).eq('id', con.id);
     await logEvent({ pcode: pno }, 'note', L('جدول الدفعات اتأكد من السيلز', 'payment schedule confirmed by sales')); await paySchedCheck(pno); refreshInbox(); redraw(); };
-  $$('[data-irq]', el).forEach(b => b.onclick = () => { const r = rows.find(x => x.id === Number(b.dataset.irq));
+  $$('[data-irq]', el).forEach(b => b.onclick = () => { const r = rows.find(x => x.id === Number(b.dataset.irq)), gross = nz(r.amount) || (cv && nz(r.pct) ? hal(cv * nz(r.pct) / 100) : 0);
     const m = modal({ title: `🧾 ${L('طلب فاتورة', 'Invoice request')} — ${pno} — ${L('دفعة', 'payment')} ${r.seq}`, body: `<div class="form-grid"><div class="field"><label>${L('المرحلة', 'Milestone')}</label><input value="${esc(PAY_EV[r.event])}" disabled></div>
-        <div class="field"><label>%</label><input type="number" step="0.01" id="ir-p" value="${esc(r.pct ?? '')}"></div><div class="field"><label>${L('القيمة قبل الضريبة', 'Amount before VAT')}</label><input type="number" step="0.01" id="ir-a" value="${esc(r.amount ?? '')}"></div>
+        <div class="field"><label>%</label><input type="number" step="0.01" id="ir-p" value="${esc(r.pct ?? '')}"></div><div class="field"><label>${L('القيمة قبل الضريبة', 'Amount before VAT')}</label><input type="number" step="0.01" id="ir-a" value="${gross ? noVat(gross) : ''}"><div class="muted" id="ir-g" style="font-size:12px"></div></div>
         <div class="field span2"><label>${L('الأعمال اللي اتعملت', 'Work completed')}</label><textarea id="ir-d" rows="3">${esc(r.description || '')}</textarea></div>
         <div class="field span2"><label>${L('المرفقات', 'Attachments')}</label><input type="file" id="ir-f" multiple></div></div>`, foot: `<button class="btn green" id="ir-ok">📤 ${L('إرسال للحسابات', 'Send to accounts')}</button>` });
+    const show = () => { $('#ir-g', m.el).textContent = L(`مع ضريبة 15%: ${money(hal(nz($('#ir-a', m.el).value) * 1.15))} — الدفعة في الجدول شامل الضريبة: ${money(gross)}`, `With 15% VAT: ${money(hal(nz($('#ir-a', m.el).value) * 1.15))} — payment in the schedule incl. VAT: ${money(gross)}`); }; $('#ir-a', m.el).oninput = show; show();
     $('#ir-ok', m.el).onclick = async () => { const amt = Number($('#ir-a', m.el).value); if (!(amt > 0)) return toast(L('اكتب القيمة', 'Enter the amount'), true);
       try { const { data: ir, error } = await S.sb.from('invoice_requests').insert({ status: 'requested', project_no: pno, milestone: PAY_MS[r.event] || 'other', pct: Number($('#ir-p', m.el).value) || null, amount: amt, description: $('#ir-d', m.el).value.trim() || null, requested_by_name: myName() }).select().single(); if (error) throw error;
         const fs = [...$('#ir-f', m.el).files]; if (fs.length) await attachFiles(pno, 'accounts', fs, { job_id: ir.id, kind: 'inv_request' });
@@ -883,7 +895,7 @@ function submitContract(r) {
   const cv = () => nz($('#ct-v', m.el).value);
   const draw = () => {
     const tp = rows.reduce((a, x) => a + nz(x.pct), 0);
-    $('#ct-rows', m.el).innerHTML = `<table class="grid"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>%</th><th>${L('القيمة', 'Amount')}</th><th>${L('مربوطة بـ', 'Linked to')}</th><th></th></tr></thead><tbody>
+    $('#ct-rows', m.el).innerHTML = `<table class="grid"><thead><tr><th>#</th><th>${L('الوصف', 'Description')}</th><th>%</th><th>${L('القيمة شامل الضريبة', 'Amount incl. VAT')}</th><th>${L('مربوطة بـ', 'Linked to')}</th><th></th></tr></thead><tbody>
       ${rows.map((x, i) => `<tr><td class="num">${i + 1}</td><td><input data-k="description" data-i="${i}" value="${esc(x.description || '')}"></td>
         <td><input type="number" step="0.01" data-k="pct" data-i="${i}" value="${esc(x.pct ?? '')}" style="width:80px"></td><td><input type="number" step="0.01" data-k="amount" data-i="${i}" value="${esc(x.amount ?? '')}" style="width:120px"></td>
         <td><select data-k="event" data-i="${i}">${Object.entries(PAY_EV).map(([k, v]) => `<option value="${k}" ${k === x.event ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
@@ -906,20 +918,21 @@ function submitContract(r) {
   $('#ct-ai', m.el).onclick = async () => {
     const f = $('#ct-f', m.el).files[0]; if (!f) return toast(L('اختار ملف العقد الأول', 'Choose the contract file first'), true);
     const st = $('#ct-st', m.el), b = $('#ct-ai', m.el); b.disabled = true; st.textContent = L('RAFCO AI بيقرا العقد…', 'RAFCO AI is reading…');
-    try { const x = await aiRead('payment_schedule', [{ blob: f, name: f.name }], `Project ${r.pcode}, contract value ${cv() || ''}`);
+    try { const x = await aiRead('payment_schedule', [{ blob: f, name: f.name }], `Project ${r.pcode}, contract value ${cv() ? cv() + ' (with 15% VAT)' : ''}`);
       if (!x.found || !(x.payments || []).length) throw new Error(x.notes || L('مالقيتش جدول دفعات في الملف', 'No payment schedule found'));
-      const v = cv() || nz(x.contract_value); if (!cv() && v) $('#ct-v', m.el).value = v;
-      rows = x.payments.map(p => ({ description: p.description || '', pct: p.pct ?? (v && p.amount ? Math.round(p.amount / v * 10000) / 100 : null), amount: p.amount ?? (v && p.pct ? Math.round(v * p.pct) / 100 : null), event: PAY_EV[p.event] ? p.event : 'other' }));
+      const y = aiPayRows(x, cv()); if (!cv() && y.v) $('#ct-v', m.el).value = y.v; rows = y.rows;
       src = 'ai'; st.textContent = L('✔ اتقرا — راجع النسب والمراحل', '✔ Read — review the % and stages'); draw();
     } catch (e) { st.textContent = '✖ ' + (e.message || e); } finally { b.disabled = false; }
   };
   $('#ct-ok', m.el).onclick = async () => {
     const v = cv(), fs = [...$('#ct-f', m.el).files], tp = rows.reduce((a, x) => a + nz(x.pct), 0);
     if (!TEST_MODE() && (!v || !fs.length)) return toast(L('القيمة وملف العقد مطلوبين', 'Value and file are required'), true);
+    if (nz(r.doc_total) && Math.abs(v - nz(r.doc_total)) < 1 && !(await confirmBox(L(`القيمة ${money(v)} هي إجمالي الكوتيشن قبل الضريبة. الخانة دي شامل الضريبة (${money(hal(v * 1.15))})، والفواتير بتتحسب منها. تكمل بالقيمة دي؟`, `${money(v)} is the quotation total before VAT. This field is with VAT (${money(hal(v * 1.15))}), and invoices are worked out from it. Continue with this value?`)))) return;
     if (!$('#ct-t', m.el).value) return toast(L('اختار نوع العقد: Lump Sum / Per Ton / Per m²', 'Choose the contract type'), true);
     if (!rows.length) return toast(L('جدول الدفعات إجباري', 'The payment schedule is required'), true);
     if (rows.some(x => !nz(x.pct) && !nz(x.amount))) return toast(L('كل دفعة لازم ليها نسبة أو قيمة', 'Every payment needs a % or an amount'), true);
     if (Math.abs(tp - 100) > 0.5 && !(TEST_MODE() && await confirmBox(`${L('مجموع النسب', 'Total %')} = ${fmt(tp, 1)}% — ${L('تيست: تكمل برضه؟', 'test: continue?')}`))) return toast(`${L('مجموع النسب لازم يبقى 100% — دلوقتي', 'The total must be 100 % — now')} ${fmt(tp, 1)}%`, true);
+    const off = paySumOff(rows, v); if (off && !(await paySumAsk(off, v))) return;
     $('#ct-ok', m.el).disabled = true;
     try {
       const paths = fs.length ? await uploadFiles(r.pcode, 'contract', fs) : [null];

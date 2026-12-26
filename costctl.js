@@ -177,7 +177,7 @@ async function ccProjectView(el, code) {
   const cats = Object.keys(CC_CATS), sumB = c => bud.filter(l => l.cat === c).reduce((a, l) => a + nz(l.amount), 0);
   const sumA = (c, alloc) => A.lines.filter(l => l.cat === c && (alloc === undefined || !!l.alloc === alloc)).reduce((a, l) => a + l.amount, 0);
   const tB = cats.reduce((a, c) => a + sumB(c), 0), tDirect = A.lines.filter(l => !l.alloc).reduce((a, l) => a + l.amount, 0), tFull = A.lines.reduce((a, l) => a + l.amount, 0);
-  const sell = nz(pj.contract_value) || nz(pj.sell_value);
+  const sell = noVat(pj.contract_value) || nz(pj.sell_value);   // costs are before VAT, so the price is too
   const pctOf = (a, b) => b ? a / b * 100 : 0;
   const cls = (a, b) => !b ? '' : a > b + 0.01 ? 'neg' : a >= b * CC_ALERT ? 'warn-t' : 'ok-t';
   const ed = ccEditor();
@@ -197,7 +197,7 @@ async function ccProjectView(el, code) {
       <div class="kpi"><div class="v num">${money(tB)}</div><div class="l">${L('البادجت SAR', 'Budget SAR')}</div></div>
       <div class="kpi"><div class="v num ${cls(tDirect, tB)}">${money(tDirect)}</div><div class="l">${L('التكلفة المباشرة الفعلية', 'Actual direct cost')} — ${fmt(pctOf(tDirect, tB), 0)}%</div></div>
       <div class="kpi"><div class="v num ${cls(tFull, tB)}">${money(tFull)}</div><div class="l">${L('التكلفة الكاملة (مع التوزيع)', 'Full cost (with allocations)')}</div></div>
-      ${sell ? `<div class="kpi"><div class="v num ${sell - tFull < 0 ? 'neg' : ''}">${money(sell - tFull)}</div><div class="l">${L('الهامش الحالي', 'Current margin')} — ${fmt(pctOf(sell - tFull, sell), 1)}% ${L('من', 'of')} ${money(sell)}</div></div>` : ''}
+      ${sell ? `<div class="kpi"><div class="v num ${sell - tFull < 0 ? 'neg' : ''}">${money(sell - tFull)}</div><div class="l">${L('الهامش الحالي', 'Current margin')} — ${fmt(pctOf(sell - tFull, sell), 1)}% ${L('من', 'of')} ${money(sell)} ${L('قبل الضريبة', 'before VAT')}</div></div>` : ''}
     </div>
     ${pre ? `<p class="muted" id="cc-pre">🕘 ${L('ساعات قبل العقد:', 'Hours before the contract:')} <b class="num">${fmt(pre, 1)}</b> — ${L('للعلم بس، محسوبة أوفر هيد ومش داخلة في تكلفة المشروع.', 'for information only: they are overhead, not in this project\'s cost.')}</p>` : ''}
     <div class="card"><table class="grid bud"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('البادجت', 'Budget')}</th><th>${L('الفعلي المباشر', 'Actual direct')}</th><th>${L('موزّع', 'Allocated')}</th><th>${L('الفرق', 'Variance')}</th><th>%</th><th></th></tr></thead><tbody>
@@ -304,7 +304,7 @@ async function ccBoardData() {
   for (let i = 0; i < withB.length; i += 4) {
     const part = await Promise.all(withB.slice(i, i + 4).map(async p => { const bl = await fetchAll(() => S.sb.from('project_budget_lines').select('*').eq('project_no', p.project_no)).catch(() => []);
       const A = await ccActuals(p.project_no, bl); const b = bl.reduce((a, l) => a + nz(l.amount), 0), d = A.lines.filter(l => !l.alloc).reduce((a, l) => a + l.amount, 0), f = A.lines.reduce((a, l) => a + l.amount, 0);
-      const sell = nz(p.contract_value) || nz(p.sell_value); return { project_no: p.project_no, name: p.name, budget: b, direct: d, full: f, pct: b ? f / b * 100 : 0, sell, margin: sell ? (sell - f) / sell * 100 : null, steel: A.steel.designed }; }));
+      const sell = noVat(p.contract_value) || nz(p.sell_value); return { project_no: p.project_no, name: p.name, budget: b, direct: d, full: f, pct: b ? f / b * 100 : 0, sell, margin: sell ? (sell - f) / sell * 100 : null, steel: A.steel.designed }; }));
     out.push(...part);
   }
   return { rows: out, noBudget: projs.filter(p => !withB.includes(p)) };
