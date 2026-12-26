@@ -4,8 +4,11 @@
 
 const AI = { msgs: [], files: [], busy: false, step: '', rfqKey: null, filesOff: false, readSig: '', got: null };   // files: attached in this chat
 function aiCtx() { return S.curRfq || null; }
-// RAFCO AI shows only in Estimation (the estimator's helper) — not in the other modules
-const aiAllowed = () => !!S.profile && can.est() && S.page === 'estim';
+// RAFCO AI shows in Estimation and Design (the estimator's and the design engineer's helper) — not in the other modules.
+// Both places are for those who may see estimates (can.est); the server keeps its own rules on prices.
+const aiAllowed = () => !!S.profile && can.est() && ['estim', 'design_work', 'std_design'].includes(S.page);
+// the design job whose STAAD design screen is open: what is written there goes into the design, never into the estimation
+const aiDesign = () => S.curRfq?.design || null;
 function aiSync() {
   const ok = aiAllowed();
   if (ok && !$('#ai-fab')) aiInit();
@@ -47,7 +50,7 @@ function aiDraw() {
   $('#ac-fl').style.display = c ? '' : 'none'; $('#ac-files').checked = !AI.filesOff;
   const B = $('#ac-body');
   B.innerHTML = (AI.msgs.length ? '' : `<div class="ac-m a">${L('أهلاً 👋 أنا RAFCO AI (السيلزمان). افتح أي أوردر واسأل، وأنا هرجع لملفاته لوحدي: "ادرس المشروع"، "سعّر المباني"، "إيه الناقص في الـ Charter؟"، أو اسألني أي حاجة عن الشغل.', 'Hi 👋 I am RAFCO AI (Salesman). Open an order and ask, I use its files by myself: "study the project", "price the buildings", "what is missing in the charter?" — or ask anything.')}</div>`) +
-    AI.msgs.map((m, i) => `<div class="ac-m ${m.role === 'user' ? 'u' : m.err ? 'e' : 'a'}">${esc(m.content)}${m.proposal ? `<div style="margin-top:8px"><button class="btn green sm" data-ap="${i}">${L('طبّق الاقتراح على الاستيميشن', 'Apply to the estimation')}</button> <span class="muted">${(m.proposal.buildings || []).length} ${L('مبنى', 'buildings')}</span></div>` : ''}${m.model ? `${aiPicsHtml(m.model.model || {}, i)}<div style="margin-top:8px"><button class="btn green sm" data-md="${i}">🧊 ${L('افتح الموديل 3D', 'Open the 3D model')}</button>${c && !m.model.local && rfAiCanAdd(c) ? ` <button class="btn ghost sm" data-mb="${i}">➕ ${L('ضيف المباني في الاستيميشن', 'Add the buildings to the estimation')}</button>` : ''}</div>` : ''}${aiFilesHtml(m.files)}</div>`).join('') +
+    AI.msgs.map((m, i) => `<div class="ac-m ${m.role === 'user' ? 'u' : m.err ? 'e' : 'a'}">${esc(m.content)}${m.proposal ? `<div style="margin-top:8px"><button class="btn green sm" data-ap="${i}">${L('طبّق الاقتراح على الاستيميشن', 'Apply to the estimation')}</button> <span class="muted">${(m.proposal.buildings || []).length} ${L('مبنى', 'buildings')}</span></div>` : ''}${m.model ? `${aiPicsHtml(m.model.model || {}, i)}<div style="margin-top:8px"><button class="btn green sm" data-md="${i}">🧊 ${L('افتح الموديل 3D', 'Open the 3D model')}</button>${c && !m.model.local && rfAiCanAdd(c) ? ` <button class="btn ghost sm" data-mb="${i}">➕ ${c?.design ? L('ضيف المباني في التصميم', 'Add the buildings to the design') : L('ضيف المباني في الاستيميشن', 'Add the buildings to the estimation')}</button>` : ''}</div>` : ''}${aiFilesHtml(m.files)}</div>`).join('') +
     (AI.busy ? `<div class="ac-m a" id="ac-step">… ${esc(AI.step || L('RAFCO AI بيفكر', 'RAFCO AI is thinking'))}</div>` : '');
   if (AI.busy && AI.reading) { const s = $('#ac-step', B); s.textContent = ''; s.appendChild(AI.reading.el); }
   $$('[data-ap]', B).forEach(b => b.onclick = () => {
@@ -56,8 +59,8 @@ function aiDraw() {
     S._chatProposal = { rfq: c.id, P: m.proposal }; openRfq(c.id, 'est');
   });
   $$('[data-pic]', B).forEach(f => f.onclick = () => { const [i, k] = f.dataset.pic.split(':').map(Number), m = AI.msgs[i]; if (!c || AI.busy) return; aiEditPicture(c, m, k); });
-  $$('[data-mb]', B).forEach(b => b.onclick = async () => { const m = AI.msgs[Number(b.dataset.mb)]; if (!c) return; const row = await rfAiRow(c.id).catch(() => null) || m.model; $('#ai-chat').classList.add('hidden'); rfAiAddBuildings(c, row); });
-  $$('[data-md]', B).forEach(b => b.onclick = async () => { const m = AI.msgs[Number(b.dataset.md)]; if (!c) return; if (m.model.local) { $('#ai-chat').classList.add('hidden'); return rfAiShow3d(c, m.model.model.tabs[0][0]); } const row = await rfAiRow(c.id).catch(() => null) || m.model; $('#ai-chat').classList.add('hidden'); rfPreviewOpen([{}], [], null, { ai: row }); });
+  $$('[data-mb]', B).forEach(b => b.onclick = async () => { const m = AI.msgs[Number(b.dataset.mb)]; if (!c) return; const row = await rfAiRow(c.id).catch(() => null) || m.model; if (c.design) return aiDesignApply(c, row, m).catch(fail); $('#ai-chat').classList.add('hidden'); rfAiAddBuildings(c, row); });
+  $$('[data-md]', B).forEach(b => b.onclick = async () => { const m = AI.msgs[Number(b.dataset.md)]; if (!c) return; if (c.design) return aiDesign3d(); if (m.model.local) { $('#ai-chat').classList.add('hidden'); return rfAiShow3d(c, m.model.model.tabs[0][0]); } const row = await rfAiRow(c.id).catch(() => null) || m.model; $('#ai-chat').classList.add('hidden'); rfPreviewOpen([{}], [], null, { ai: row }); });
   B.scrollTop = B.scrollHeight;
 }
 // the client's requirements as one list, always in the same order, each with its source
@@ -328,6 +331,7 @@ async function aiCorrect(c, row, title, note, png) {
 async function aiAnswerModel(c, row, M) {
   const msg = { role: 'assistant', content: aiModelText(row.model), files: row.model.files, model: row };
   M.push(msg);
+  if (c.design) return aiDesignApply(c, row, msg);
   if (!rfAiCanAdd(c)) return;
   aiStep(L('بيكتب المباني ويفتح المعاينة 3D', 'Writing the buildings and opening the 3D preview')); aiDraw();
   const chat = $('#ai-chat'); chat?.classList.add('hidden');   // the preview opens over the order
@@ -413,11 +417,12 @@ function aiEditPicture(c, msg, k) {
   if (row.local) $('#ae-ai', md.el).remove();
   const save = async show => {
     const bad = aiEditCheck(m); if (bad) return toast(bad, true);
-    if (row.local) { try { await aiLocalSave(c, msg, m, g); } catch (e) { return fail(e); } md.close(); aiDraw(); if (show) { chat?.classList.add('hidden'); await rfAiShow3d(c, m.tabs[rfAiGroups(m).findIndex(x => x.idx.includes(i))][0]); aiBackWhenClosed(chat); } return; }
+    if (row.local) { try { await aiLocalSave(c, msg, m, g); } catch (e) { return fail(e); } md.close(); aiDraw(); if (show) { chat?.classList.add('hidden'); if (c.design) await aiDesign3d(); else { await rfAiShow3d(c, m.tabs[rfAiGroups(m).findIndex(x => x.idx.includes(i))][0]); aiBackWhenClosed(chat); } } return; }
     const next = { ...row, model: rfAiTidy(m), status: 'edited', revision: (row.revision ?? 0) + 1 };
     next.model.files = row.model.files; next.model.sources = row.model.sources || [];
     const { error } = await S.sb.from('rf_ai_models').upsert({ rfq_id: c.id, job_no: c.pcode, revision: next.revision, model: next.model, status: 'edited', updated_at: new Date().toISOString() }, { onConflict: 'rfq_id' }); if (error) return fail(error);
     msg.model = next; msg.content = aiModelText(next.model); md.close();
+    if (c.design) { chat?.classList.remove('hidden'); return aiDesignApply(c, next, msg, { show }).catch(fail); }
     if (!rfAiCanAdd(c)) return aiDraw();
     const done = await rfAiAddBuildings(c, next, { auto: true, show });
     if (done?.added) msg.content += `\n\n✔ ${L(`التعديل اتكتب في ${done.added} مبنى`, `Written into ${done.added} buildings`)}${done.extra?.length ? `. ${L('المباني دي موجودة من قبل ومش في الموديل ده، راجعها', 'These were there already and are not in this model, check them')}: ${done.extra.join(', ')}` : ''}`;
@@ -475,7 +480,8 @@ function aiLocalModel(ests) {
   }
   return m;
 }
-const aiLocalEsts = c => fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', c.id).order('building').order('id'));
+const aiLocalEsts = c => c.design ? aiDesignRows(c.design).then(a => a.map(x => ({ ...x, status: 'design' })))
+  : fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', c.id).order('building').order('id'));
 const aiLocalText = m => `🏗 ${L('ده المكتوب في البرنامج دلوقتي (من غير AI):', 'This is what is written in the program now (no AI):')}\n${m.tabs.map((t, k) => { const b = m.buildings[rfAiGroups(m)[k].idx[0]]; return `• ${t.join('، ')}: ${b.span} × ${b.length} ${L('م', 'm')}، ${L('ارتفاع', 'eave')} ${b.eave}، ${L('الباكيات', 'bays')} ${b.bays}`; }).join('\n')}`;
 async function aiLocalSend(t) {
   const c = aiCtx(), M = AI.msgs; M.push({ role: 'user', content: t }); $('#ac-in').value = '';
@@ -483,6 +489,7 @@ async function aiLocalSend(t) {
   if (!c) return say(L('افتح الأوردر الأول.', 'Open the order first.'));
   try {
     const m = aiLocalModel(await aiLocalEsts(c));
+    if (!m.buildings.length && c.design) return say(L('مفيش مبنى مكتوبة مقاساته في شغلانة التصميم دي. اكتب العرض والطول والارتفاع، أو علّم Use AI عشان يقرا ملفات العميل.', 'No building of this design job has its dimensions typed yet. Type them, or tick Use AI to read the client files.'));
     if (!m.buildings.length) return say(L('مفيش مبنى مكتوبة مقاساته في الاستيميشن. اكتب العرض والطول والارتفاع، أو علّم Use AI عشان يقرا ملفات العميل.', 'No building has its dimensions typed yet. Type them, or tick Use AI to read the client files.'));
     const asked = t !== L('وريني المباني', 'Show me the buildings') && !aiWantsModel(t);
     M.push({ role: 'assistant', content: `${asked ? L('من غير Use AI مش بفهم الكلام الحر ولا بقرا ملفات. عدّل بإيدك من الصور.\n\n', 'Without Use AI I do not understand free writing or read files. Change it by hand on the pictures.\n\n') : ''}${aiLocalText(m)}`, model: { local: true, model: m } });
@@ -493,7 +500,8 @@ async function aiLocalSend(t) {
 async function aiLocalSave(c, msg, m, g) {
   const k = rfAiGroups(m).findIndex(x => x.idx.includes(g.idx[0])), group = rfAiGroups(m)[k], tabs = m.tabs[k];
   if (!rfAiCanAdd(c)) throw new Error(L('التعديل للمهندس المسعّر بس', 'Only the estimator can change it'));
-  await needEstLibs();
+  if (c.design && !stEditable(c.design)) throw new Error(L('للعرض بس. التعديل للمهندس المستلم الشغلانة.', 'View only. The assigned engineer can change it.'));
+  if (!c.design) await needEstLibs();
   const ests = await aiLocalEsts(c), defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
   const mine = ests.filter(e => tabs.includes(e.building)), no = mine.filter(e => e.status === 'approved' || localStorage.getItem('est_draft_' + e.id));
   if (no.length) throw new Error(`${no.map(e => e.building).join('، ')}: ${L('معتمد أو فيه تعديلات مش محفوظة. احفظها أو فك الاعتماد الأول.', 'approved, or has changes not saved. Save them or unlock first.')}`);
@@ -502,11 +510,52 @@ async function aiLocalSave(c, msg, m, g) {
     const R = e.inputs?._rframe || {}, [first, ...rest] = group.idx.map(i => m.buildings[i]), fields = { ...(R.fields || {}), ...vals(first) };
     const openings = (m.openings || []).flatMap(o => { const [i, w] = String(o.wall).split(':'), n = group.idx.indexOf(Number(i)); return n < 0 ? [] : [{ ...o, wall: `${n}:${w}`, open: o.type === 'open' ? true : !!o.open }]; });
     const inputs = { ...(e.inputs || {}), _rframe: { ...R, mode: R.mode || 'frame', fields, buildings: rest.map((b, n) => ({ ...(R.buildings?.[n] || {}), ...vals(b) })), openings } };
+    if (c.design) { const { error: e1 } = await S.sb.from('design_models').update({ inputs }).eq('id', e.id); if (e1) throw e1; continue; }
     for (const [cell, v] of rfGeoCells(fields)) inputs['SUMMARY!' + cell] = v;
     const { error } = await S.sb.from('estimations').update({ inputs, results: Est.create({ ...defaults, ...inputs }).results(), updated_at: new Date().toISOString() }).eq('id', e.id); if (error) throw error;
   }
   const next = aiLocalModel(await aiLocalEsts(c));
   msg.model = { local: true, model: next }; msg.content = `${aiLocalText(next)}\n\n✔ ${L('اتحفظ في', 'Saved into')} ${tabs.join('، ')}`;
   toast(L('التعديل اتحفظ', 'The change is saved'));
-  if (S.curRfq?.id === c.id) await openRfq(c.id, 'est');
+  if (c.design) { if (aiDesign()?.id === c.design.id) await pageStaadDesign(c.design, mine[0]?.id); }
+  else if (S.curRfq?.id === c.id) await openRfq(c.id, 'est');
+}
+
+// ---------- RAFCO AI on the STAAD design screen ----------
+// called by the screen when it opens: the chat then works on the order of this design job
+function aiDesignOpen(job, r) {
+  S.curRfq = r?.id ? { id: r.id, pcode: r.pcode, project_name: r.project_name, client_id: r.client_id, client_name: r.client_name, design: job } : null;
+  aiSync(); if ($('#ai-chat') && !$('#ai-chat').classList.contains('hidden')) aiDraw();
+}
+const aiDesignRows = async job => { const { data, error } = await S.sb.from('design_models').select('id,building,inputs').eq('job_id', job.id).order('id'); if (error) throw error; return data || []; };
+// what a reading (or a hand change on its pictures) says goes into the design job: one building per separate type.
+// A building that has data is changed only when this chat wrote that data and nobody touched it since.
+async function aiDesignApply(c, row, msg, o = {}) {
+  const job = c.design, say = t => { msg.content += `\n\n${t}`; aiDraw(); };
+  if (!stEditable(job)) return say(L('الشغلانة للعرض بس، فما كتبتش حاجة.', 'View only, so nothing was written.'));
+  const m = row.model, blds = m.buildings.map((b, i) => rfClean(rfAiStrip(i ? b : { ...(m.fields || {}), ...b })));
+  const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], buildings: g.idx.slice(1).map(i => blds[i]), openings: (m.openings || []).flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
+  const have = await aiDesignRows(job), done = [], kept = []; AI.wrote = AI.wrote || {};
+  for (const g of rfAiGroups(m)) {
+    const e = have.find(x => x.building === g.name), key = `${job.id}|${g.name}`;
+    const free = e && (!e.inputs?._rframe?.job && (!Object.keys(e.inputs?._rframe?.fields || {}).length || AI.wrote[key] === JSON.stringify(e.inputs._rframe)));
+    if (e && !free) { kept.push(g.name); continue; }
+    const inputs = e ? { ...e.inputs, _rframe: { ...(e.inputs?._rframe || {}), ...part(g) } } : stInputs(part(g));
+    const q = e ? S.sb.from('design_models').update({ inputs }).eq('id', e.id) : S.sb.from('design_models').insert({ job_id: job.id, building: g.name, inputs });
+    const { data, error } = await q.select('id,inputs').single(); if (error) throw error;
+    AI.wrote[key] = JSON.stringify(data.inputs._rframe); done.push({ id: data.id, name: g.name });
+  }
+  if (done.length) msg.content += `\n\n✔ ${L('كتبت في التصميم', 'Written into the design')}: ${done.map(x => x.name).join('، ')}`;
+  if (kept.length) msg.content += `\n\n⚠ ${L('المباني دي فيها بيانات من قبل فما غيرتهاش', 'These already have data and were not changed')}: ${kept.join('، ')}`;
+  if (done.length && aiDesign()?.id === job.id) { await pageStaadDesign(job, done[0].id); if (o.show !== false) await aiDesign3d(); }
+  aiDraw();
+}
+// opens the 3D preview of the building on the screen; the chat steps aside until it is closed
+async function aiDesign3d() {
+  const until = async (f, ms) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const x = f(); if (x) return x; await new Promise(res => setTimeout(res, 200)); } return null; };
+  const btn = await until(() => $('#rf-3d'), 15000); if (!btn) return;          // without the engine on this PC there is no button
+  const chat = $('#ai-chat'), open = () => document.querySelector('.rf-pv-modal'), back = () => { chat?.classList.remove('hidden'); aiDraw(); };
+  chat?.classList.add('hidden'); btn.click();
+  if (!await until(open, 8000)) return back();
+  const obs = new MutationObserver(() => { if (!open()) { obs.disconnect(); back(); } }); obs.observe(document.body, { childList: true, subtree: true });
 }
