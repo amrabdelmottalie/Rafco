@@ -142,7 +142,7 @@ async function nrGo(root, ctx, j, row, ap, notes, takes) {
 }
 
 // ---------- what came of each note ----------
-async function nrRounds(model) { const { data, error } = await S.sb.from('st_jobs').select('id,kind,parent_id,status,decision,accepted,note_round,changes:result->changes').eq('model_id', model).order('id'); if (error) throw error; return data || []; }
+async function nrRounds(model) { const { data, error } = await S.sb.from('st_jobs').select('id,kind,parent_id,status,decision,accepted,note_round,changes:result->changes,blocked:result->blocked_by').eq('model_id', model).order('id'); if (error) throw error; return data || []; }
 /** { k: new | busy | wait | done | no | hand, t } */
 function nrState(n, rounds, takes, ctx, j) {
   const who = nrWho(n, takes), r = [...rounds].reverse().find(x => x.note_round?.notes?.includes(n.id));
@@ -155,8 +155,10 @@ function nrState(n, rounds, takes, ctx, j) {
     const c = (Array.isArray(r.changes) ? r.changes : []).find(x => Number(x?.id) === n.id); if (!c) return { k: 'no', t: L('STAAD ما ردش على الملاحظة دي', 'STAAD gave no answer to this note') };
     if (c.applied !== true) return { k: 'no', t: `${L('STAAD ما نفذهاش', 'STAAD did not carry it out')}: ${c.reason || L('من غير سبب', 'no reason given')}` };
     const m = (c.members || []).length, asked = (n.members || []).length; r.more = c.type === 'unbraced' ? L('لازم مهندس يضيف التثبيت ده في RAFCO-Frame', 'An engineer must add this bracing in RAFCO-Frame') : '';
-    r.wide = m > asked ? `${L('التعديل شمل', 'The change covers')} ${m} ${L('عضو بدل', 'members instead of')} ${asked}${L('، عشان الفريمات المتشابهة ليها نفس القطاع', ', because similar frames share a section')}` : ''; r.rule = (Array.isArray(c.breaks) ? c.breaks : []).map(b => b?.text).filter(Boolean).map(t => `<span class="pill out">${L('ضد قاعدة', 'Breaks a rule')}</span> ${esc(t)}`).join('<br>'); r.kg = Number(c.delta_kg) ? `<bdi dir="ltr">${c.delta_kg > 0 ? '+' : ''}${fmt(c.delta_kg)} kg</bdi>` : ''; }
-  const extra = n.change?.type === 'frame_field' ? '' : [r.wide, r.kg, r.more, r.rule].filter(Boolean).join(' · '), say = (k, t) => ({ k, t, extra });
+    r.wide = m > asked ? `${L('التعديل شمل', 'The change covers')} ${m} ${L('عضو بدل', 'members instead of')} ${asked}${L('، عشان الفريمات المتشابهة ليها نفس القطاع', ', because similar frames share a section')}` : ''; r.rule = (Array.isArray(c.breaks) ? c.breaks : []).map(b => b?.text).filter(Boolean).map(t => `<span class="pill out">${L('ضد قاعدة', 'Breaks a rule')}</span> ${esc(t)}`).join('<br>');
+    const far = (Array.isArray(c.over) ? c.over : []).length, side = !far && Array.isArray(c.over) && (r.blocked || []).includes('changes_over');      // the member that goes over can be a neighbour of the one that was changed
+    r.over = far ? `<span class="pill out">${L('عدّى الحد', 'Over the limit')}</span> ${far} ${L('عضو بعد التعديل', 'members after the change')}${Number(c.ratio_after) ? ` (<bdi dir="ltr">${fmt(c.ratio_after)}</bdi>)` : ''}` : side ? `<span class="pill out">${L('المبنى عدّى الحد', 'The building goes over a limit')}</span> ${L('في عضو تاني بعد التعديلات المطلوبة', 'at another member after the requested changes')}` : ''; r.kg = Number(c.delta_kg) ? `<bdi dir="ltr">${c.delta_kg > 0 ? '+' : ''}${fmt(c.delta_kg)} kg</bdi>` : ''; }
+  const extra = n.change?.type === 'frame_field' ? '' : [r.over, r.wide, r.kg, r.more, r.rule].filter(Boolean).join(' · '), say = (k, t) => ({ k, t, extra });
   // closed by this check or by a later one of the same sections. A new design chooses every section again, so an earlier member request no longer holds
   const later = rounds.filter(x => x.id > r.id), again = later.some(x => x.kind === 'design' && x.status === 'done'), closed = later.some(x => x.status === 'done' && x.decision === 'approved' && !(x.accepted || []).length);
   if (again && n.change?.type !== 'frame_field') return say('no', L('المبنى اتصمّم من جديد بعدها. ابعتها تاني', 'The building was designed again after it. Send it again'));
@@ -268,7 +270,7 @@ async function nrDraw(box, root, ctx, j, row, st, ap) {
     const [row, st, ap] = await Promise.all([stLast(ctx), stStation(), stApproval()]); if (!box.isConnected) return; NR_TYPES = nrTakes(st);
     // approved here: the sections go to RAFCO-Frame and its model to the final check without two more buttons
     if (row?.note_round) { const ok = $('#st-ok', box); if (ok) ok.addEventListener('click', () => { NR_ASK = { id: row.id, at: Date.now() }; }, true); }
-    if (NR_ASK?.id === row?.id && ['approved', 'partial'].includes(row.decision)) { if (Date.now() - NR_ASK.at < 60000) NR_AUTO = row.id; NR_ASK = null; }
+    if (NR_ASK && row && NR_ASK.id === row.id && ['approved', 'partial'].includes(row.decision)) { if (Date.now() - NR_ASK.at < 60000) NR_AUTO = row.id; NR_ASK = null; }
     if (NR_AUTO && row?.id === NR_AUTO) { const rf = $('#st-rf', box), go = $('#st-go', box); if (rf && !row.rf_applied_job && root._nrRf !== row.id) { root._nrRf = row.id; rf.click(); } else if (go && String(row.rf_applied_job) === String(j.id)) { NR_AUTO = 0; go.click(); } }
     await nrDraw(box, root, ctx, j, row, st, ap);
   } catch (e) { if (stNet(e)) return; console.error(e); if (box.isConnected && !$('#nr-err', box)) $('.panel', box)?.insertAdjacentHTML('afterend', `<div class="msg err" id="nr-err">${L('خانة الملاحظات ما اتفتحتش', 'The notes box could not be opened')}: ${esc(errText(e))}</div>`); }
