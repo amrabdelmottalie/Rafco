@@ -135,6 +135,15 @@ function assignJob(j, stage) {
       <div class="field span2"><label>${L('تعليمات', 'Instructions')}</label><textarea id="aj-n" rows="3">${esc(j.notes || '')}</textarea></div></div>
       ${j.client_comments ? `<div class="msg err">Code C — ${esc(j.client_comments)}</div>` : ''}<div id="aj-files"></div>`,
     foot: `<button class="btn green" id="aj-ok">${L('توزيع', 'Assign')}</button>` });
+  // v_users carries only the FIRST department of a person: add everyone who has this department among theirs
+  S.sb.from('profiles').select('id,pos,depts').then(({ data }) => {
+    for (const p of data || []) {
+      if (!['head', 'employee'].includes(p.pos) || !(p.depts || []).includes(stage) || us.some(u => u.id === p.id)) continue;
+      const u = (S._users || []).find(x => x.id === p.id); if (!u || u.active === false) continue;
+      us.push(u); $('#aj-u', m.el).add(new Option(`${u.full_name || u.id} — ${ROLE_AR[u.role] || u.role}`, u.id, false, u.id === j.assignee));
+    }
+    $('#aj-u', m.el).dispatchEvent(new Event('change'));
+  });
   jobFiles(j.id).then(fs => { $('#aj-files', m.el).innerHTML = fs.length ? filesHtml(fs) : ''; wireFiles(m.el, fs); });
   $('#aj-ok', m.el).onclick = async () => {
     const u = us.find(x => x.id === $('#aj-u', m.el).value), h = Number($('#aj-h', m.el).value); if (!u) return toast(L('اختار مهندس', 'Choose an engineer'), true); if (!h) return toast(L('اكتب الساعات المتوقعة', 'Enter the estimated hours'), true);
