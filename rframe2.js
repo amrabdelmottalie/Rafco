@@ -57,7 +57,7 @@ function rfVis(scope, get) {   // show only what applies
       <span class="grow"></span><button class="btn ghost sm" id="rf-3d">🧊 ${L('معاينة 3D', '3D preview')}</button></div>`);
     const panels = $('.panels', box);
     panels.insertAdjacentHTML('afterend', `<div id="rf-blds"></div><div id="rf-free"></div>`);
-    const blds = (R.buildings || []).map(x => ({ ...x }));
+    const blds = (R.buildings || []).map(x => ({ ...x })); box._blds = () => blds.map(rfClean);
     const drawB = () => { const el = $('#rf-blds', box); if (root.dataset.mode === 'free') { el.innerHTML = ''; return; }
       const keys = RF_BKEYS.concat((RF_FIELDS || []).filter(f => rfIsCrane(f.key)).map(f => f.key)).filter(k => rfDef(k));
       el.innerHTML = `${blds.map((b, i) => `<div class="panel rf-bld" data-bi="${i}"><h4>🏗 ${L('مبنى', 'Building')} ${i + 2} ${ro ? '' : `<span class="link neg" data-bx="${i}" style="float:inline-end">✕ ${L('شيل', 'Remove')}</span>`}</h4>

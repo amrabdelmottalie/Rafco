@@ -153,7 +153,7 @@ function syQuiet(root, st) {
 }
 { const base = soDraw; soDraw = function (root) {
     base(root); const g = root._so; if (!g?.box.isConnected) return; syQuiet(root, g.st); syDepthBox(root, g.st); if (!stDesigns(g.st)) return;
-    const t = $('[data-so-text]', g.box); if (t) t.textContent = L('راجع بيانات المبنى تحت ودوس الزرار مرة واحدة: STAAD بيصمّم المبنى ويختار أخف قطاعات ناجحة، وبيطلّع الموديل النهائي. RAFCO-Frame بيكتب الموديل بس، وأرقامه بتظهر للمقارنة. لو فيه موديل جاهز بنفس البيانات، بيروح لـ STAAD على طول.', 'Check the building data below and press once: STAAD designs the building, chooses the lightest sections that pass and gives the final model. RAFCO-Frame only writes the model; its figures are shown for comparison. A model that is already there for the same data goes straight to STAAD.');
+    const t = $('[data-so-text]', g.box); if (t) t.textContent = L('راجع بيانات المبنى فوق ودوس الزرار مرة واحدة: STAAD بيصمّم المبنى ويختار أخف قطاعات ناجحة، وبيطلّع الموديل النهائي. RAFCO-Frame بيكتب الموديل بس، وأرقامه بتظهر للمقارنة. لو فيه موديل جاهز بنفس البيانات، بيروح لـ STAAD على طول.', 'Check the building data above and press once: STAAD designs the building, chooses the lightest sections that pass and gives the final model. RAFCO-Frame only writes the model; its figures are shown for comparison. A model that is already there for the same data goes straight to STAAD.');
   }; }
 
 // ---------- in Design, RAFCO-Frame's own drawings, pictures and old calculation note are not made, shown or filed ----------
