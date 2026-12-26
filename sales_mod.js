@@ -92,19 +92,20 @@ async function newRfq() { return editCharter(null); }
 const CLIENT_FIELDS = [['name', 'اسم العميل (English) *'], ['name_ar', 'اسم العميل بالعربي'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'], ['city', 'المدينة'], ['street', 'الشارع'], ['district', 'الحي'], ['building_no', 'رقم المبنى'], ['postal_code', 'الرمز البريدي'], ['additional_no', 'الرقم الإضافي'],
   ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول (Attn)'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['notes', 'ملاحظات']];
 async function pageClients() {
-  await Promise.all([reloadClients(), clientBoardLoad()]); const B = S.clientBoard;
+  const held = ownProfile()?.pos === 'employee' && ownProfile()?.role === 'sales' && !fullSys();   // sees every client, changes only their own (the server decides: client_mine)
+  const [, , mine] = await Promise.all([reloadClients(), clientBoardLoad(), held ? S.sb.rpc('client_mine').then(x => x.error ? null : (x.data || []).map(String)) : null]); const B = S.clientBoard;
   const rfqs = await fetchAll(() => S.sb.from('v_rfqs').select('client_id,status,last_total'));
   const stats = {}; rfqs.forEach(x => { const s = stats[x.client_id] = stats[x.client_id] || { n: 0, won: 0, won_val: 0 }; s.n++; if (x.status === 'won') { s.won++; s.won_val += nz(x.last_total); } });
   const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }), sales: B ? clientSales(c.id).map(p => p.name).join('، ') : '' })).sort((a, b) => (a.active === false) - (b.active === false));
   $('#page').innerHTML = `<div class="page-head"><h1>العملاء</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="c-new">+ عميل</button>' : ''}<button class="btn ghost" id="c-xl">تصدير Excel</button></div>
     <div class="filters"><div><label>بحث</label><input type="search" id="c-q"></div>${B ? `<div><label>${L('السيلز', 'Salesperson')}</label><select id="c-s"><option value="">${L('الكل', 'All')}</option><option value="-">${L('مش مع حد', 'With nobody')}</option>${B.people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>` : ''}</div>
-    ${B ? `<p class="muted">${L('كل موظف مبيعات بيشوف عملاءه بس. عشان تدي عميل لموظف، اضغط على العميل.', 'Each Sales employee sees their own clients only. To give a client to an employee, click the client.')}</p>`
-      : ownProfile()?.pos === 'employee' && ownProfile()?.role === 'sales' ? `<p class="muted">${L('دول عملاءك: اللي إنت ضفتهم، واللي ليك أوردرات معاهم، واللي اتفتحولك.', 'These are your clients: those you added, those of your orders, and those given to you.')}</p>` : ''}<div id="c-grid"></div>`;
+    ${B ? `<p class="muted">${L('موظفين المبيعات بيشوفوا كل العملاء، وكل واحد بيعدّل بيانات عملاءه بس. عشان تخلي موظف يعدّل عميل، اضغط على العميل.', 'Sales employees see all clients, and each changes the details of their own only. To let an employee change a client, click the client.')}</p>`
+      : held ? `<p class="muted">${L('دول كل العملاء. تقدر تعدّل العملاء اللي إنت ضفتهم، أو ليك أوردرات معاهم، أو اتفتحولك.', 'These are all the clients. You can change those you added, those of your orders, and those given to you.')}</p>` : ''}<div id="c-grid"></div>`;
   const cols = [{ key: 'name', label: 'العميل', f: r => `${esc(r.name)}${r.active === false ? ` <span class="pill gray">${L('موقوف', 'inactive')}</span>` : ''}` }, { key: 'name_ar', label: 'بالعربي' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
     { key: 'phone', label: 'الجوال', f: c => `<span class="ltr">${esc(c.phone || '')}</span>` }, { key: 'email', label: 'الإيميل', f: c => `<span class="ltr">${esc(c.email || '')}</span>` },
     { key: 'vat_no', label: 'الرقم الضريبي' }, { key: 'n', label: 'طلبات تسعير', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }];
   if (B) cols.splice(2, 0, { key: 'sales', label: L('السيلز', 'Salesperson'), f: c => c.sales ? esc(c.sales) : `<span class="pill gray">${L('مش مع حد', 'With nobody')}</span>` });
-  const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients')), sortKey: 'name' });
+  const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients'), !!mine && !mine.includes(String(c.id))), sortKey: 'name' });
   const find = () => { const q = $('#c-q').value.trim().toLowerCase(), who = $('#c-s')?.value || ''; g.set(rows.filter(c => (!who || (who === '-' ? !c.sales : clientSales(c.id).some(p => p.id === who))) && [c.name, c.name_ar, c.contact_person, c.city, c.phone].some(v => String(v ?? '').toLowerCase().includes(q)))); };
   $('#c-q').oninput = find; if ($('#c-s')) $('#c-s').onchange = find;
   $('#c-xl').onclick = () => exportXlsx(rows, cols, 'Clients');
@@ -115,13 +116,14 @@ async function clientBoardLoad() { const { data, error } = await S.sb.rpc('clien
 const clientSales = id => S.clientBoard.people.filter(p => S.clientBoard.links.some(l => l.c === id && l.u === p.id));
 function clientGiveHtml(c) {
   const how = p => S.clientBoard.links.filter(l => l.c === c.id && l.u === p.id).map(l => l.how), why = { added: L('هو اللي ضافه', 'added it'), order: L('ليه أوردر معاه', 'has an order with it') };
-  return `<h3 class="sec">${L('مين من المبيعات يشوف العميل ده', 'Which Sales employees see this client')}</h3>${S.clientBoard.people.map(p => { const h = how(p), own = h.filter(x => why[x]).map(x => why[x]);
+  return `<h3 class="sec">${L('مين من المبيعات يعدّل بيانات العميل ده', 'Which Sales employees can change this client')}</h3>${S.clientBoard.people.map(p => { const h = how(p), own = h.filter(x => why[x]).map(x => why[x]);
     return `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-cg="${p.id}" ${h.length ? 'checked' : ''} ${own.length ? 'disabled' : ''}> ${esc(p.name)}${own.length ? ` <span class="muted">(${own.join('، ')})</span>` : ''}</label>`; }).join('') || `<p class="muted">${L('مفيش موظفين مبيعات.', 'No Sales employees.')}</p>`}`;
 }
-function editClient(c, after) {
-  const m = modal({ title: c ? 'تعديل عميل' : 'عميل جديد', wide: true,
+function editClient(c, after, look) {   // look: somebody else's client, shown without changing
+  const m = modal({ title: look ? L('بيانات العميل', 'Client details') : c ? 'تعديل عميل' : 'عميل جديد', wide: true,
     body: `<div class="form-grid">${CLIENT_FIELDS.map(([k, l]) => `<div class="field ${['address', 'notes'].includes(k) ? 'span2' : ''}"><label>${l}</label><input data-k="${k}" value="${esc(c?.[k] ?? '')}"></div>`).join('')}</div>${c && S.clientBoard ? clientGiveHtml(c) : ''}`,
     foot: `<button class="btn green" id="c-save">حفظ</button><div class="grow"></div>${c && can.admin() ? '<button class="btn red" id="c-del">حذف</button>' : ''}` });
+  if (look) { $$('input', m.el).forEach(i => { i.disabled = true; }); $('#c-save', m.el).remove(); return; }
   $('#c-save', m.el).onclick = async () => {
     const d = {}; CLIENT_FIELDS.forEach(([k]) => { const v = $(`[data-k="${k}"]`, m.el).value.trim(); d[k] = v || null; });
     if (!d.name) return toast('اكتب اسم العميل', true);
