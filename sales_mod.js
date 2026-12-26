@@ -57,23 +57,29 @@ function rfqCols() {
   ];
 }
 async function pageRfqs() {
-  const all = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
+  const [all, cons] = await Promise.all([fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false })),
+    fetchAll(() => S.sb.from('contracts').select('id,rfq_id,file_path').eq('status', 'approved').order('id')).catch(() => [])]);
+  const conOf = Object.fromEntries(cons.map(c => [c.rfq_id, c]));   // the latest approved contract of each order
   const engs = [...new Set(all.map(r => r.engineer).filter(Boolean))].sort(), by = [...new Set(all.map(r => r.created_by_name).filter(Boolean))].sort();
   $('#page').innerHTML = `<div class="page-head"><h1>الأوردرات</h1><div class="grow"></div>
       ${can.sales() ? '<button class="btn green" id="r-new">+ New order</button>' : ''}<button class="btn ghost" id="r-xl">تصدير Excel</button></div>
     <div class="filters">
-      <div><label>الحالة</label><select id="f-st"><option value="open">المفتوحة</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div><label>الحالة</label><select id="f-st"><option value="live">${L('المفتوحة والمعتمدة', 'Open and approved')}</option><option value="open">${L('المفتوحة بس', 'Open only')}</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <div><label>المهندس</label><select id="f-eng"><option value="">الكل</option>${engs.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
       <div><label>أنشأه</label><select id="f-ser"><option value="">الكل</option><option value="__me">أوردراتي أنا</option>${by.map(s => `<option>${esc(s)}</option>`).join('')}</select></div>
       <div><label>بحث (رقم المشروع، عميل، مشروع، موقع)</label><input type="search" id="f-q"></div>
     </div><div id="r-grid"></div>`;
   if (S._rfqSt != null) { $('#f-st').value = S._rfqSt; S._rfqSt = null; }   // round 10: from the dashboard "By status"
-  const cols = rfqCols();
+  // an approved order stays in the list, with its contract one click away
+  const cols = rfqCols().map(c => c.key !== 'status' ? c : { ...c, f: r => { const k = r.status === 'won' && conOf[r.id];
+    return !k ? stPill(r.status) : `<span class="pill in">✔ ${L('تم اعتماد العقد', 'Contract approved')}</span>${k.file_path ? ` <span class="link" data-con="${r.id}">📑 ${L('افتح العقد', 'Open contract')}</span>` : ''}`; } });
+  $('#r-grid').addEventListener('click', e => { const a = e.target.closest('[data-con]'); if (!a) return; e.stopPropagation();   // before the row opens the order
+    downloadPath(conOf[a.dataset.con].file_path); }, true);
   const g = grid($('#r-grid'), { cols, rows: [], onRow: r => openRfq(r.id) });
   let cur = [];
   const filter = () => {
     const st = $('#f-st').value, en = $('#f-eng').value, se = $('#f-ser').value, q = $('#f-q').value.trim().toLowerCase();
-    cur = all.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : r.status === st)) && (!en || r.engineer === en) && (!se || (se === '__me' ? r.created_by === S.user.id : r.created_by_name === se)) &&
+    cur = all.filter(r => (!st || (st === 'open' || st === 'live' ? OPEN_ST.includes(r.status) || (st === 'live' && r.status === 'won') : r.status === st)) && (!en || r.engineer === en) && (!se || (se === '__me' ? r.created_by === S.user.id : r.created_by_name === se)) &&
       (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name, r.location, r.notes].some(v => String(v ?? '').toLowerCase().includes(q))));
     g.set(cur);
   };
