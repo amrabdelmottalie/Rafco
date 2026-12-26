@@ -60,7 +60,7 @@ function qpDoc(o, d, after) {
   const q = o.can_quality && o.open, s = o.can_sales && o.open, work = q && ['required', 'in_progress'].includes(d.status), docF = d.files.filter(f => f.kind === 'qa'), appr = d.files.filter(f => f.kind === 'qa_approval');
   const old = o.docs.filter(x => x.kind === d.kind && x.id !== d.id && x.status !== 'not_needed'), btn = (id, c, t) => `<button class="btn ${c}" id="${id}">${t}</button>`;
   const m = modal({ wide: true, title: `🤝 ${qaLabel(d.kind)} — ${o.pcode} — Rev${revS(d.rev)}`, body: `<p>${qpPill(d.status)} ${d.prepared_by_name ? '— ' + esc(d.prepared_by_name) : ''} ${d.need_by ? `— ${L('مطلوب قبل', 'needed by')} <span class="num">${esc(d.need_by)}</span>` : ''}</p>
-      ${d.ask_note ? `<div class="msg wait" style="white-space:pre-line">${esc(d.ask_note)}</div>` : ''}${d.asked.length ? `<h3 class="sec">${L('ملفات من المبيعات', 'Files from Sales')}</h3>${filesHtml(d.asked, 'qpa')}` : ''}
+      ${d.ask_note ? `<div class="msg wait" style="white-space:pre-line">${esc(d.ask_note)}</div>` : ''}${d.asked.length ? `<h3 class="sec">${L('ملفات من المبيعات', 'Files from Sales')}${d.asked.length > 1 ? ` <button class="btn green sm" id="qpa-all">${allLabel(zipList(d.asked).length)}</button>` : ''}</h3>${filesHtml(d.asked, 'qpa')}` : ''}
       <div class="form-grid"><div class="field span2"><label>${L('العنوان', 'Title')}</label><input id="qpd-t" value="${esc(d.title || '')}" ${work ? '' : 'disabled'}></div></div>
       ${d.kind === 'finishing' ? `<h3 class="sec">${L('نظام التشطيب', 'Finishing system')}</h3><div id="qpd-fin">${finishingForm(d.finishing)}</div>` : ''}
       <h3 class="sec">${L('ملفات المستند', "The paper's files")}</h3>${filesHtml(docF, 'qpf')}${work ? '<input type="file" id="qpd-up" multiple>' : ''}
@@ -71,7 +71,7 @@ function qpDoc(o, d, after) {
       ${s && d.status === 'ready' ? btn('qpd-sent', 'green', '✔ ' + L('اتبعت للعميل', 'Sent to the client')) + btn('qpd-back', 'ghost', '↩ ' + L('رجّعه للجودة', 'Back to Quality')) : ''}
       ${q && d.status === 'sent' ? ['A', 'B', 'C'].map(c => `<button class="btn ${c === 'C' ? 'red' : 'green'}" data-qpcode="${c}">Code ${c}</button>`).join('') : ''}
       ${(q || s) && ['required', 'in_progress', 'ready'].includes(d.status) ? btn('qpd-no', 'ghost', '✖ ' + L('مش مطلوب', 'Not needed')) : ''}` });
-  const el = m.el, fin = $('#qpd-fin', el); wireFiles(el, d.asked, 'qpa'); wireFiles(el, docF, 'qpf'); wireFiles(el, appr, 'qpc');
+  const el = m.el, fin = $('#qpd-fin', el); wireFiles(el, d.asked, 'qpa'); wireAll($('#qpa-all', el), () => d.asked, () => `${o.pcode}_client.zip`); wireFiles(el, docF, 'qpf'); wireFiles(el, appr, 'qpc');
   if (fin && !work) $$('input,select,button', fin).forEach(x => { x.disabled = true; });
   if (fin && work) { fin.addEventListener('input', () => { $('#fn-tot', el).textContent = fmt(finishingRead(el).total_dft, 0); });
     fin.addEventListener('click', e => { const x = e.target.closest('[data-fx]'), add = e.target.closest('#fn-add'); if (!x && !add) return; const f = finishingRead(el); if (add) f.coats.push({ coat: '', product: '', dft: '' }); else f.coats.splice(Number(x.dataset.fx), 1); fin.innerHTML = finishingForm(f); }); }
