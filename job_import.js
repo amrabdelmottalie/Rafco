@@ -214,6 +214,10 @@ function jiCharter(P) {
     const o = { ...newCharter().buildings[0], name: b.name, width: jiMm(d.width), length: jiMm(d.length), eave_height: jiMm(d.height) }, put = (k, ...v) => { const x = v.map(jiS).find(Boolean); if (x) o[k] = x; };
     put('main_frames', g.main_frames, q.frame_type); put('width_module', g.width_module, q.width_module); put('roof_slope', g.roof_slope, q.roof_slope, f.slope); put('bay_spacing', g.bay_spacing, jiBays(f.bays, d.length), q.bay_spacing); put('end_frames', g.end_frames, f.endwall); put('roof_cladding', g.roof_cladding, clad(r.roof_type), f.roof); put('wall_cladding', g.wall_cladding, clad(r.wall_type), f.wall);
     for (const k of ['hz_area', 'base_level', 'endwall_cols', 'int_bracing', 'ext_bracing']) put(k, g[k]); return o; });
+  else if (jiArr(G.buildings).length) C.buildings = jiArr(G.buildings).map((g, i) => ({ name: `B${String(i + 1).padStart(2, '0')}`, ...Object.fromEntries(CH_BLD.map(([k]) => [k, jiS(jiObj(g)[k])])), ...(jiS(jiObj(g).name) ? { name: jiS(g.name) } : {}) }));
+  else C.buildings = [{ name: 'B01', main_frames: 'As per quotation' }];
+  // the program's own cladding text (a 5 cm sandwich panel) is for a new order typed by hand: it must not stand on a job whose file didn't say it
+  const def = newCharter().buildings[0]; for (const b of C.buildings) for (const [k, w] of [['roof_cladding', 'roof'], ['wall_cladding', 'wall']]) if (!b[k] || b[k] === def[k]) b[k] = C.wp[w] ? 'As per quotation' : 'Not included';
   return C;
 }
 function jiInputs(P, b, r, client) {   // the same head cells as a building added inside the program (estimation.js seed)
