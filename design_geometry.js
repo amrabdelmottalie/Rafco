@@ -12,7 +12,7 @@ const geOf = ctx => ctx.est().inputs?._rframe?.geo || {};
 // rise over run: "1:10", "10%" or 0.1
 function geSlope(v) { const s = String(v ?? '').trim(), m = s.match(/^([\d.]+)\s*:\s*([\d.]+)$/), p = s.match(/^([\d.]+)\s*%$/), n = m ? Number(m[1]) / Number(m[2]) : p ? Number(p[1]) / 100 : Number(s); return s && isFinite(n) && n > 0 && n < 1 ? n : null; }
 // bays: a count ("4") or their widths ("6, 6, 7.5" or "3@6")
-function geBays(v) { const s = String(v ?? '').trim(); if (/^\d+$/.test(s)) return { n: Number(s) }; const a = []; for (const t of s.split(/[,+\s]+/).filter(Boolean)) { const m = t.match(/^(\d+)[@x*]([\d.]+)$/i), w = Number(m ? m[2] : t), k = m ? Number(m[1]) : 1; if (!(w > 0) || k < 1 || k > 200) return {}; for (let i = 0; i < k; i++) a.push(w); } return a.length ? { n: a.length, sum: geR(a.reduce((x, y) => x + y, 0)) } : {}; }
+function geBays(v) { const s = String(v ?? '').trim().replace(/\s*[@x×*]\s*/gi, '@'); if (/^\d+$/.test(s)) return { n: Number(s) }; const a = []; for (const t of s.split(/[,+\s]+/).filter(Boolean)) { const m = t.match(/^(\d+)@([\d.]+)$/), w = Number(m ? m[2] : t), k = m ? Number(m[1]) : 1; if (!(w > 0) || k < 1 || k > 200) return {}; for (let i = 0; i < k; i++) a.push(w); } return a.length ? { n: a.length, sum: geR(a.reduce((x, y) => x + y, 0)) } : {}; }
 const geDepth = t => { const m = String(t || '').match(/^\s*[ZC]\s*(\d+(?:\.\d+)?)/i); return m ? Number(m[1]) : null; };
 const geOpen = f => /^open/i.test(f.enclosure || '');
 // the depths RAFCO-Frame chose, and how far the outside of the end wall is from the first frame axis: its end wall girts sit in front of the end wall columns or of the end frame's flange + 4 mm, whichever is deeper
@@ -74,7 +74,7 @@ function geBad({ g, f, mono }) {
   const x = geToSteel(g, mono); if (x.slope > 1 || x.slope < 0.02) return `${L('الميل طالع', 'The slope comes out as')} ${x.slopeText}، ${L('وده بره الحدود المقبولة من 1:50 لحد 1:1. راجع الإيف والريدج.', 'outside 1:50 to 1:1. Check the eave and the ridge.')}`;
   if (!(x.span > 0 && x.eave > 0 && x.length > 0)) return L('الأبعاد بعد خصم الجيرت والمدادة طالعة صفر أو أقل', 'Nothing is left after the girts and purlins are taken off');
   if (g.clear != null && !(g.clear > 0 && g.clear < g.eave)) return L('الكلير هايت لازم يكون أقل من الإيف', 'The clear height must be less than the eave height');
-  const b = geBays(f.bays); if (b.sum != null && Math.abs(b.sum - x.length) > 0.002) return `${L('مجموع الباكيات في الفورم', 'The bays on the form add up to')} ${b.sum} m، ${L('والمفروض', 'and should be')} ${x.length} m`;
+  const b = geBays(f.bays); if (b.sum != null && Math.abs(b.sum - x.length) > 0.002) return `${L('مجموع المسافات بين البواكي', 'The bay spacings add up to')} ${b.sum} m، ${L('والطول بين أول وآخر فريم', 'and first to last frame is')} ${x.length} m. ${L('عدّل المسافات، أو وزّعها بالتساوي.', 'Change the spacings, or make them equal.')}`;
   return '';
 }
 const geKey = (g, f) => stKey({ ...Object.fromEntries(GE_KEYS.map(k => [k, g[k] ?? null])), roof: f.roof_type || '' });
@@ -166,13 +166,40 @@ function geSketch(g, mono, low, open) {
 
 const GE_SAY = { form: L('محسوب من خط الحديد', 'worked out from the steel line'), design: L('من آخر تصميم', 'from the last design'), assumed: L('مفترض، وبيتراجع بعد التصميم', 'assumed, checked after the design') };
 const geField = (b, k, t, u, ro) => `<div class="field"><label for="ge-${k}${b ? '-' + b : ''}">${t}${u ? ` (${u})` : ''}</label><input id="ge-${k}${b ? '-' + b : ''}" data-ge="${k}" data-gb="${b}" ${k === 'slope' ? 'dir="ltr"' : 'type="number" step="any" inputmode="decimal"'} ${ro}><div class="muted" data-gs="${k}" style="font-size:12px"></div></div>`;
+// the number of bays and the spacings between the frames: two views of RAFCO-Frame's one box
+const geBayBoxes = (b, ro) => `<div class="field"><label for="ge-bn${b ? '-' + b : ''}">${L('عدد البواكي', 'Number of bays')}</label><input id="ge-bn${b ? '-' + b : ''}" data-gy="n" data-gb="${b}" type="number" min="1" step="1" inputmode="numeric" ${ro}></div>
+  <div class="field"><label for="ge-bs${b ? '-' + b : ''}">${L('المسافات بين البواكي (m)', 'Bay spacings (m)')}</label><input id="ge-bs${b ? '-' + b : ''}" data-gy="s" data-gb="${b}" dir="ltr" autocomplete="off" ${ro}><div class="muted" data-gys style="font-size:12px"></div></div>`;
 const geGrid = h => `<div class="ge-grid">${h}</div>`;
 function geDims(b, { g, mono }, open, ro) {
   const S = g.sides ?? 'LR', out = open ? L('برة العمود', 'out of column') : L('برة الجيرت', 'out of girt'), W = S === 'LR' ? (open ? L('العرض من برة العمود لبرة العمود', 'Width, out to out of columns') : L('العرض من برة الجيرت لبرة الجيرت', 'Width, out of girt to out of girt')) : S ? `${L('العرض من', 'Width,')} ${out} ${L('لخط العمود المشترك', 'to the shared column line')}` : L('العرض بين خطين الأعمدة المشتركة', 'Width between the shared column lines');
-  return geGrid(geField(b, 'width', W, 'm', ro) + geField(b, 'length', open ? L('الطول من برة أول فريم لبرة آخر فريم', 'Length, out to out of end frames') : L('الطول من برة الجيرت لبرة الجيرت', 'Length, out of girt to out of girt'), 'm', ro) + geField(b, 'eave', mono ? L('الإيف الواطي، لبرة المدادة', 'Low eave, outside of purlin') : L('ارتفاع الإيف، لبرة المدادة', 'Eave height, outside of purlin'), 'm', ro) + geField(b, 'ridge', mono ? L('الإيف العالي، لبرة المدادة', 'High eave, outside of purlin') : L('ارتفاع الريدج، لبرة المدادة', 'Ridge height, outside of purlin'), 'm', ro) + geField(b, 'slope', L('ميل السقف', 'Roof slope'), '', ro) + (b ? '' : geField(0, 'clear', L('الكلير هايت عند الركبة، لو مطلوب', 'Clear height under the rafter at the knee, if required'), 'm', ro)));
+  return geGrid(geField(b, 'width', W, 'm', ro) + geField(b, 'length', open ? L('الطول من برة أول فريم لبرة آخر فريم', 'Length, out to out of end frames') : L('الطول من برة الجيرت لبرة الجيرت', 'Length, out of girt to out of girt'), 'm', ro) + geField(b, 'eave', mono ? L('الإيف الواطي، لبرة المدادة', 'Low eave, outside of purlin') : L('ارتفاع الإيف، لبرة المدادة', 'Eave height, outside of purlin'), 'm', ro) + geField(b, 'ridge', mono ? L('الإيف العالي، لبرة المدادة', 'High eave, outside of purlin') : L('ارتفاع الريدج، لبرة المدادة', 'Ridge height, outside of purlin'), 'm', ro) + geField(b, 'slope', L('ميل السقف', 'Roof slope'), '', ro) + geBayBoxes(b, ro) + (b ? '' : geField(0, 'clear', L('الكلير هايت عند الركبة، لو مطلوب', 'Clear height under the rafter at the knee, if required'), 'm', ro)));
 }
-const geSteelText = (x, b) => `${L('البحر', 'span')} ${geM(x.span)} · ${L('الإيف', 'eave')} ${geM(x.eave)} · ${L('الميل', 'slope')} <bdi dir="ltr">${esc(x.slopeText)}</bdi> · ${L('الطول بين أول وآخر فريم', 'first to last frame')} ${geM(x.length)}${b.n && b.sum == null ? ` (${esc(b.n)} ${L('باكيات', 'bays')} × ${geM(x.length / b.n)})` : ''}`;
+const geSteelText = x => `${L('البحر', 'span')} ${geM(x.span)} · ${L('الإيف', 'eave')} ${geM(x.eave)} · ${L('الميل', 'slope')} <bdi dir="ltr">${esc(x.slopeText)}</bdi> · ${L('الطول بين أول وآخر فريم', 'first to last frame')} ${geM(x.length)}`;
+/** what was typed in one of the two bay boxes -> RAFCO-Frame's box. A number alone = equal bays; null = it cannot be read */
+function geBayText(k, val, len) {
+  const s = val.trim(); if (k === 'n') return /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 200 ? String(Number(s)) : null;
+  if (/^[\d.]+$/.test(s)) { const w = Number(s), n = Math.round(len / w); return !(w > 0) || !(n >= 1 && n <= 200) ? null : Math.abs(n * w - len) <= 0.002 ? String(n) : `${n}@${w}`; }      // one spacing: every bay
+  return geBays(s).sum == null ? null : s.replace(/\s*[@x×*]\s*/gi, '@').split(/[,+\s]+/).filter(Boolean).join(', ');
+}
+const geEven = (y, len) => (len ? `${y.n}@${geR(len / y.n)}` : '');
+function geBayFill(root, el, v, all) {
+  const y = geBays(v.f.bays), len = gePart(v).length, even = y.n && y.sum == null;
+  for (const i of $$('[data-gy]', el)) if (i !== document.activeElement || all) i.value = i.dataset.gy === 'n' ? y.n ?? '' : even ? geEven(y, len) : String(v.f.bays ?? '');
+  const s = $('[data-gys]', el); if (!s) return; s.innerHTML = even ? L('متساوية، محسوبة من الطول', 'equal, worked out from the length') : `${y.sum ? `${L('مجموعها', 'add up to')} ${geM(y.sum)}. ` : ''}${root._so.ctx.ed && y.n ? `<a href="#" data-gye>${L('وزّعها بالتساوي', 'Make them equal')}</a>` : ''}`;
+  const a = $('[data-gye]', s); if (a) a.onclick = e => { e.preventDefault(); geBayPut(root, Number($('[data-gy]', el).dataset.gb), String(y.n)); };
+}
+function geBayPut(root, b, text) {
+  const i = geBox(root, b, 'bays'); if (!i) return; if (i.value !== text) { i.value = text; i.dispatchEvent(new Event('change', { bubbles: true })); }
+  geDraw(root); soDraw(root); geBayFill(root, b ? $('.ge-one', geBlds(root)[b - 1]) : $('#ge-top', root), geValues(root, root._so.ctx, b), true);
+}
+function geBayTyped(root, ctx, el, i) {
+  const b = Number(i.dataset.gb), k = i.dataset.gy, v = geValues(root, ctx, b), len = gePart(v).length, y = geBays(v.f.bays), val = i.value.trim(), text = val === '' ? String(y.n || '') : geBayText(k, val, len);
+  if (!text) { toast(k === 'n' ? L('اكتب عدد البواكي رقم صحيح من 1 لحد 200', 'Enter the number of bays, a whole number from 1 to 200') : L('اكتب المسافات بالمتر كده: 7.85, 9@7.7, 7.85', 'Enter the spacings in m like this: 7.85, 9@7.7, 7.85'), true); return geBayFill(root, el, v, true); }
+  if (val !== '' && (k === 'n' ? Number(text) === y.n : y.n && y.sum == null && text === geEven(y, len))) return geBayFill(root, el, v, true);      // left as it was
+  geBayPut(root, b, text);
+}
 function geWire(root, ctx, el) {
+  $$('[data-gy]', el).forEach(i => { i.onchange = () => geBayTyped(root, ctx, el, i); });
   $$('[data-ge]', el).forEach(i => { const b = Number(i.dataset.gb), k = i.dataset.ge; i.oninput = () => { geEdit(root, ctx, b, k, i.value.trim()); geDraw(root); soDraw(root); };
     i.onchange = () => { geWrite(root, ctx); if (k === 'slope' && geSlope(i.value)) geHold(root, ctx, b, { slope: null }); geDraw(root); }; });
 }
@@ -200,18 +227,18 @@ function geDraw(root, all) {
       <div class="muted" style="margin-top:6px">${L('كل الارتفاعات من الـ FFL ±0.00.', 'All heights are from FFL ±0.00.')}</div><div class="muted" id="ge-op" style="margin-top:6px"></div><div id="ge-cl"></div><div id="ge-out"></div>${ctx.ed ? `<div style="margin-top:10px"><button class="btn green" id="ge-ok">✔ ${L('أكّد الجيومتري', 'Confirm the geometry')}</button></div>` : ''}`;
     geWire(root, ctx, el); const b = $('#ge-ok', el); if (b) b.onclick = () => geConfirm(root, ctx);
   }
-  geFill(el, v, all); $('#ge-nm', el).textContent = many ? ` — ${geNm(0)}` : ''; $('#ge-sk', el).innerHTML = geSketch(g, mono, f.low_side, open);
+  geFill(el, v, all); geBayFill(root, el, v, all); $('#ge-nm', el).textContent = many ? ` — ${geNm(0)}` : ''; $('#ge-sk', el).innerHTML = geSketch(g, mono, f.low_side, open);
   const ops = (ctx.est().inputs?._rframe?.openings || []).length; $('#ge-op', el).textContent = ops ? `${L('الأبواب والشبابيك والفتحات', 'Doors, windows and openings')}: ${ops}. ${L('بتتضاف وتتعدل من معاينة 3D.', 'They are added and changed in the 3D preview.')}` : '';
   // the buildings beside it: each has its own geometry, above its own boxes
   geBlds(root).forEach((p, i) => { const b = i + 1, w = V[b], s = [w.mono, open, w.g.sides].join(); let o = $('.ge-one', p); if (!o) { o = document.createElement('div'); o.className = 'ge-one'; $('h4', p).after(o); }
     if (all || o._sig !== s) { o._sig = s; o.innerHTML = `<h5 class="ge-h">${L('الأبعاد الخارجية', 'Outside dimensions')} — ${geNm(b)}</h5><div class="ge-sk"></div>${geDims(b, w, open, ro)}<div class="ge-say"></div>`; geWire(root, ctx, o); }
-    geFill(o, w, all); $('.ge-sk', o).innerHTML = geSketch({ ...w.g, clear: null }, w.mono, w.f.low_side, open); const bad = geBad(w); $('.ge-say', o).innerHTML = bad ? `<div class="msg wait">${esc(bad)}</div>` : `<div class="muted">${L('خط الحديد', 'Steel line')}: ${geSteelText(geToSteel(w.g, w.mono), geBays(w.f.bays))}</div>`; });
+    geFill(o, w, all); geBayFill(root, o, w, all); $('.ge-sk', o).innerHTML = geSketch({ ...w.g, clear: null }, w.mono, w.f.low_side, open); const bad = geBad(w); $('.ge-say', o).innerHTML = bad ? `<div class="msg wait">${esc(bad)}</div>` : `<div class="muted">${L('خط الحديد', 'Steel line')}: ${geSteelText(geToSteel(w.g, w.mono))}</div>`; });
 
-  const bad = geBad(v), x = bad ? null : geToSteel(g, mono), stop = geStop(root, ctx), ok = typed.ok, b = geBays(f.bays); $('#ge-pill', el).innerHTML = stop ? `<span class="pill out">${L('محتاج تأكيد', 'Needs confirming')}</span>` : `<span class="pill in">${L('متأكد', 'Confirmed')} · ${esc(ok.by || '')} · <bdi dir="ltr">${esc(String(ok.at).slice(0, 10))}</bdi></span>`;
+  const bad = geBad(v), x = bad ? null : geToSteel(g, mono), stop = geStop(root, ctx), ok = typed.ok; $('#ge-pill', el).innerHTML = stop ? `<span class="pill out">${L('محتاج تأكيد', 'Needs confirming')}</span>` : `<span class="pill in">${L('متأكد', 'Confirmed')} · ${esc(ok.by || '')} · <bdi dir="ltr">${esc(String(ok.at).slice(0, 10))}</bdi></span>`;
   $('#ge-ax', el).innerHTML = x ? `${L('المسافة بين أول وآخر أكس', 'First to last axis')}: ${geM(x.span)}` : '';
   const cl = x && !many ? geClear(g, x, root._geJob, mono) : null, low = cl != null && g.clear != null && cl < g.clear - 0.0005;
   $('#ge-cl', el).innerHTML = cl == null ? '' : `<div class="${low ? 'msg wait' : 'muted'}" id="ge-knee">${L('الكلير هايت عند الركبة بأعماق آخر تصميم من RAFCO-Frame، قبل STAAD', 'Clear height at the knee with the depths of the last RAFCO-Frame design, before STAAD')}: ${geM(cl)}${low ? `. ${L('أقل من المطلوب', 'Less than required')} (${geM(g.clear)})` : ''}</div>`;
-  $('#ge-out', el).innerHTML = bad ? `<div class="msg wait" id="ge-bad">${esc(bad)}</div>` : `<div class="msg ${stop ? 'wait' : 'ok'}" id="ge-steel">${L('خط الحديد في RAFCO-Frame ومعاينة 3D', 'The steel line in RAFCO-Frame and the 3D preview')}: ${geSteelText(x, b)}${stop && many ? `<br>${esc(stop)}` : ''}</div>
+  $('#ge-out', el).innerHTML = bad ? `<div class="msg wait" id="ge-bad">${esc(bad)}</div>` : `<div class="msg ${stop ? 'wait' : 'ok'}" id="ge-steel">${L('خط الحديد في RAFCO-Frame ومعاينة 3D', 'The steel line in RAFCO-Frame and the 3D preview')}: ${geSteelText(x)}${stop && many ? `<br>${esc(stop)}` : ''}</div>
     ${g.level && ['crane', 'mezzanine', 'openings'].some(k => k === 'openings' ? ops : k === 'crane' ? /^y/i.test(f.crane || '') : syMezz(f)) ? `<div class="msg wait" id="ge-lv">${L('منسوب وش البيز بليت مش صفر: مناسيب الكرين والميزانين والفتحات في الفورم بتتحسب من أسفل العمود مش من الـ FFL. راجعها.', 'The base plate is not at zero: crane, mezzanine and opening levels on the form count from the column base, not from FFL. Check them.')}</div>` : ''}`;
   const ge = $('#ge-ok', el); if (ge) ge.style.display = !bad && !stop ? 'none' : '', ge.disabled = V.some(geBad); gePv(root);
 }
