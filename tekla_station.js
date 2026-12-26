@@ -141,6 +141,7 @@ function tkReturn(j, done) {
   const row = () => `<div class="form-grid" data-tkr><div class="field"><label>${L('المارك أو رقم اللوحة', 'Mark or sheet')}</label><input class="ltr" data-m></div><div class="field"><label>${L('الملاحظة', 'Comment')}</label><input data-c></div></div>`;
   const m = modal({ wide: true, title: L('رجّع اللوحات بملاحظات', 'Return the drawings with comments'), body: `<div id="tk-rows">${row()}</div><button class="btn ghost sm" id="tk-more">+ ${L('ملاحظة تانية', 'Another comment')}</button>`, foot: `<button class="btn" id="tk-ret">↩ ${L('رجّعها للمحطة', 'Send back to the station')}</button>` });
   $('#tk-more', m.el).onclick = () => $('#tk-rows', m.el).insertAdjacentHTML('beforeend', row());
+  if (typeof dnFill === 'function') dnFill(m.el, j, row);                    // the open notes of the Detailing page that name a mark or a sheet
   $('#tk-ret', m.el).onclick = async () => { const items = $$('[data-tkr]', m.el).map(r => ({ mark: $('[data-m]', r).value.trim(), comment: $('[data-c]', r).value.trim() })).filter(x => x.mark || x.comment); if (!items.length || items.some(x => !x.comment)) return toast(L('اكتب الملاحظة', 'Write the comment'), true); if (await done({ package: j.package.id, items })) m.close(); };
 }
 function tkCorrected(j, done) {
