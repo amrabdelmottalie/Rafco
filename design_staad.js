@@ -418,8 +418,23 @@ async function stEstimation(job) {
 const stRev = v => 'Rev' + String(v ?? 0).padStart(2, '0');
 // "B02 span 1 (grid A-D)" beside a building "B02" is a part of it
 const stPartOf = (name, names) => [...names].some(n => name.startsWith(n + ' ') && /span|grid|bay|بحر/i.test(name.slice(n.length)));
+const stLive = rows => (rows || []).filter(m => !m.inputs?.removed);
+// removes a building from the screen. Refused once STAAD work exists on it.
+async function stRemove(job, model, leave) {
+  if (!stEditable(job)) return toast(L('للعرض بس', 'View only'), true);
+  const { data: jobs, error } = await S.sb.from('st_jobs').select('id').eq('model_id', model.id).limit(1); if (error) return fail(error);
+  if (jobs?.length) return toast(L('المبنى ده عليه شغل STAAD، فمش هيتمسح', 'STAAD work exists on this building, so it cannot be removed'), true);
+  const m = modal({ title: L('مسح مبنى', 'Remove a building'), body: `<p>${L('تمسح المبنى', 'Remove the building')} <b class="ltr">${esc(model.building)}</b> ${L('من شغلانة التصميم دي؟', 'from this design job?')}</p>`,
+    foot: `<button class="btn" id="sd-del-ok">${L('امسح', 'Remove')}</button>` });
+  $('#sd-del-ok', m.el).onclick = async e => {
+    e.target.disabled = true; await leave();
+    const { data: now, error: e1 } = await S.sb.from('design_models').select('inputs').eq('id', model.id).maybeSingle(); if (e1) return fail(e1);
+    const { error: e2 } = await S.sb.from('design_models').update({ inputs: { ...(now?.inputs || {}), removed: { at: new Date().toISOString(), by: S.profile?.full_name || '' } } }).eq('id', model.id); if (e2) return fail(e2);
+    m.close(); toast(L('المبنى اتمسح', 'The building is removed')); pageStaadDesign(job);
+  };
+}
 const stInputs = (R, est) => ({ _rframe: { ...R, opts: { model3d: true, staad: true } }, ...(est ? { _est: { ...est, copied: new Date().toISOString() } } : {}) });
-const stEarlier = async job => ((await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50)).data || []).filter(m => m.inputs?._rframe?.fields);
+const stEarlier = async job => ((await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50)).data || []).filter(m => m.inputs?._rframe?.fields && !m.inputs.removed);
 // The first time a design job is opened: its buildings come from the last revision of the estimation. Returns what to tell the engineer when nothing came.
 async function stFromEstimation(job) {
   if ((await stEarlier(job)).length) return L('المشروع ده ليه تصميم سابق، فما جبناش بيانات الاستيميشن لوحدها. من "مبنى جديد" اختار تبدأ من التصميم السابق أو من الاستيميشن.', 'This project has an earlier design, so nothing was brought from the estimation by itself. Under "New building", start from the earlier design or from the estimation.');
@@ -488,10 +503,12 @@ async function stFromFiles(ctx, box) {
     cur.inputs = { ...I, _rframe: { ...R, ...first, fields: { ...(R.fields || {}), ...first.fields } } };
     ctx.markDirty(); md.close(); if (!(await ctx.save())) return;
     if (groups.length > 1) {
-      const { data: have, error } = await S.sb.from('design_models').select('building').eq('job_id', job.id); if (error) return fail(error);
-      const names = new Set((have || []).map(x => x.building)), add = groups.slice(1).filter(g => !names.has(g.name) && !stPartOf(g.name, names));
-      const part2 = groups.slice(1).filter(g => !names.has(g.name) && stPartOf(g.name, names)); if (part2.length) toast(`${L('دي شكلها جزء من مبنى موجود فما اتضافتش', 'These look like part of a building that is there, so they were not added')}: ${part2.map(g => g.name).join('، ')}`, true);
-      if (add.length) { const { error: e2 } = await S.sb.from('design_models').insert(add.map(g => ({ job_id: job.id, building: g.name, inputs: stInputs(part(g)) }))); if (e2) return fail(e2); }
+      const { data: have, error } = await S.sb.from('design_models').select('id,building,inputs').eq('job_id', job.id); if (error) return fail(error);
+      const names = new Set(stLive(have).map(x => x.building)), known = [...names, ...groups.map(x => x.name)], add = groups.slice(1).filter(g => !names.has(g.name) && !stPartOf(g.name, known));
+      const part2 = groups.slice(1).filter(g => !names.has(g.name) && stPartOf(g.name, known)); if (part2.length) toast(`${L('دي شكلها جزء من مبنى موجود فما اتضافتش', 'These look like part of a building that is there, so they were not added')}: ${part2.map(g => g.name).join('، ')}`, true);
+      const gone = g => have.find(x => x.building === g.name), fresh = add.filter(g => !gone(g));   // a removed one of this name takes the new values
+      for (const g of add.filter(gone)) { const { error: e3 } = await S.sb.from('design_models').update({ inputs: stInputs(part(g)) }).eq('id', gone(g).id); if (e3) return fail(e3); }
+      if (fresh.length) { const { error: e2 } = await S.sb.from('design_models').insert(fresh.map(g => ({ job_id: job.id, building: g.name, inputs: stInputs(part(g)) }))); if (e2) return fail(e2); }
       if (add.length < groups.length - 1) toast(L('فيه مبنى بنفس الاسم موجود من قبل، وسيبته زي ما هو', 'A building with the same name was there already and was kept as it is'));
       return pageStaadDesign(job, cur.id || undefined);
     }
@@ -502,18 +519,20 @@ async function stFromFiles(ctx, box) {
 async function pageStaadDesign(job, modelId, start) {
   const read = () => S.sb.from('design_models').select('*').eq('job_id', job.id).order('id'), ed = stEditable(job); let { data: models, error } = await read(), say = ''; if (error) return fail(error);
   if (ed && !models.length) { say = await stFromEstimation(job); ({ data: models, error } = await read()); if (error) return fail(error); }
+  const every = models; models = stLive(every);
   const cur = models.find(m => m.id === modelId) || models[0];
   $('#page').innerHTML = `<div class="page-head"><button class="btn ghost" id="sd-back">${L('رجوع للتصميم', 'Back to Design')}</button><h1>${L('التصميم على STAAD', 'STAAD design')} <span class="ltr">${esc(job.project_no)}</span></h1><div class="grow"></div><span class="muted" id="sd-save" role="status"></span></div>
     <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(String(job.rev ?? 0).padStart(2, '0'))}</span> · ${esc(job.assignee_name || '')}</div>
     ${ed ? '' : `<div class="msg wait">${L('للعرض بس. التعديل للمهندس المستلم الشغلانة وهي شغالة.', 'View only. The assigned engineer can edit while the job is in progress.')}</div>`}
-    <div class="chips" style="margin:10px 0">${models.map(m => `<button class="chip ${m.id === cur?.id ? 'on' : ''}" data-sdm="${m.id}">${esc(m.building)}</button>`).join('')}${ed ? `<button class="btn ghost sm" id="sd-new">+ ${L('مبنى جديد', 'New building')}</button>` : ''}</div>
+    <div class="chips" style="margin:10px 0">${models.map(m => `<span style="display:inline-flex;align-items:center;gap:2px;margin-inline-end:8px"><button class="chip ${m.id === cur?.id ? 'on' : ''}" data-sdm="${m.id}">${esc(m.building)}</button>${ed ? `<button class="btn ghost sm" data-sdx="${m.id}" title="${L('امسح المبنى', 'Remove the building')}" aria-label="${L('امسح المبنى', 'Remove the building')} ${esc(m.building)}">✕</button>` : ''}</span>`).join('')}${ed ? `<button class="btn ghost sm" id="sd-new">+ ${L('مبنى جديد', 'New building')}</button>` : ''}</div>
     ${say ? `<div class="msg wait" id="sd-say">${esc(say)}</div>` : ''}${cur ? stEstNote(cur) : ''}
     <div id="sd-b">${cur ? '' : `<div class="muted">${L('لسه مفيش مباني في الشغلانة دي.', 'This job has no buildings yet.')}</div>`}</div>`;
   let ctx = null;
   const leave = async fn => { if (ctx && ctx.ed) await ctx.save(); fn(); };
   $('#sd-back').onclick = () => leave(() => go('design_work'));
   $$('[data-sdm]').forEach(b => b.onclick = () => leave(() => pageStaadDesign(job, Number(b.dataset.sdm))));
-  if (ed) $('#sd-new').onclick = () => leave(() => stNewBuilding(job, models));
+  if (ed) $('#sd-new').onclick = () => leave(() => stNewBuilding(job, every));
+  $$('[data-sdx]').forEach(b => b.onclick = () => stRemove(job, models.find(m => m.id === Number(b.dataset.sdx)), () => leave(() => {})));
   if (!cur) { const { data: r } = await S.sb.from('rfqs').select('id,project_name,client_name,client_id').eq('pcode', job.project_no).limit(1).maybeSingle(); if ($('#sd-b')) aiDesignOpen(job, r && { ...r, pcode: job.project_no }); return; }
   ctx = await stCtx(job, cur, (t, bad) => { const x = $('#sd-save'); if (x) { x.textContent = t; x.className = bad ? 'neg' : 'muted'; } });
   if ($('#sd-b')) aiDesignOpen(job, ctx.r);
@@ -523,15 +542,16 @@ async function pageStaadDesign(job, modelId, start) {
 
 async function stNewBuilding(job, models) {
   const src = await stSources(job);
-  const m = modal({ title: L('مبنى جديد', 'New building'), body: `<div class="field"><label for="sd-n">${L('اسم المبنى', 'Building name')}</label><input id="sd-n" maxlength="60" value="${esc('B' + String(models.length + 1).padStart(2, '0'))}"></div>
+  const m = modal({ title: L('مبنى جديد', 'New building'), body: `<div class="field"><label for="sd-n">${L('اسم المبنى', 'Building name')}</label><input id="sd-n" maxlength="60" value="${esc('B' + String(stLive(models).length + 1).padStart(2, '0'))}"></div>
     <div class="field"><label for="sd-s">${L('ابدأ من', 'Start from')}</label><select id="sd-s"><optgroup label="${L('موديل جديد', 'New model')}"><option value="draw">${L('ارسم الموديل في RAFCO-Frame', 'Build it in RAFCO-Frame')}</option><option value="dxf">${L('استورد DXF', 'Import a DXF')}</option><option value="files">${L('اقرا الموديل من ملفات العميل', 'Read it from the client files')}</option></optgroup>${src.length ? `<optgroup label="${L('نسخة من موديل موجود', 'Copy of an existing model')}">${src.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join('')}</optgroup>` : ''}</select><div class="muted" id="sd-h"></div></div>`,
     foot: `<button class="btn" id="sd-ok">${L('أضف المبنى', 'Add building')}</button>` });
   $('#sd-s', m.el).onchange = e => { const v = e.target.value, x = src[Number(v)]; if (x) $('#sd-n', m.el).value = x.name;
     $('#sd-h', m.el).textContent = v === 'dxf' ? L('RAFCO-Frame بيصمم موديل الـ DXF، بس لسه مش بيطلع له ملف STAAD.', 'RAFCO-Frame designs a DXF model, but does not make its STAAD file yet.') : v === 'files' ? L('بيبعت ملفات الطلب لخدمة ذكاء اصطناعي بره الشركة، وبعدها تراجع القيم.', 'Sends the request files to an AI service outside the company. You then check the values.') : ''; };
   $('#sd-ok', m.el).onclick = async e => { const name = $('#sd-n', m.el).value.trim(), v = $('#sd-s', m.el).value; if (!name) return toast(L('اكتب اسم المبنى', 'Enter the building name'), true);
-    if (models.some(x => x.building === name)) return toast(L('فيه مبنى بنفس الاسم', 'A building has this name already'), true);
+    if (stLive(models).some(x => x.building === name)) return toast(L('فيه مبنى بنفس الاسم', 'A building has this name already'), true);
     const R = src[Number(v)]?.R || (v === 'dxf' ? { mode: 'free' } : {});
-    const { data, error } = await S.sb.from('design_models').insert({ job_id: job.id, building: name, inputs: stInputs(R, src[Number(v)]?.est) }).select('id').single();
+    const old = models.find(x => x.building === name), t = S.sb.from('design_models'), row = { inputs: stInputs(R, src[Number(v)]?.est) };
+    const { data, error } = await (old ? t.update(row).eq('id', old.id) : t.insert({ job_id: job.id, building: name, ...row })).select('id').single();
     if (error) return fail(error); m.close(); pageStaadDesign(job, data.id, v); };
 }
 

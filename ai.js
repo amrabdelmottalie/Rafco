@@ -480,7 +480,7 @@ function aiLocalModel(ests) {
   }
   return m;
 }
-const aiLocalEsts = c => c.design ? aiDesignRows(c.design).then(a => a.map(x => ({ ...x, status: 'design' })))
+const aiLocalEsts = c => c.design ? aiDesignRows(c.design).then(a => stLive(a).map(x => ({ ...x, status: 'design' })))
   : fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', c.id).order('building').order('id'));
 const aiLocalText = m => `🏗 ${L('ده المكتوب في البرنامج دلوقتي (من غير AI):', 'This is what is written in the program now (no AI):')}\n${m.tabs.map((t, k) => { const b = m.buildings[rfAiGroups(m)[k].idx[0]]; return `• ${t.join('، ')}: ${b.span} × ${b.length} ${L('م', 'm')}، ${L('ارتفاع', 'eave')} ${b.eave}، ${L('الباكيات', 'bays')} ${b.bays}`; }).join('\n')}`;
 async function aiLocalSend(t) {
@@ -528,6 +528,8 @@ function aiDesignOpen(job, r) {
   aiSync(); if ($('#ai-chat') && !$('#ai-chat').classList.contains('hidden')) aiDraw();
 }
 const aiDesignRows = async job => { const { data, error } = await S.sb.from('design_models').select('id,building,inputs').eq('job_id', job.id).order('id'); if (error) throw error; return data || []; };
+// still as the chat wrote it? The screen adds its own values beside them, so only what was written is compared
+const aiSame = (was, now) => was === null || typeof was !== 'object' ? String(was) === String(now) : !!now && typeof now === 'object' && Object.keys(was).every(k => aiSame(was[k], now[k]));
 // what a reading (or a hand change on its pictures) says goes into the design job: one building per separate type.
 // A building that has data is changed only when this chat wrote that data and nobody touched it since.
 async function aiDesignApply(c, row, msg, o = {}) {
@@ -535,15 +537,16 @@ async function aiDesignApply(c, row, msg, o = {}) {
   if (!stEditable(job)) return say(L('الشغلانة للعرض بس، فما كتبتش حاجة.', 'View only, so nothing was written.'));
   const m = row.model, blds = m.buildings.map((b, i) => rfClean(rfAiStrip(i ? b : { ...(m.fields || {}), ...b })));
   const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], buildings: g.idx.slice(1).map(i => blds[i]), openings: (m.openings || []).flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
-  const have = await aiDesignRows(job), done = [], kept = []; AI.wrote = AI.wrote || {};
+  const all = await aiDesignRows(job), have = stLive(all), done = [], kept = []; AI.wrote = AI.wrote || {};
   for (const g of rfAiGroups(m)) {
     const e = have.find(x => x.building === g.name), key = `${job.id}|${g.name}`;
-    const free = e && (!e.inputs?._rframe?.job && (!Object.keys(e.inputs?._rframe?.fields || {}).length || AI.wrote[key] === JSON.stringify(e.inputs._rframe)));
-    if ((e && !free) || (!e && stPartOf(g.name, have.map(x => x.building)))) { kept.push(g.name); continue; }
+    const free = e && (!e.inputs?._rframe?.job && (!Object.keys(e.inputs?._rframe?.fields || {}).length || (AI.wrote[key] && aiSame(AI.wrote[key], e.inputs._rframe))));
+    if ((e && !free) || (!e && stPartOf(g.name, [...have.map(x => x.building), ...rfAiGroups(m).map(x => x.name)]))) { kept.push(g.name); continue; }
     const inputs = e ? { ...e.inputs, _rframe: { ...(e.inputs?._rframe || {}), ...part(g) } } : stInputs(part(g));
-    const q = e ? S.sb.from('design_models').update({ inputs }).eq('id', e.id) : S.sb.from('design_models').insert({ job_id: job.id, building: g.name, inputs });
+    const old = e || all.find(x => x.building === g.name);          // a removed one of this name takes the new values
+    const q = old ? S.sb.from('design_models').update({ inputs }).eq('id', old.id) : S.sb.from('design_models').insert({ job_id: job.id, building: g.name, inputs });
     const { data, error } = await q.select('id,inputs').single(); if (error) throw error;
-    AI.wrote[key] = JSON.stringify(data.inputs._rframe); done.push({ id: data.id, name: g.name });
+    AI.wrote[key] = part(g); done.push({ id: data.id, name: g.name });
   }
   if (done.length) msg.content += `\n\n✔ ${L('كتبت في التصميم', 'Written into the design')}: ${done.map(x => x.name).join('، ')}`;
   if (kept.length) msg.content += `\n\n⚠ ${L('المباني دي فيها بيانات من قبل فما غيرتهاش', 'These already have data and were not changed')}: ${kept.join('، ')}`;

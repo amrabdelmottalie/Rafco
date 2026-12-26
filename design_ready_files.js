@@ -39,7 +39,7 @@ function drState(model, row) {
 /** everything that is made for the buildings of a job, read fresh each time */
 async function drRead(job) {
   const get = async q => { const { data, error } = await q; if (error) throw error; return data || []; }, soft = q => get(q).catch(e => { console.warn('ready files', e); return e; });
-  const models = await get(S.sb.from('design_models').select('id,building,inputs').eq('job_id', job.id).order('id')); if (!models.length) return { models: [], items: [], lines: [], has: [], old: [] };
+  const models = stLive(await get(S.sb.from('design_models').select('id,building,inputs').eq('job_id', job.id).order('id'))); if (!models.length) return { models: [], items: [], lines: [], has: [], old: [] };
   const [rows, has] = await Promise.all([get(S.sb.from('st_jobs').select('id,model_id,kind,status,decision,accepted,result,files,design,rf_job,rf_applied_job,finished_at').in('model_id', models.map(m => m.id)).neq('status', 'cancelled').order('id', { ascending: false })), jobFiles(job.id)]);
   const last = models.map(m => ({ m, row: rows.find(r => r.model_id === m.id) })).map(x => ({ ...x, st: drState(x.m, x.row) })), ids = last.filter(x => x.st.approved).map(x => x.row.id);
   const [draws, notes] = ids.length ? await Promise.all([soft(S.sb.from('draw_jobs').select('id,st_job,status,approves,result,finished_at').in('st_job', ids).eq('options->>kind', 'design').neq('status', 'cancelled').order('id', { ascending: false })),
