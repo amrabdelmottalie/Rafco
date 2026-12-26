@@ -58,6 +58,18 @@
       if (!best || d > 9) return out.push({ box: e, n: bs.length }); cut(bs.filter(b => b[best.ax] < best.at), d + 1); cut(bs.filter(b => b[best.ax] >= best.at), d + 1); };
     if (boxes.length) cut(boxes, 0); return out.sort((a, b) => b.n - a.n).slice(0, lim);
   }
+  // every door, window and column symbol with its size and place: a picture of a whole site is too small to count them
+  const SYM = /door|window|glazed|shutter|roller|louv|column|باب|شباك|نافذة/i, NOT = /mullion|tree|frame|barrier|schranke|schedule|tag/i;
+  function symbols(model, box) {
+    const groups = new Map(), seen = new Set();
+    for (const e of model) { if (e.type !== 'INSERT' || !e.name) continue; const b = box.get(String(e.handle)); if (!b) continue;
+      const name = e.name.replace(/[-_ ](\d{5,}|V\d+)([-_ ].*)?$/i, ''); if (!SYM.test(`${name} ${e.layer || ''}`) || NOT.test(name)) continue;
+      const w = b[2] - b[0], h = b[3] - b[1], x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, flat = w >= h, size = `${r(Math.round(Math.max(w, h) * 100) / 100)} x ${r(Math.round(Math.min(w, h) * 100) / 100)}`;
+      const k = `${name}|${size}|${r(Math.round(x * 2) / 2)}|${r(Math.round(y * 2) / 2)}`; if (seen.has(k)) continue; seen.add(k);
+      const g = `${name}, ${size}, ${flat ? 'along x' : 'along y'}`; if (!groups.has(g)) groups.set(g, { flat, rows: new Map(), n: 0 });
+      const G = groups.get(g), at = r(Math.round((flat ? y : x) * 10) / 10); if (!G.rows.has(at)) G.rows.set(at, []); G.rows.get(at).push(r(Math.round((flat ? x : y) * 100) / 100)); G.n++; }
+    return [...groups].sort((a, b) => b[1].n - a[1].n).map(([g, G]) => `${g} (${G.n}): ` + [...G.rows].sort((a, b) => b[0] - a[0]).map(([at, l]) => `${G.flat ? 'y' : 'x'}=${at}: ${G.flat ? 'x' : 'y'} ${l.sort((a, b) => a - b).join(', ')}`).join('; '));
+  }
   // white / pale lines (made for a black screen) → dark on white paper; filled areas → light, so the text over them stays readable
   function ink(svg) {
     const dark = c => { const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(c || ''); if (!m) return c; let v = m.slice(1).map(Number); const l = (.3 * v[0] + .59 * v[1] + .11 * v[2]) / 255; if (l > .9) return 'rgb(0,0,0)'; if (l > .45) v = v.map(x => Math.round(x * .45 / l)); return `rgb(${v.join(',')})`; };
@@ -79,8 +91,8 @@
     const top = [...svg.children].find(x => x.tagName === 'g' && x.getAttribute('transform') === 'matrix(1,0,0,-1,0,0)') || null, root = top && ([...top.children].find(g => /^\*Model_Space$/i.test(g.id)) || top);
     if (top && root !== top) [...top.children].forEach(g => { if (g !== root) g.style.display = 'none'; });
     const skip = new Set([...D.model, ...D.paper].filter(e => T_SKIP.has(e.type) || e.isVisible === false || D.hidden.has(e.layer)).map(e => String(e.handle))), paper = new Set(D.paper.map(e => String(e.handle)));
-    const boxes = []; if (root) for (const g of [...root.children]) { if (skip.has(g.id) || paper.has(g.id)) { g.style.display = 'none'; continue; }
-      let b; try { b = g.getBBox(); } catch (e) { continue; } if (!b || !Number.isFinite(b.x + b.y + b.width + b.height) || (!b.width && !b.height)) continue; boxes.push([b.x, b.y, b.x + b.width, b.y + b.height]); }
+    const boxes = [], at = new Map(); if (root) for (const g of [...root.children]) { if (skip.has(g.id) || paper.has(g.id)) { g.style.display = 'none'; continue; }
+      let b; try { b = g.getBBox(); } catch (e) { continue; } if (!b || !Number.isFinite(b.x + b.y + b.width + b.height) || (!b.width && !b.height)) continue; const q = [b.x, b.y, b.x + b.width, b.y + b.height]; boxes.push(q); at.set(g.id, q); }
     const views = split(boxes, 40), all = D.texts.concat(D.dims), inBox = (q, b) => q.x >= b[0] - 1e-6 && q.x <= b[2] + 1e-6 && q.y >= b[1] - 1e-6 && q.y <= b[3] + 1e-6;
     // a view with writing is worth more than a view of lines only
     views.forEach(w => { const p = Math.max(w.box[2] - w.box[0], w.box[3] - w.box[1]) * .02; w.box = [w.box[0] - p, w.box[1] - p, w.box[2] + p, w.box[3] + p]; w.q = all.filter(q => inBox(q, w.box)); }); views.sort((a, b) => (b.q.length * 5 + b.n) - (a.q.length * 5 + a.n));
@@ -88,6 +100,7 @@
     add(`DRAWING UNITS: ${un ? un + ' (as set in the file; check it against the written dimensions)' : 'not set in the file; judge from the written dimensions'}. x runs right, y runs up. Coordinates are drawing units.`);
     const bl = Object.entries(D.blocks).sort((a, b) => b[1] - a[1]).slice(0, 40); if (bl.length) add('BLOCKS (symbols) placed: ' + bl.map(([n, c]) => `${n} ×${c}`).join(', '));
     const lines = q => q.slice().sort((a, b) => b.y - a.y || a.x - b.x).map(t => t.a !== undefined || t.off !== undefined ? `DIM "${t.t}" at (${r(t.x)}, ${r(t.y)})${t.a && t.b ? ` between (${r(t.a[0])}, ${r(t.a[1])}) and (${r(t.b[0])}, ${r(t.b[1])})` : ''}${t.off ? ` [typed by hand; the drawn length is ${t.off}]` : ''}` : `TEXT "${t.t}" at (${r(t.x)}, ${r(t.y)})`);
+    const sym = symbols(D.model, at); if (sym.length) { let room = 14000; add('DOOR, WINDOW AND COLUMN SYMBOLS (size = the symbol with its swing; centres in drawing units):'); for (const s of sym) { if (room <= 0) break; add(s.slice(0, room)); room -= s.length; } }
     const done = new Set(); let full = true, vn = 0; const pics = [];
     if (root && !o.textOnly) { ink(svg);
       // grid names and other block values: the converter leaves them out of the picture
