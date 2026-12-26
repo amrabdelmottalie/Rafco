@@ -655,12 +655,23 @@ function zipList(rows) {
 }
 async function zipRows(rows, zipName) {
   if (!rows.length) return toast(L('مفيش ملفات', 'No files'), true);
-  const list = zipList(rows), all = list.every(r => Number(r.size)) ? list.reduce((a, r) => a + Number(r.size), 0) : 0; let done = 0;
+  const list = zipList(rows), all = list.every(r => Number(r.size)) ? list.reduce((a, r) => a + Number(r.size), 0) : 0; let done = 0; const bad = [];
   const box = dlBox(L('بيجهز الملفات', 'Preparing files'));
   try { const z = new PizZip(); for (const [i, r] of list.entries()) { const show = (g, t) => box.set(all ? done + g : g, all || t, `${i + 1} / ${list.length}`); show(0, 0);
-      const b = await fileBlob(r, show); done += b.size; z.file(r.name, new Uint8Array(await b.arrayBuffer())); }
-    const b = z.generate({ type: 'blob', compression: 'STORE' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = zipName; document.body.appendChild(a); a.click(); a.remove(); }
+      try { const b = await fileBlob(r, show); done += b.size; z.file(r.name, new Uint8Array(await b.arrayBuffer())); } catch (e) { console.warn(r.name, e); bad.push({ name: r.name, e }); } }
+    if (bad.length === list.length) throw bad[0].e;   // nothing arrived: no empty ZIP
+    const b = z.generate({ type: 'blob', compression: 'STORE' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = zipName; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    if (bad.length) zipMissing(bad, list.length); }
   catch (e) { fail(e); } finally { box.close(); } }
+// one file that does not come down doesn't stop the others, but it is always named: a ZIP that is short must not look whole
+function zipMissing(bad, n) {
+  modal({ title: '⚠ ' + L('فيه ملفات ما نزلتش', 'Some files did not download'), body: `<div class="msg warn">${L(`نزل ${n - bad.length} من ${n} ملف. الملفات دي مش جوه الـ ZIP:`, `${n - bad.length} of ${n} files came down. These are not in the ZIP:`)}</div>
+    <ul>${bad.map(b => `<li><b class="ltr">${esc(b.name)}</b> <span class="muted">— ${esc(String(b.e?.message || b.e || '').slice(0, 160))}</span></li>`).join('')}</ul>` });
+}
+// "Download all" button: the files it takes are asked for at the click. app.js switches a button off while it works,
+// but only up to its own time limit; _zip keeps a second click from starting a long download again
+const allLabel = n => `⬇ ${L('تحميل الكل', 'Download all')} (${n})`;
+function wireAll(b, rows, zipName) { if (b) b.onclick = async () => { if (b._zip) return; b._zip = true; try { await needZip(); await zipRows(rows(), zipName()); } catch (e) { fail(e); } finally { b._zip = false; } }; }
 async function needZip() { if (window.PizZip) return; await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'pizzip.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 function workSecs(from, to) {   // working seconds between two instants, Riyadh time (UTC+3)
   const a = new Date(from).getTime(), b = new Date(to).getTime(); if (!(b > a)) return 0;

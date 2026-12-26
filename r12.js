@@ -256,7 +256,7 @@ function folderViewer(el, rows, opt = {}) {
     const isNew = r => opt.isNew ? opt.isNew(r) : !!(opt.newSince && String(r.created_at || '') > opt.newSince);
     const crumbs = [''].concat(cwd ? cwd.split('/') : []);
     el.innerHTML = `<div class="fv"><div class="fv-h"><span class="fv-crumbs">${crumbs.map((c, i) => `<span class="link" data-cd="${esc(crumbs.slice(1, i + 1).join('/'))}">${i ? esc(c) : '📁 ' + esc(opt.title || L('الملفات', 'Files'))}</span>`).join(' / ')}</span><div class="grow"></div>
-        <button class="btn ghost sm" data-fv="zip">⬇ Download${cwd ? ` (${esc(cwd.split('/').pop())})` : ''}</button>
+        ${inDir.length ? `<button class="btn green sm" data-fv="zip" title="${L('كل الملفات اللي هنا وفي الفولدرات اللي جواه، في ملف ZIP واحد. الملف المرفوع أكتر من مرة بينزل مرة واحدة', 'All files here and in the folders inside, in one ZIP. A file uploaded several times is taken once')}">${allLabel(zipList(inDir).length)}${cwd ? ' — ' + esc(cwd.split('/').pop()) : ''}</button>` : ''}
         ${drvBtn()}</div>
       <div class="fv-list">${!dirs.length && !files.length ? `<div class="muted" style="padding:10px">${L('فاضي', 'Empty')}</div>` : ''}
         ${dirs.map(d => { const n = rows.filter(r => r.name.startsWith(pre + d + '/')); return `<div class="fv-i dir" data-dir="${esc(d)}">📁 <b>${esc(d)}</b> <span class="muted">${n.length}</span>${n.some(isNew) ? ' <span class="pill ret">New</span>' : ''}</div>`; }).join('')}
@@ -266,7 +266,7 @@ function folderViewer(el, rows, opt = {}) {
     $$('[data-dir]', el).forEach(a => { a.ondblclick = a.onclick = () => { cwd = pre + a.dataset.dir; draw(); }; });
     $$('[data-f]', el).forEach(a => a.ondblclick = () => openFileRow(rows[Number(a.dataset.f)]));
     $$('[data-dl]', el).forEach(a => a.onclick = e => { e.stopPropagation(); const r = rows[Number(a.dataset.dl)]; downloadPath(r.path || fileRef(r), r.name.split('/').pop()); });
-    $('[data-fv="zip"]', el).onclick = async () => { await needZip(); zipRows(inDir.map(r => ({ ...r, name: r.name.slice(pre.length) })), `${(opt.zip || 'files')}${cwd ? '_' + cwd.replace(/\//g, '_') : ''}.zip`); };
+    wireAll($('[data-fv="zip"]', el), () => inDir.map(r => ({ ...r, name: r.name.slice(pre.length) })), () => `${(opt.zip || 'files')}${cwd ? '_' + cwd.replace(/\//g, '_') : ''}.zip`);
     $$('[data-drv]', el).forEach(a => a.ondblclick = e => e.stopPropagation());
   };
   draw();
