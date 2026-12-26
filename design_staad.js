@@ -416,6 +416,8 @@ async function stEstimation(job) {
   return { error, all: open(all), last: open(last), bare: last.filter(x => !x.model).map(x => x.building) };
 }
 const stRev = v => 'Rev' + String(v ?? 0).padStart(2, '0');
+// "B02 span 1 (grid A-D)" beside a building "B02" is a part of it
+const stPartOf = (name, names) => [...names].some(n => name.startsWith(n + ' ') && /span|grid|bay|بحر/i.test(name.slice(n.length)));
 const stInputs = (R, est) => ({ _rframe: { ...R, opts: { model3d: true, staad: true } }, ...(est ? { _est: { ...est, copied: new Date().toISOString() } } : {}) });
 const stEarlier = async job => ((await S.sb.from('design_models').select('id,job_id,building,inputs').eq('project_no', job.project_no).neq('job_id', job.id).order('id', { ascending: false }).limit(50)).data || []).filter(m => m.inputs?._rframe?.fields);
 // The first time a design job is opened: its buildings come from the last revision of the estimation. Returns what to tell the engineer when nothing came.
@@ -487,7 +489,8 @@ async function stFromFiles(ctx, box) {
     ctx.markDirty(); md.close(); if (!(await ctx.save())) return;
     if (groups.length > 1) {
       const { data: have, error } = await S.sb.from('design_models').select('building').eq('job_id', job.id); if (error) return fail(error);
-      const names = new Set((have || []).map(x => x.building)), add = groups.slice(1).filter(g => !names.has(g.name));
+      const names = new Set((have || []).map(x => x.building)), add = groups.slice(1).filter(g => !names.has(g.name) && !stPartOf(g.name, names));
+      const part2 = groups.slice(1).filter(g => !names.has(g.name) && stPartOf(g.name, names)); if (part2.length) toast(`${L('دي شكلها جزء من مبنى موجود فما اتضافتش', 'These look like part of a building that is there, so they were not added')}: ${part2.map(g => g.name).join('، ')}`, true);
       if (add.length) { const { error: e2 } = await S.sb.from('design_models').insert(add.map(g => ({ job_id: job.id, building: g.name, inputs: stInputs(part(g)) }))); if (e2) return fail(e2); }
       if (add.length < groups.length - 1) toast(L('فيه مبنى بنفس الاسم موجود من قبل، وسيبته زي ما هو', 'A building with the same name was there already and was kept as it is'));
       return pageStaadDesign(job, cur.id || undefined);

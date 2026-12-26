@@ -539,7 +539,7 @@ async function aiDesignApply(c, row, msg, o = {}) {
   for (const g of rfAiGroups(m)) {
     const e = have.find(x => x.building === g.name), key = `${job.id}|${g.name}`;
     const free = e && (!e.inputs?._rframe?.job && (!Object.keys(e.inputs?._rframe?.fields || {}).length || AI.wrote[key] === JSON.stringify(e.inputs._rframe)));
-    if (e && !free) { kept.push(g.name); continue; }
+    if ((e && !free) || (!e && stPartOf(g.name, have.map(x => x.building)))) { kept.push(g.name); continue; }
     const inputs = e ? { ...e.inputs, _rframe: { ...(e.inputs?._rframe || {}), ...part(g) } } : stInputs(part(g));
     const q = e ? S.sb.from('design_models').update({ inputs }).eq('id', e.id) : S.sb.from('design_models').insert({ job_id: job.id, building: g.name, inputs });
     const { data, error } = await q.select('id,inputs').single(); if (error) throw error;
