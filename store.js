@@ -79,11 +79,13 @@ async function openVoucher({ voucher = 'اضافه', edit = null, prefill = null
       <td><input data-f="note" value="${esc(l.note || '')}"></td>
       <td>${edit ? '' : '<span class="del-line" title="حذف السطر">✕</span>'}</td>`;
     tr._wtManual = edit ? (l.unit_wt != null && Math.abs(nz(l.unit_wt) - nz(Calc.unitWeight(l, S.sections))) > 1e-6) : false;
+    tr._wtOld = edit ? Calc.isOldTubeWeight(l, l.unit_wt) : false; // old tube weight: kept as stored until the item itself changes
     tr._code = edit ? l.code : null; // keep stored code of old records unless the item changes
     const v = f => $(`[data-f="${f}"]`, tr).value.trim();
     function upd(changed) {
       const it = { type: v('type'), grade: v('grade'), thk: v('thk'), size: v('size'), length: v('length') };
       if (changed && ['type', 'grade', 'thk', 'size', 'length'].includes(changed)) tr._code = null;
+      if (tr._wtOld && ['type', 'thk', 'size', 'length', 'unit_wt'].includes(changed)) tr._wtManual = tr._wtOld = false;
       const code = tr._code || Calc.materialCode(it);
       if (changed === 'unit_wt') tr._wtManual = v('unit_wt') !== '';
       if (!tr._wtManual) { const w = Calc.unitWeight(it, S.sections); $('[data-f="unit_wt"]', tr).value = w == null ? '' : +w.toFixed(4); }

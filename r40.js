@@ -89,7 +89,7 @@ async function rfOffice(force) {
   } catch (e) { RF_OFF = null; }
   RF_OFF_AT = Date.now(); return RF_OFF;
 }
-const RF_QUIET = 15;   // minutes without news from a running request before the screen says so
+const RF_QUIET = 30;   // minutes without news from a running request before the screen says so (from 1.0.11.7 every design also looks for a lighter one, 2 to 17 minutes more)
 const rfMins = t => (Date.now() - new Date(t || 0).getTime()) / 60000;
 const rfNews = j => rfMins(Math.max(new Date(j.started_at || 0), new Date(j.updated_at || 0)));
 let RF_RUN = [], RF_RUN_AT = 0;

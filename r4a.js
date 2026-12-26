@@ -92,16 +92,23 @@ PAGES.ceo_revert = { t: 'تراجع وتعديل (CEO)', ico: '⟲', r: () => pa
 FOLDER_AR.rfq = L('ملفات العميل', 'Client files');
 if (PAGES.estim) PAGES.estim.t = 'الاستيميشن';
 Object.assign(EN, { 'الاستيميشن': 'Estimation', 'ملفات العميل': 'Client files' });
-const driveUrl = path => String(path).startsWith('gdrive:') ? `https://drive.google.com/file/d/${encodeURIComponent(path.slice(7))}/view` : null;
+// /preview = Drive's plain page of the one file
+const driveUrl = path => String(path).startsWith('gdrive:') ? `https://drive.google.com/file/d/${encodeURIComponent(path.slice(7))}/preview` : null;
 filesPanel = async function (el, pcode, { folder = 'rfq', canUpload = true, only = null } = {}) {
   let fs = await listFiles(pcode); if (only) fs = fs.filter(f => only.includes(f.folder));
   const up = canUpload ? Object.entries(FOLDER_AR).filter(([k]) => k !== 'rfq' || can.sales()) : [];
   el.innerHTML = `${up.length ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><select id="fp-f" class="btn ghost" style="padding:6px">${up.map(([k, v]) => `<option value="${k}" ${k === folder ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
       <input type="file" id="fp-in" multiple><button class="btn green sm" id="fp-up">${L('رفع', 'Upload')}</button></div>` : `<p class="muted">👁 ${L('عرض وتحميل بس — ملفات العميل بيرفعها السيلز.', 'View and download only — client files are uploaded by sales.')}</p>`}
+    ${fs.length ? `<div style="margin-bottom:8px"><button class="btn green sm" id="fp-all" title="${L('كل الملفات اللي ظاهرة في ملف ZIP واحد. الملف المرفوع أكتر من مرة بينزل مرة واحدة', 'All files shown, in one ZIP. A file uploaded several times is taken once')}"></button></div>` : ''}
     <div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('القسم', 'Folder')}</th><th>${L('الملف', 'File')}</th><th>${L('الحجم', 'Size')}</th><th>${L('التاريخ', 'Date')}</th><th></th></tr></thead><tbody>
     ${fs.length ? fs.map((f, i) => `<tr><td>${esc(FOLDER_AR[f.folder] || f.folder)}</td><td class="ltr">${f.drive ? '<span title="Google Drive">🟢</span> ' : ''}${esc(f.name)}${f.by ? ` <span class="muted">— ${esc(f.by)}</span>` : ''}</td><td class="num">${f.size ? fmt(f.size / 1048576, 2) + ' MB' : ''}</td><td class="num">${esc(String(f.at || '').slice(0, 10))}</td>
       <td><span class="link" data-dl="${i}">${L('تحميل', 'Download')}</span>${driveUrl(f.path) ? ` · <a class="link" href="${driveUrl(f.path)}" target="_blank" rel="noopener">${L('فتح في Drive', 'Open in Drive')}</a>` : ''}</td></tr>`).join('') : `<tr><td colspan="5" class="empty">${L('لا توجد ملفات', 'No files')}</td></tr>`}</tbody></table></div>`;
   $$('[data-dl]', el).forEach(a => a.onclick = () => downloadPath(fs[Number(a.dataset.dl)].path));
+  // "Download all" takes what the list shows: the department chips (r17.js) call el._fpShow with the folder they show
+  let shown = ''; const all = $('#fp-all', el), pick = () => { const l = fs.filter(f => !shown || f.folder === shown), many = new Set(l.map(f => f.folder)).size > 1;
+    return zipList(l.map(f => ({ ...f, name: many ? `${String(FOLDER_AR[f.folder] || f.folder).replace(/\s*[\\/]\s*/g, ' - ')}/${f.name}` : f.name }))); };
+  el._fpShow = k => { shown = k || ''; if (all) all.textContent = allLabel(pick().length); }; el._fpShow('');
+  wireAll(all, pick, () => `${pcode}_${shown || (only?.length === 1 ? only[0] : 'files')}.zip`.replace('_rfq.', '_client.'));
   if (up.length) $('#fp-up', el).onclick = async () => { const files = [...$('#fp-in', el).files]; if (!files.length) return toast(L('اختار ملف', 'Choose a file'), true);
     try { await uploadFiles(pcode, $('#fp-f', el).value, files, { bg: true }); toast(L('تم الرفع', 'Uploaded')); filesPanel(el, pcode, { folder: $('#fp-f', el).value, canUpload, only }); } catch (e) { fail(e); } };
   return fs;

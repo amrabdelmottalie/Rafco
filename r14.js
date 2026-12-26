@@ -359,7 +359,7 @@ async function composeToClient({ pno, dept, subject, html, files = [], fileChoic
     if (mode === 'reply' && !th[ti]) return toast(L('اختار الإيميل اللي هترد عليه — أو اختار "إيميل جديد"', 'Choose the e-mail to reply to — or choose "New e-mail"'), true);
     const b = $('#ct-go', m.el); b.disabled = true; b.textContent = L('بيجهز…', 'Preparing…');
     let F = [...files];
-    try { if (fileChoices) for (const [i, f] of fileChoices.entries()) { if (!$(`[data-fc="${i}"]`, m.el)?.checked) continue; const { blob } = await getBlob(f.path); F.push(new File([blob], f.name, { type: blob.type || '' })); } }
+    try { if (fileChoices) for (const [i, f] of fileChoices.entries()) { f.picked = !!$(`[data-fc="${i}"]`, m.el)?.checked; if (!f.picked) continue; const { blob } = await getBlob(f.path); F.push(new File([blob], f.name, { type: blob.type || '' })); } }
     catch (e) { b.disabled = false; b.textContent = L('جهّز الإيميل ›', 'Prepare the e-mail ›'); return fail(e); }
     const mb = F.reduce((a, f) => a + f.size, 0) / 1048576; if (mb > 20 && !(await confirmBox(`${L('المرفقات', 'Attachments')} ${fmt(mb, 1)} MB — ${L('ممكن الإيميل يترفض. تكمل؟', 'the mail may be refused. Continue?')}`))) { b.disabled = false; b.textContent = L('جهّز الإيميل ›', 'Prepare the e-mail ›'); return; }
     m.close();

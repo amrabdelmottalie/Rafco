@@ -195,6 +195,7 @@ async function editPo(p, lines = []) {
   function add(l = {}) {
     const tr = document.createElement('tr');
     tr._pr = l.pr_line_id || null; tr._code = l.code || null; tr._wtManual = l.unit_wt != null && Math.abs(nz(l.unit_wt) - nz(Calc.unitWeight(l, S.sections))) > 1e-6;
+    tr._wtOld = Calc.isOldTubeWeight(l, l.unit_wt); // old tube weight: kept as stored until the item itself changes
     tr.innerHTML = `<td><select data-f="type">${typeOptions(l.type || 'Plate / Sheet', false)}</select></td><td><input data-f="grade" list="dl-gr3" value="${esc(l.grade || '')}"></td>
       <td><input data-f="thk" class="ltr" value="${esc(l.thk ?? '')}"></td><td><input data-f="size" class="ltr" value="${esc(l.size ?? '')}"></td><td><input data-f="length" class="ltr" value="${esc(l.length ?? '')}"></td>
       <td class="auto"><div class="ltr" data-o="code"></div><div class="ltr" data-o="descr"></div></td>
@@ -206,6 +207,7 @@ async function editPo(p, lines = []) {
     const upd = ch => {
       const it = { type: v('type'), grade: v('grade'), thk: v('thk'), size: v('size'), length: v('length') };
       if (['type', 'grade', 'thk', 'size', 'length'].includes(ch)) { tr._code = null; tr._descr = null; }
+      if (tr._wtOld && ['type', 'thk', 'size', 'length', 'unit_wt'].includes(ch)) tr._wtManual = tr._wtOld = false;
       if (ch === 'unit_wt') tr._wtManual = v('unit_wt') !== '';
       if (!tr._wtManual) { const w = Calc.unitWeight(it, S.sections); $('[data-f="unit_wt"]', tr).value = w == null ? '' : +w.toFixed(4); }
       $('[data-o="code"]', tr).textContent = tr._code || Calc.materialCode(it); $('[data-o="descr"]', tr).textContent = tr._descr || Calc.description(it);

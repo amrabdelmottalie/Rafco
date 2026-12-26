@@ -57,23 +57,29 @@ function rfqCols() {
   ];
 }
 async function pageRfqs() {
-  const all = await fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false }));
+  const [all, cons] = await Promise.all([fetchAll(() => S.sb.from('v_rfqs').select('*').order('id', { ascending: false })),
+    fetchAll(() => S.sb.from('contracts').select('id,rfq_id,file_path').eq('status', 'approved').order('id')).catch(() => [])]);
+  const conOf = Object.fromEntries(cons.map(c => [c.rfq_id, c]));   // the latest approved contract of each order
   const engs = [...new Set(all.map(r => r.engineer).filter(Boolean))].sort(), by = [...new Set(all.map(r => r.created_by_name).filter(Boolean))].sort();
   $('#page').innerHTML = `<div class="page-head"><h1>الأوردرات</h1><div class="grow"></div>
       ${can.sales() ? '<button class="btn green" id="r-new">+ New order</button>' : ''}<button class="btn ghost" id="r-xl">تصدير Excel</button></div>
     <div class="filters">
-      <div><label>الحالة</label><select id="f-st"><option value="open">المفتوحة</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div><label>الحالة</label><select id="f-st"><option value="live">${L('المفتوحة والمعتمدة', 'Open and approved')}</option><option value="open">${L('المفتوحة بس', 'Open only')}</option><option value="">الكل</option>${Object.entries(RFQ_ST).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <div><label>المهندس</label><select id="f-eng"><option value="">الكل</option>${engs.map(e => `<option>${esc(e)}</option>`).join('')}</select></div>
       <div><label>أنشأه</label><select id="f-ser"><option value="">الكل</option><option value="__me">أوردراتي أنا</option>${by.map(s => `<option>${esc(s)}</option>`).join('')}</select></div>
       <div><label>بحث (رقم المشروع، عميل، مشروع، موقع)</label><input type="search" id="f-q"></div>
     </div><div id="r-grid"></div>`;
   if (S._rfqSt != null) { $('#f-st').value = S._rfqSt; S._rfqSt = null; }   // round 10: from the dashboard "By status"
-  const cols = rfqCols();
+  // an approved order stays in the list, with its contract one click away
+  const cols = rfqCols().map(c => c.key !== 'status' ? c : { ...c, f: r => { const k = r.status === 'won' && conOf[r.id];
+    return !k ? stPill(r.status) : `<span class="pill in">✔ ${L('تم اعتماد العقد', 'Contract approved')}</span>${k.file_path ? ` <span class="link" data-con="${r.id}">📑 ${L('افتح العقد', 'Open contract')}</span>` : ''}`; } });
+  $('#r-grid').addEventListener('click', e => { const a = e.target.closest('[data-con]'); if (!a) return; e.stopPropagation();   // before the row opens the order
+    downloadPath(conOf[a.dataset.con].file_path); }, true);
   const g = grid($('#r-grid'), { cols, rows: [], onRow: r => openRfq(r.id) });
   let cur = [];
   const filter = () => {
     const st = $('#f-st').value, en = $('#f-eng').value, se = $('#f-ser').value, q = $('#f-q').value.trim().toLowerCase();
-    cur = all.filter(r => (!st || (st === 'open' ? OPEN_ST.includes(r.status) : r.status === st)) && (!en || r.engineer === en) && (!se || (se === '__me' ? r.created_by === S.user.id : r.created_by_name === se)) &&
+    cur = all.filter(r => (!st || (st === 'open' || st === 'live' ? OPEN_ST.includes(r.status) || (st === 'live' && r.status === 'won') : r.status === st)) && (!en || r.engineer === en) && (!se || (se === '__me' ? r.created_by === S.user.id : r.created_by_name === se)) &&
       (!q || [r.pcode, r.created_by_name, r.client_name, r.project_name, r.location, r.notes].some(v => String(v ?? '').toLowerCase().includes(q))));
     g.set(cur);
   };
@@ -86,29 +92,44 @@ async function newRfq() { return editCharter(null); }
 const CLIENT_FIELDS = [['name', 'اسم العميل (English) *'], ['name_ar', 'اسم العميل بالعربي'], ['vat_no', 'الرقم الضريبي'], ['cr_no', 'السجل التجاري'], ['city', 'المدينة'], ['street', 'الشارع'], ['district', 'الحي'], ['building_no', 'رقم المبنى'], ['postal_code', 'الرمز البريدي'], ['additional_no', 'الرقم الإضافي'],
   ['address', 'العنوان'], ['contact_person', 'الشخص المسؤول (Attn)'], ['phone', 'الجوال'], ['email', 'الإيميل'], ['notes', 'ملاحظات']];
 async function pageClients() {
-  await reloadClients();
+  const held = ownProfile()?.pos === 'employee' && ownProfile()?.role === 'sales' && !fullSys();   // sees every client, changes only their own (the server decides: client_mine)
+  const [, , mine] = await Promise.all([reloadClients(), clientBoardLoad(), held ? S.sb.rpc('client_mine').then(x => x.error ? null : (x.data || []).map(String)) : null]); const B = S.clientBoard;
   const rfqs = await fetchAll(() => S.sb.from('v_rfqs').select('client_id,status,last_total'));
   const stats = {}; rfqs.forEach(x => { const s = stats[x.client_id] = stats[x.client_id] || { n: 0, won: 0, won_val: 0 }; s.n++; if (x.status === 'won') { s.won++; s.won_val += nz(x.last_total); } });
-  const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }) })).sort((a, b) => (a.active === false) - (b.active === false));
+  const rows = S.clients.map(c => ({ ...c, ...(stats[c.id] || { n: 0, won: 0, won_val: 0 }), sales: B ? clientSales(c.id).map(p => p.name).join('، ') : '' })).sort((a, b) => (a.active === false) - (b.active === false));
   $('#page').innerHTML = `<div class="page-head"><h1>العملاء</h1><div class="grow"></div>${can.sales() ? '<button class="btn green" id="c-new">+ عميل</button>' : ''}<button class="btn ghost" id="c-xl">تصدير Excel</button></div>
-    <div class="filters"><div><label>بحث</label><input type="search" id="c-q"></div></div><div id="c-grid"></div>`;
+    <div class="filters"><div><label>بحث</label><input type="search" id="c-q"></div>${B ? `<div><label>${L('السيلز', 'Salesperson')}</label><select id="c-s"><option value="">${L('الكل', 'All')}</option><option value="-">${L('مش مع حد', 'With nobody')}</option>${B.people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>` : ''}</div>
+    ${B ? `<p class="muted">${L('موظفين المبيعات بيشوفوا كل العملاء، وكل واحد بيعدّل بيانات عملاءه بس. عشان تخلي موظف يعدّل عميل، اضغط على العميل.', 'Sales employees see all clients, and each changes the details of their own only. To let an employee change a client, click the client.')}</p>`
+      : held ? `<p class="muted">${L('دول كل العملاء. تقدر تعدّل العملاء اللي إنت ضفتهم، أو ليك أوردرات معاهم، أو اتفتحولك.', 'These are all the clients. You can change those you added, those of your orders, and those given to you.')}</p>` : ''}<div id="c-grid"></div>`;
   const cols = [{ key: 'name', label: 'العميل', f: r => `${esc(r.name)}${r.active === false ? ` <span class="pill gray">${L('موقوف', 'inactive')}</span>` : ''}` }, { key: 'name_ar', label: 'بالعربي' }, { key: 'city', label: 'المدينة' }, { key: 'contact_person', label: 'المسؤول' },
     { key: 'phone', label: 'الجوال', f: c => `<span class="ltr">${esc(c.phone || '')}</span>` }, { key: 'email', label: 'الإيميل', f: c => `<span class="ltr">${esc(c.email || '')}</span>` },
     { key: 'vat_no', label: 'الرقم الضريبي' }, { key: 'n', label: 'طلبات تسعير', num: true, sum: true }, { key: 'won', label: 'مُرسى', num: true, sum: true }, { key: 'won_val', label: 'قيمة المُرسى', num: true, sum: true }];
-  const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients')), sortKey: 'name' });
-  $('#c-q').oninput = e => { const q = e.target.value.trim().toLowerCase(); g.set(rows.filter(c => [c.name, c.name_ar, c.contact_person, c.city, c.phone].some(v => String(v ?? '').toLowerCase().includes(q)))); };
+  if (B) cols.splice(2, 0, { key: 'sales', label: L('السيلز', 'Salesperson'), f: c => c.sales ? esc(c.sales) : `<span class="pill gray">${L('مش مع حد', 'With nobody')}</span>` });
+  const g = grid($('#c-grid'), { cols, rows, onRow: c => can.sales() && editClient(c, () => go('clients'), !!mine && !mine.includes(String(c.id))), sortKey: 'name' });
+  const find = () => { const q = $('#c-q').value.trim().toLowerCase(), who = $('#c-s')?.value || ''; g.set(rows.filter(c => (!who || (who === '-' ? !c.sales : clientSales(c.id).some(p => p.id === who))) && [c.name, c.name_ar, c.contact_person, c.city, c.phone].some(v => String(v ?? '').toLowerCase().includes(q)))); };
+  $('#c-q').oninput = find; if ($('#c-s')) $('#c-s').onchange = find;
   $('#c-xl').onclick = () => exportXlsx(rows, cols, 'Clients');
   if (can.sales()) $('#c-new').onclick = () => editClient(null, () => go('clients'));
 }
-function editClient(c, after) {
-  const m = modal({ title: c ? 'تعديل عميل' : 'عميل جديد', wide: true,
-    body: `<div class="form-grid">${CLIENT_FIELDS.map(([k, l]) => `<div class="field ${['address', 'notes'].includes(k) ? 'span2' : ''}"><label>${l}</label><input data-k="${k}" value="${esc(c?.[k] ?? '')}"></div>`).join('')}</div>`,
+// whose client it is: the server gives this only to the CEO and the head of Sales (SQL: 1_sales_own_clients.sql)
+async function clientBoardLoad() { const { data, error } = await S.sb.rpc('client_board'); S.clientBoard = error ? null : data; }
+const clientSales = id => S.clientBoard.people.filter(p => S.clientBoard.links.some(l => l.c === id && l.u === p.id));
+function clientGiveHtml(c) {
+  const how = p => S.clientBoard.links.filter(l => l.c === c.id && l.u === p.id).map(l => l.how), why = { added: L('هو اللي ضافه', 'added it'), order: L('ليه أوردر معاه', 'has an order with it') };
+  return `<h3 class="sec">${L('مين من المبيعات يعدّل بيانات العميل ده', 'Which Sales employees can change this client')}</h3>${S.clientBoard.people.map(p => { const h = how(p), own = h.filter(x => why[x]).map(x => why[x]);
+    return `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-cg="${p.id}" ${h.length ? 'checked' : ''} ${own.length ? 'disabled' : ''}> ${esc(p.name)}${own.length ? ` <span class="muted">(${own.join('، ')})</span>` : ''}</label>`; }).join('') || `<p class="muted">${L('مفيش موظفين مبيعات.', 'No Sales employees.')}</p>`}`;
+}
+function editClient(c, after, look) {   // look: somebody else's client, shown without changing
+  const m = modal({ title: look ? L('بيانات العميل', 'Client details') : c ? 'تعديل عميل' : 'عميل جديد', wide: true,
+    body: `<div class="form-grid">${CLIENT_FIELDS.map(([k, l]) => `<div class="field ${['address', 'notes'].includes(k) ? 'span2' : ''}"><label>${l}</label><input data-k="${k}" value="${esc(c?.[k] ?? '')}"></div>`).join('')}</div>${c && S.clientBoard ? clientGiveHtml(c) : ''}`,
     foot: `<button class="btn green" id="c-save">حفظ</button><div class="grow"></div>${c && can.admin() ? '<button class="btn red" id="c-del">حذف</button>' : ''}` });
+  if (look) { $$('input', m.el).forEach(i => { i.disabled = true; }); $('#c-save', m.el).remove(); return; }
   $('#c-save', m.el).onclick = async () => {
     const d = {}; CLIENT_FIELDS.forEach(([k]) => { const v = $(`[data-k="${k}"]`, m.el).value.trim(); d[k] = v || null; });
     if (!d.name) return toast('اكتب اسم العميل', true);
     const res = c ? await S.sb.from('clients').update(d).eq('id', c.id).select().single() : await S.sb.from('clients').insert(d).select().single();
     if (res.error) return fail(res.error);
+    if (c && S.clientBoard) { const { error } = await S.sb.rpc('client_give', { p_client: c.id, p_users: $$('[data-cg]', m.el).filter(x => x.checked && !x.disabled).map(x => x.dataset.cg) }); if (error) return fail(error); }
     m.close(); toast('تم الحفظ'); after && after(res.data);
   };
   // 2.17: a client is stopped, not deleted — his RFQs, invoices and history stay; he can be started again

@@ -41,6 +41,11 @@ async function ccProjectRates(code) {
 }
 
 // ---------- budget from the estimate ----------
+// the erection plan has its own table (project_plans), so that Sales employees, who read projects, don't read rents and man-days
+async function ccPlanOf(code) {
+  const { data } = await S.sb.from('project_plans').select('plan').eq('project_no', code).maybeSingle().then(r => r, () => ({ data: null }));
+  return data?.plan || (S.projects || []).find(p => p.project_no === code)?.install_plan || [];
+}
 async function ccEstimateBudget(code) {
   const pj = (S.projects || []).find(p => p.project_no === code); if (!pj?.rfq_id) throw new Error(L('المشروع مش مربوط بعرض سعر / استيميشن', 'The project is not linked to an estimate'));
   const ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', pj.rfq_id).order('id'));
@@ -63,7 +68,7 @@ async function ccEstimateBudget(code) {
     if (c.overhead) add({ cat: 'overhead', label: L('مصروفات غير مباشرة (نسبة الاستيميشن)', 'Overheads (estimate %)'), amount: c.overhead, est_id: e.id });
   }
   { const e = use[0];
-    const plan = (pj.install_plan && pj.install_plan.length) ? pj.install_plan : oldPlans;   // 2.16: the erection plan lives in Cost Control (per project)
+    const own = await ccPlanOf(code), plan = own.length ? own : oldPlans;   // 2.16: the erection plan lives in Cost Control (per project)
     const labour = plan.filter(p => p.kind === 'labour'), equip = plan.filter(p => p.kind === 'equip');
     if (labour.length) { const md = labour.reduce((a, p) => a + nz(p.man_days), 0); labour.forEach(p => add({ cat: 'erection', label: p.item || L('تركيب', 'Erection'), man_days: nz(p.man_days), amount: md ? erectTot * nz(p.man_days) / md : 0, est_id: null })); }
     else if (erectTot) add({ cat: 'erection', label: L('تركيب', 'Erection'), amount: erectTot, est_id: null });
@@ -130,9 +135,13 @@ async function ccActuals(code, budgetLines) {
   if (fromStock > 0.001) push('material', 'store', L(`صرف من المخزن زيادة عن مشتريات المشروع (${fmt(fromStock, 2)} t × ${money(stockRate)})`, `Issued from stock beyond the project's purchases (${fmt(fromStock, 2)} t × ${money(stockRate)})`), fromStock * stockRate, { w: fromStock, est: !priced.length });
   // 3) hours × rate
   const H = { fabrication: 0, erection: 0, design: 0 }, MD = { erection: 0 };
-  wh.forEach(w => { const c = ['fabrication'].includes(w.stage) ? 'fabrication' : ['installation'].includes(w.stage) ? 'erection' : 'design'; H[c] += nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
-    push(c, 'hours', `${w.person_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * rateOfUser(w.person_id), { date: w.work_date, h: nz(w.hours), group: 'hours' }); });
   const dueEmp = new Set(dues.flatMap(d => (d.lines || []).map(x => x.employee_id)));
+  const onPieces = {}; sw.forEach(w => { const k = w.employee_id + '|' + w.work_date; onPieces[k] = (onPieces[k] || 0) + nz(w.hours); });   // the foreman's day sheet counts only above the hours on the pieces
+  if (sw.length) wh.forEach(w => { if (w.src === 'crew') w.hours = Math.max(0, nz(w.hours) - (onPieces[w.employee_id + '|' + w.work_date] || 0)); });
+  wh.forEach(w => { const c = w.stage === 'fabrication' ? 'fabrication' : w.stage === 'installation' ? 'erection' : !w.stage || ['design', 'detailing', 'procurement'].includes(w.stage) ? 'design' : 'other';
+    if (c === 'erection' && w.src === 'crew' && dueEmp.has(w.employee_id)) return;   // paid by the day in "dues" below
+    H[c] = (H[c] || 0) + nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
+    push(c, 'hours', `${w.person_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * (rateOfUser(w.person_id) || rateOfEmp(w.employee_id)), { date: w.work_date, h: nz(w.hours), group: 'hours' }); });
   const logs = sw.length ? sw : wl;
   logs.forEach(w => { const c = w.dept === 'installation' ? 'erection' : 'fabrication'; H[c] += nz(w.hours); if (c === 'erection') MD.erection += nz(w.hours) / H_DAY;
     if (c === 'erection' && dueEmp.has(w.employee_id)) return; push(c, 'hours', `${w.person_name || w.employee_name || ''} — ${fmt(w.hours)} h`, nz(w.hours) * rateOfEmp(w.employee_id), { date: w.work_date || w.log_date, h: nz(w.hours), group: 'hours' }); });
@@ -168,7 +177,7 @@ async function ccProjectView(el, code) {
   const cats = Object.keys(CC_CATS), sumB = c => bud.filter(l => l.cat === c).reduce((a, l) => a + nz(l.amount), 0);
   const sumA = (c, alloc) => A.lines.filter(l => l.cat === c && (alloc === undefined || !!l.alloc === alloc)).reduce((a, l) => a + l.amount, 0);
   const tB = cats.reduce((a, c) => a + sumB(c), 0), tDirect = A.lines.filter(l => !l.alloc).reduce((a, l) => a + l.amount, 0), tFull = A.lines.reduce((a, l) => a + l.amount, 0);
-  const sell = nz(pj.contract_value) || nz(pj.sell_value);
+  const sell = noVat(pj.contract_value) || nz(pj.sell_value);   // costs are before VAT, so the price is too
   const pctOf = (a, b) => b ? a / b * 100 : 0;
   const cls = (a, b) => !b ? '' : a > b + 0.01 ? 'neg' : a >= b * CC_ALERT ? 'warn-t' : 'ok-t';
   const ed = ccEditor();
@@ -178,6 +187,7 @@ async function ccProjectView(el, code) {
   const steelB = bud.filter(l => l.cat === 'material' && ccKindOfLabel(l.label)).reduce((a, l) => a + nz(l.weight_t), 0);
   const mdB = bud.filter(l => l.cat === 'erection').reduce((a, l) => a + nz(l.man_days), 0);
   const erProg = A.steel.designed ? A.steel.erected / A.steel.designed : 0;
+  const pre = nz((await S.sb.rpc('wh_before', { p_project: code })).data);   // hours before the contract: overhead, shown only (nothing before SQL 36)
   el.innerHTML = `
     <div class="page-head" style="margin:0 0 8px"><h3 style="margin:0">💹 ${L('التكلفة: البادجت قدام الفعلي', 'Cost: budget vs actual')}</h3><div class="grow"></div>
       ${ed ? `<button class="btn ghost sm" id="cc-seed">⟳ ${L('ابني البادجت من الاستيميشن', 'Build budget from estimate')}</button><button class="btn ghost sm" id="cc-add">+ ${L('سطر بادجت', 'Budget line')}</button>` : ''}
@@ -187,8 +197,9 @@ async function ccProjectView(el, code) {
       <div class="kpi"><div class="v num">${money(tB)}</div><div class="l">${L('البادجت SAR', 'Budget SAR')}</div></div>
       <div class="kpi"><div class="v num ${cls(tDirect, tB)}">${money(tDirect)}</div><div class="l">${L('التكلفة المباشرة الفعلية', 'Actual direct cost')} — ${fmt(pctOf(tDirect, tB), 0)}%</div></div>
       <div class="kpi"><div class="v num ${cls(tFull, tB)}">${money(tFull)}</div><div class="l">${L('التكلفة الكاملة (مع التوزيع)', 'Full cost (with allocations)')}</div></div>
-      ${sell ? `<div class="kpi"><div class="v num ${sell - tFull < 0 ? 'neg' : ''}">${money(sell - tFull)}</div><div class="l">${L('الهامش الحالي', 'Current margin')} — ${fmt(pctOf(sell - tFull, sell), 1)}% ${L('من', 'of')} ${money(sell)}</div></div>` : ''}
+      ${sell ? `<div class="kpi"><div class="v num ${sell - tFull < 0 ? 'neg' : ''}">${money(sell - tFull)}</div><div class="l">${L('الهامش الحالي', 'Current margin')} — ${fmt(pctOf(sell - tFull, sell), 1)}% ${L('من', 'of')} ${money(sell)} ${L('قبل الضريبة', 'before VAT')}</div></div>` : ''}
     </div>
+    ${pre ? `<p class="muted" id="cc-pre">🕘 ${L('ساعات قبل العقد:', 'Hours before the contract:')} <b class="num">${fmt(pre, 1)}</b> — ${L('للعلم بس، محسوبة أوفر هيد ومش داخلة في تكلفة المشروع.', 'for information only: they are overhead, not in this project\'s cost.')}</p>` : ''}
     <div class="card"><table class="grid bud"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('البادجت', 'Budget')}</th><th>${L('الفعلي المباشر', 'Actual direct')}</th><th>${L('موزّع', 'Allocated')}</th><th>${L('الفرق', 'Variance')}</th><th>%</th><th></th></tr></thead><tbody>
       ${cats.map(c => { const b = sumB(c), a = sumA(c, false), x = sumA(c, true); if (!b && !a && !x) return ''; const t = a + x;
         return `<tr data-cc="${c}" style="cursor:pointer"><td><b>${esc(ccCat(c))}</b></td><td class="num">${money(b)}</td><td class="num">${money(a)}</td><td class="num">${x ? money(x) : ''}</td>
@@ -225,7 +236,7 @@ async function ccProjectView(el, code) {
   on('cc-add', () => ccEditLine(code, null, () => ccProjectView(el, code)));
   // 2.16: the erection plan (man-days per item, equipment days + monthly rent) is set here per project, not in the estimate
   on('cc-iplan', async () => { const pj = (S.projects || []).find(p => p.project_no === code) || {};
-    let plan = pj.install_plan; if (!plan || !plan.length) { const ests = pj.rfq_id ? await fetchAll(() => S.sb.from('estimations').select('install_plan,status').eq('rfq_id', pj.rfq_id)).catch(() => []) : []; plan = ests.flatMap(e => e.install_plan || []); }
+    let plan = await ccPlanOf(code); if (!plan.length) { const ests = pj.rfq_id ? await fetchAll(() => S.sb.from('estimations').select('install_plan,status').eq('rfq_id', pj.rfq_id)).catch(() => []) : []; plan = ests.flatMap(e => e.install_plan || []); }
     const m = modal({ wide: true, title: `🏗️ ${L('خطة التركيب', 'Erection plan')} — ${code} — ${pname(code)}`, body: '<div id="ip-b"></div>' });
     instPlanTab($('#ip-b', m.el), { install_plan: plan }, true, async clean => { const r = await S.sb.from('projects').update({ install_plan: clean }).eq('project_no', code); if (!r.error) { pj.install_plan = clean;
       if (await confirmBox(L('تحدّث سطور التركيب والمعدات في البادجت من الخطة دي؟', 'Update the erection and equipment budget lines from this plan?'))) { try { await ccSeedBudget(code); } catch (e) { fail(e); } } m.close(); ccProjectView(el, code); } return r; }); });
@@ -293,7 +304,7 @@ async function ccBoardData() {
   for (let i = 0; i < withB.length; i += 4) {
     const part = await Promise.all(withB.slice(i, i + 4).map(async p => { const bl = await fetchAll(() => S.sb.from('project_budget_lines').select('*').eq('project_no', p.project_no)).catch(() => []);
       const A = await ccActuals(p.project_no, bl); const b = bl.reduce((a, l) => a + nz(l.amount), 0), d = A.lines.filter(l => !l.alloc).reduce((a, l) => a + l.amount, 0), f = A.lines.reduce((a, l) => a + l.amount, 0);
-      const sell = nz(p.contract_value) || nz(p.sell_value); return { project_no: p.project_no, name: p.name, budget: b, direct: d, full: f, pct: b ? f / b * 100 : 0, sell, margin: sell ? (sell - f) / sell * 100 : null, steel: A.steel.designed }; }));
+      const sell = noVat(p.contract_value) || nz(p.sell_value); return { project_no: p.project_no, name: p.name, budget: b, direct: d, full: f, pct: b ? f / b * 100 : 0, sell, margin: sell ? (sell - f) / sell * 100 : null, steel: A.steel.designed }; }));
     out.push(...part);
   }
   return { rows: out, noBudget: projs.filter(p => !withB.includes(p)) };

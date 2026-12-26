@@ -1,5 +1,5 @@
 // Ports of the Store_Metal.xlsx formulas: material code, unit weight, description.
-// Kept identical to the Excel logic so codes from old and new records match.
+// Kept identical to the Excel logic (except the weight of rectangular box tubes) so codes from old and new records match.
 (function (root) {
   const PREFIX = {
     'Plate / Sheet': 'PLT', 'Angle (L)': 'AL', 'SHS / Box Tube': 'SHS', 'Pipe / CHS': 'CHS',
@@ -71,11 +71,20 @@
       if (F === 'Angle (L)') { const [a, b] = splitX(I, false); return (a + b - n(H)) * n(H) * 0.00785 * n(J); }
       if (F === 'Round Bar / Rod') return Math.PI / 4 * n(H) ** 2 * 0.00785 * n(J);
       if (F === 'Pipe / CHS') return (VALUE(I) - n(H)) * n(H) * 0.02466 * n(J);
-      if (F === 'SHS / Box Tube') { const a = splitX(I, false)[0]; return (a * a - (a - 2 * n(H)) ** 2) * 0.00785 * n(J); }
-      if (F === 'RHS / Rect Tube') { const [a, b] = splitX(I, false); return (a * b - (a - 2 * n(H)) * (b - 2 * n(H))) * 0.00785 * n(J); }
+      // Both tube types use the two sides. The Excel formula took the first side only for "SHS / Box Tube", so 200x100 was weighed as 200x200.
+      if (F === 'SHS / Box Tube' || F === 'RHS / Rect Tube') { const [a, b] = splitX(I, false); return (a * b - (a - 2 * n(H)) * (b - 2 * n(H))) * 0.00785 * n(J); }
       if (F === 'Flat Bar') return VALUE(I) * n(H) * 0.00785 * n(J);
       return 0;
     } catch (e) { return null; }
+  }
+
+  // true when a stored weight is the old one-side weight of a rectangular "SHS / Box Tube": calculated by the program, not typed by hand
+  function isOldTubeWeight(r, w) {
+    if (cell(r.type) !== 'SHS / Box Tube' || blank(w)) return false;
+    try {
+      const [a, b] = splitX(cell(r.size), false), t = VALUE(cell(r.thk));
+      return a !== b && Math.abs(VALUE(cell(w)) - (a * a - (a - 2 * t) ** 2) * 0.00785 * VALUE(cell(r.length))) < 0.006;
+    } catch (e) { return false; }
   }
 
   function description(r) {
@@ -94,6 +103,6 @@
     return `${G} ${F}  ${I}  L=${J}m`;
   }
 
-  const api = { materialCode, unitWeight, description, cell, TYPES, GRADES };
+  const api = { materialCode, unitWeight, isOldTubeWeight, description, cell, TYPES, GRADES };
   if (typeof module !== 'undefined') module.exports = api; else root.Calc = api;
 })(this);

@@ -130,7 +130,7 @@ async function driveEnsureProjects(force) {
     const tw = $('.tbl-wrap', el); if (!tw) return fs;
     tw.insertAdjacentHTML('beforebegin', `<div class="chips fp-chips" style="margin:6px 0">${[['', L('الكل', 'All'), fs.length], ...keys.map(k => [k, FOLDER_AR[k] || k, cnt[k]])].map(([k, t, n]) => `<button class="chip ${k ? '' : 'on'}" data-fpk="${esc(k)}">${esc(t)} <span class="muted">${n}</span></button>`).join('')}</div>`);
     const rows = $$('tbody tr', tw);
-    $$('[data-fpk]', el).forEach(c => c.onclick = () => { $$('[data-fpk]', el).forEach(x => x.classList.toggle('on', x === c)); const k = c.dataset.fpk;
+    $$('[data-fpk]', el).forEach(c => c.onclick = () => { $$('[data-fpk]', el).forEach(x => x.classList.toggle('on', x === c)); const k = c.dataset.fpk; el._fpShow?.(k);
       rows.forEach(tr => { const i = Number($('[data-dl]', tr)?.dataset.dl); tr.style.display = !k || fs[i]?.folder === k ? '' : 'none'; }); });
     return fs; }; }
 Object.assign(FOLDER_AR, { design: L('التصميم', 'Design'), detailing: L('الديتيلنج', 'Detailing'), qa: L('الجودة', 'QA/QC'), procurement: L('المشتريات', 'Procurement'), fabrication: L('التصنيع', 'Fabrication'),

@@ -235,9 +235,9 @@ async function openFileRow(row) {   // view in the app when the browser can show
   } catch (e) { fail(e); } finally { box.close(); } }
 // rows: [{name:'A/B/x.pdf', path|drive_id, created_at, uploaded_by_name, isNew}] ; opt: {title, zip, drive, fileLinks, newSince}
 // opt.drive: the Drive folder address, or a function that gets it from the server; opt.fileLinks: "Drive" beside every file
-// New Drive links in the order's Folders tab (folder button + a link beside every file). OFF until the company's ERP folder on the
-// Drive is no longer open to anyone with the link; turning it on also needs the "folder" action in the server function drive-files.
-const DRIVE_LINKS = false;
+// Drive links in the order's Folders tab (folder button + a link beside every file). The button needs the
+// "folder" action in the server function drive-files; it answers with Drive's plain list of that one folder.
+const DRIVE_LINKS = true;
 const _drvFolder = {};
 function driveFolderUrl(pcode, folder) {   // asked once per folder; an error is not kept, so opening the folder again tries again
   const k = pcode + '/' + folder; if (_drvFolder[k]) return _drvFolder[k];
@@ -256,7 +256,7 @@ function folderViewer(el, rows, opt = {}) {
     const isNew = r => opt.isNew ? opt.isNew(r) : !!(opt.newSince && String(r.created_at || '') > opt.newSince);
     const crumbs = [''].concat(cwd ? cwd.split('/') : []);
     el.innerHTML = `<div class="fv"><div class="fv-h"><span class="fv-crumbs">${crumbs.map((c, i) => `<span class="link" data-cd="${esc(crumbs.slice(1, i + 1).join('/'))}">${i ? esc(c) : '📁 ' + esc(opt.title || L('الملفات', 'Files'))}</span>`).join(' / ')}</span><div class="grow"></div>
-        <button class="btn ghost sm" data-fv="zip">⬇ Download${cwd ? ` (${esc(cwd.split('/').pop())})` : ''}</button>
+        ${inDir.length ? `<button class="btn green sm" data-fv="zip" title="${L('كل الملفات اللي هنا وفي الفولدرات اللي جواه، في ملف ZIP واحد. الملف المرفوع أكتر من مرة بينزل مرة واحدة', 'All files here and in the folders inside, in one ZIP. A file uploaded several times is taken once')}">${allLabel(zipList(inDir).length)}${cwd ? ' — ' + esc(cwd.split('/').pop()) : ''}</button>` : ''}
         ${drvBtn()}</div>
       <div class="fv-list">${!dirs.length && !files.length ? `<div class="muted" style="padding:10px">${L('فاضي', 'Empty')}</div>` : ''}
         ${dirs.map(d => { const n = rows.filter(r => r.name.startsWith(pre + d + '/')); return `<div class="fv-i dir" data-dir="${esc(d)}">📁 <b>${esc(d)}</b> <span class="muted">${n.length}</span>${n.some(isNew) ? ' <span class="pill ret">New</span>' : ''}</div>`; }).join('')}
@@ -266,7 +266,7 @@ function folderViewer(el, rows, opt = {}) {
     $$('[data-dir]', el).forEach(a => { a.ondblclick = a.onclick = () => { cwd = pre + a.dataset.dir; draw(); }; });
     $$('[data-f]', el).forEach(a => a.ondblclick = () => openFileRow(rows[Number(a.dataset.f)]));
     $$('[data-dl]', el).forEach(a => a.onclick = e => { e.stopPropagation(); const r = rows[Number(a.dataset.dl)]; downloadPath(r.path || fileRef(r), r.name.split('/').pop()); });
-    $('[data-fv="zip"]', el).onclick = async () => { await needZip(); zipRows(inDir.map(r => ({ ...r, name: r.name.slice(pre.length) })), `${(opt.zip || 'files')}${cwd ? '_' + cwd.replace(/\//g, '_') : ''}.zip`); };
+    wireAll($('[data-fv="zip"]', el), () => inDir.map(r => ({ ...r, name: r.name.slice(pre.length) })), () => `${(opt.zip || 'files')}${cwd ? '_' + cwd.replace(/\//g, '_') : ''}.zip`);
     $$('[data-drv]', el).forEach(a => a.ondblclick = e => e.stopPropagation());
   };
   draw();
@@ -524,11 +524,15 @@ async function issueTaxFromRequest(r, pf) {
 openInvReq = async function (r) {
   const fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', r.project_no).eq('kind', 'inv_request').eq('job_id', r.id)).catch(() => []);
   const { data: pf } = await S.sb.from('proformas').select('*').eq('ir_id', r.id).maybeSingle();
+  // a request made before the fix can carry the schedule's amount, which has VAT in it already
+  const { data: ps } = await S.sb.from('pay_schedule').select('amount').eq('ir_id', r.id).limit(1).maybeSingle(), twice = !['issued', 'rejected'].includes(r.status) && !r.move_id && nz(ps?.amount) > 0 && Math.abs(nz(ps.amount) - nz(r.amount)) < 0.01;
   const m = modal({ title: `🧾 ${r.project_no} — ${MILESTONES[r.milestone] || r.milestone}`, body: `<p>${L('القيمة قبل الضريبة', 'Amount before VAT')}: <b class="num">${money(r.amount)}</b>${r.pct ? ` (${fmt(r.pct)}% ${L('من العقد', 'of the contract')})` : ''}</p>
-      <p>${esc(r.description || '')}</p>${pf ? `<div class="msg wait">📄 Proforma <b class="ltr">${esc(pf.pi_no)}</b> ${esc(String(pf.created_at).slice(0, 10))} <span class="link" id="iq-pfp">PDF</span></div>` : ''}<h3 class="sec">${L('المرفقات', 'Attachments')}</h3>${filesHtml(fs)}
+      <p>${esc(r.description || '')}</p>${pf ? `<div class="msg wait">📄 Proforma <b class="ltr">${esc(pf.pi_no)}</b> ${esc(String(pf.created_at).slice(0, 10))} <span class="link" id="iq-pfp">PDF</span></div>` : ''}${twice ? `<div class="msg err" id="iq-tw">⚠ ${L(`المبلغ ده هو مبلغ الدفعة شامل الضريبة، فالفاتورة هتتحسب عليها الضريبة مرتين، إلا لو قيمة العقد اتسجلت من الأول من غير ضريبة. الصح قبل الضريبة: ${money(noVat(r.amount))}.`, `This is the payment including VAT, so the invoice would add VAT twice, unless the contract value was entered without VAT. The right amount before VAT is ${money(noVat(r.amount))}.`)} ${pf ? L('الفاتورة المبدئية طلعت بالمبلغ ده: ارفض الطلب واطلبه من جديد.', 'The proforma has this amount: reject the request and make a new one.') : `<button class="btn sm" id="iq-fix">${L('صلّح المبلغ', 'Correct the amount')}</button>`}</div>` : ''}<h3 class="sec">${L('المرفقات', 'Attachments')}</h3>${filesHtml(fs)}
       <div class="field"><label>${L('سبب الرفض (لو هترفض)', 'Reason (if rejecting)')}</label><input id="iq-n"></div>`,
     foot: `<button class="btn red" id="iq-x">✖ ${L('رفض', 'Reject')}</button>${pf ? '' : `<button class="btn ghost" id="iq-pf">📄 ${L('إصدار فاتورة مبدئية (Proforma)', 'Issue the proforma invoice')}</button>`}<button class="btn green" id="iq-ok">🧾 ${pf ? 'Convert to tax invoice' : L('إصدار الفاتورة الضريبية', 'Issue the tax invoice')}</button>` });
   wireFiles(m.el, fs); $('#iq-pfp', m.el)?.addEventListener('click', () => printProforma(pf));
+  $('#iq-fix', m.el)?.addEventListener('click', async e => { e.target.disabled = true; const { data, error } = await S.sb.from('invoice_requests').update({ amount: noVat(r.amount) }).eq('id', r.id).eq('amount', r.amount).select().maybeSingle(); if (error || !data) { e.target.disabled = false; return fail(error || new Error(L('الطلب اتغير، افتحه تاني', 'The request has changed, open it again'))); }
+    await logEvent({ pcode: r.project_no }, 'note', `${L('مبلغ طلب الفاتورة اتصلّح لقبل الضريبة', 'Invoice request corrected to before VAT')}: ${money(r.amount)} → ${money(data.amount)}`); m.close(); go(S.page); openInvReq(data); });
   $('#iq-x', m.el).onclick = async () => { const n = $('#iq-n', m.el).value.trim(); if (!n) return toast(L('اكتب السبب', 'Write the reason'), true);
     await S.sb.from('invoice_requests').update({ status: 'rejected', reject_reason: n, decided_by_name: myName(), decided_at: new Date().toISOString() }).eq('id', r.id); m.close(); refreshInbox(); go(S.page); };
   $('#iq-ok', m.el).onclick = async () => { try { m.close(); await issueTaxFromRequest(r, pf); } catch (e) { fail(e); } };
