@@ -298,12 +298,13 @@ function rfPreviewOpen(buildings, openings, on, raw) {
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');
   const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(cur.msg, '*'); } catch (e) { /* */ } };
-  let host = false, tries = 0, late = 0; const silent = () => { clearTimeout(late); late = setTimeout(() => { if (!last && f.isConnected && plain) rfPvState(m, cur, null); }, 7000); };
-  f.addEventListener('load', () => { if (!f.getAttribute('src')) return; if (host) { host = false; f.contentWindow.postMessage({ type: 'rf-preview-page', html: rfPvText(host_html) }, '*'); return; }
-    [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t)); silent(); });      // once it has answered, sending again would undo what is being changed there
-  let host_html = ''; const direct = () => { if (!f.isConnected || heard) return; if (tries++ >= 12) return plain && rfPvState(m, cur, null); if (plain || tries > 1) f.src = `${RF_URL()}/preview3d`; setTimeout(direct, 4000); };      // the engine cuts the end of the page off: ask again
-  if (!plain) { $('#rf-pv-state', m.el)?.remove(); direct(); }
-  else rfPvPage().then(html => { if (!f.isConnected) return; if (!html) return direct(); host_html = html; host = true; f.src = 'rf_preview.html'; });
+  let host = false, again = 2, late = 0; const silent = ms => { clearTimeout(late); late = setTimeout(() => { if (!last && f.isConnected) rfPvState(m, cur, null); }, ms); };
+  f.addEventListener('load', () => { if (!f.getAttribute('src')) return; if (host) { const html = host; host = false; f.contentWindow.postMessage({ type: 'rf-preview-page', html: rfPvText(html) }, '*'); return; }
+    [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
+    if (plain) silent(7000); else setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });
+  // never the engine's address itself for a building: a frame that is cut off makes the desktop program fall back to its old screens
+  if (!plain) $('#rf-pv-state', m.el)?.remove();
+  else rfPvPage().then(html => { if (!f.isConnected) return; if (!html) return rfPvState(m, cur, null); host = html; silent(15000); f.src = 'rf_preview.html'; });
   const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
   const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark));
   const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
