@@ -376,7 +376,7 @@ async function stPanel(box, root, ctx, j) {
 const ST_FILE_KIND = 'submission';                                       // the kind the design job already uses, so review shows the files
 const stEditable = j => ['in_progress', 'returned'].includes(j.status) && (j.assignee === S.user.id || isHead('design'));   // isHead: admins, the heads of Design and of Estimation
 async function stCtx(job, model, onSaved) {
-  const { data: rfq } = await S.sb.from('rfqs').select('id,project_name,client_name,client_id,location').eq('pcode', job.project_no).limit(1).maybeSingle();
+  const { data: rfq } = await S.sb.from('v_rfqs').select('id,project_name,client_name,client_id,location').eq('pcode', job.project_no).limit(1).maybeSingle();
   const cur = { id: model.id, building: model.building, rev: job.rev, status: 'design', inputs: model.inputs || {} };
   let at = model.updated_at, dirty = false, timer = 0, chain = Promise.resolve(true), lost = false;
   const write = async () => {
@@ -533,7 +533,7 @@ async function pageStaadDesign(job, modelId, start) {
   $$('[data-sdm]').forEach(b => b.onclick = () => leave(() => pageStaadDesign(job, Number(b.dataset.sdm))));
   if (ed) $('#sd-new').onclick = () => leave(() => stNewBuilding(job, every));
   $$('[data-sdx]').forEach(b => b.onclick = () => stRemove(job, models.find(m => m.id === Number(b.dataset.sdx)), () => leave(() => {})));
-  if (!cur) { const { data: r } = await S.sb.from('rfqs').select('id,project_name,client_name,client_id').eq('pcode', job.project_no).limit(1).maybeSingle(); if ($('#sd-b')) aiDesignOpen(job, r && { ...r, pcode: job.project_no }); return; }
+  if (!cur) { const { data: r } = await S.sb.from('v_rfqs').select('id,project_name,client_name,client_id').eq('pcode', job.project_no).limit(1).maybeSingle(); if ($('#sd-b')) aiDesignOpen(job, r && { ...r, pcode: job.project_no }); return; }
   ctx = await stCtx(job, cur, (t, bad) => { const x = $('#sd-save'); if (x) { x.textContent = t; x.className = bad ? 'neg' : 'muted'; } });
   if ($('#sd-b')) aiDesignOpen(job, ctx.r);
   const el = $('#sd-b'); if (el) { await stBack(ctx); await rfTab(el, ctx); }
