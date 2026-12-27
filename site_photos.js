@@ -1,4 +1,4 @@
-/* RAFCO ERP — pictures of the site with the check-out: at least 3, from the phone's camera or attached. Needs 54_site_photos.sql (the server refuses a check-out without them).
+/* RAFCO ERP — pictures of the site with the check-out: at least 3, from the phone's camera or attached. Needs 55_site_photos.sql (the server refuses a check-out without them).
    Every picture is kept on the device the moment it is taken (IndexedDB) and sent straight away, so nothing is lost if the phone reloads the page or the site has no internet.
    Without internet the check-out waits in offline.js as before; its pictures are sent first, then the check-out. Loaded right after r18.js, which draws the check-out. */
 'use strict';
