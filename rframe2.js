@@ -26,6 +26,17 @@ function rfFieldHtml(f, v, attr, dis) {
   if (String(f.kind).startsWith('l:')) { const o = f.kind.slice(2).split(','); return `<div class="ef" data-k="${f.key}">${lab}<select ${attr} ${dis}>${o.concat(o.includes(String(v)) || v === '' ? [] : [String(v)]).map(x => `<option value="${esc(x)}" ${String(x) === String(v) ? 'selected' : ''}>${esc(RF_OPT_LBL[f.key + '|' + x] || x)}</option>`).join('')}</select></div>`; }
   return `<div class="ef" data-k="${f.key}">${lab}<input ${attr} class="${f.kind === 'n' ? 'num' : 'ltr'}" value="${esc(v ?? '')}" placeholder="${esc(f.hint || '')}" ${dis}></div>`;
 }
+// A reading of the client's drawings gives words of its own ("Single slope", "S2", "5%", "15 m"). RAFCO-Frame's page takes a roof that doesn't begin with "Mono" for a gable and
+// keeps its own values for a number it can't read, and the geometry card knows Gable and Mono only. So they are written the way RAFCO-Frame writes them
+function rfPlain(f) {
+  const o = { ...f }, s = k => String(o[k] ?? '').trim();
+  if (s('roof_type')) o.roof_type = /mono|single|shed|lean|one[\s-]*slope/i.test(s('roof_type')) ? 'Mono' : /gable|double|dual|duo|pitch|two[\s-]*slope/i.test(s('roof_type')) ? 'Gable' : o.roof_type;
+  if (s('low_side')) o.low_side = /^(r|s2)/i.test(s('low_side')) ? 'Right' : /^(l|s1)/i.test(s('low_side')) ? 'Left' : o.low_side;
+  for (const k of ['span', 'length', 'eave']) { const m = s(k).match(/^([\d.]+)\s*(m|mm|meters?|metres?|م)\.?$/i); if (m) o[k] = String(/^mm$/i.test(m[2]) ? Number(m[1]) / 1000 : Number(m[1])); }
+  { const v = s('slope'), n = v.match(/^([\d.]+)\s*%$/), r = v.match(/^([\d.]+)\s*(?:in|\/|:)\s*([\d.]+)$/i), d = v.match(/^([\d.]+)\s*(?:°|deg)/i), run = n ? 100 / n[1] : r ? r[2] / r[1] : d ? 1 / Math.tan(d[1] * Math.PI / 180) : 0; if (run > 0 && isFinite(run)) o.slope = '1:' + Math.round(run * 1000) / 1000; }
+  if (s('bays')) o.bays = s('bays').replace(/(\d)\s*[x×*@]\s*(\d)/gi, '$1@$2').replace(/\s*(m|م)\b/gi, '').split(/\s*[,+;]\s*/).filter(Boolean).join(', ');
+  return o;
+}
 const rfDef = k => (RF_FIELDS || []).find(f => f.key === k);
 // 2.26 (engine 0.9.6): option captions, and the fields that only make sense when the building has walls
 const RF_OPT_LBL = { 'enclosure|Open': L('مبنى مفتوح (من غير حوائط)', 'Open building (no walls)') };
