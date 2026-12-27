@@ -406,11 +406,12 @@ pagePartners = async function (tab = 'customer') {
     if (add.length && hasR(['admin', 'accountant'])) await S.sb.from('acc_partners').insert(add); } catch (e) { console.warn(e); }
   $('#page').innerHTML = `<div class="page-head"><h1>${L('العملاء والموردين', 'Customers & Vendors')}</h1></div>
     <div class="tabs"><a data-pt="customer" class="${tab === 'customer' ? 'active' : ''}">👤 Customers (${cl.length})</a><a data-pt="vendor" class="${tab === 'vendor' ? 'active' : ''}">🏭 Vendors (${sp.length})</a></div>
-    <p class="muted">${L('للاطلاع بس — العملاء بيتضافوا ويتعدلوا من السيلز، والموردين ومقاولين الباطن من المشتريات.', 'View only — customers are added and edited by Sales, vendors and sub-contractors by Procurement.')}</p><div id="pa-g"></div>`;
+    <p class="muted">${L('للاطلاع بس — العملاء بيتضافوا ويتعدلوا من السيلز، والموردين ومقاولين الباطن من المشتريات.', 'View only — customers are added and edited by Sales, vendors and sub-contractors by Procurement.')}${tab === 'customer' ? ' ' + L('اضغط على العميل تشوف بياناته ومستنداته.', 'Click a customer for the details and papers.') : ''}</p><div id="pa-g"></div>`;
   $$('[data-pt]').forEach(a => a.onclick = () => pagePartners(a.dataset.pt));
-  const v = x => esc(x ?? '');
-  grid($('#pa-g'), { rows: tab === 'customer' ? cl : sp, footer: false, cols: [{ key: 'name', label: L('الاسم', 'Name'), f: r => `<b>${v(r.name)}</b>${r.name_ar ? ' — ' + v(r.name_ar) : ''}` }, { key: 'vat_no', label: L('الرقم الضريبي', 'VAT No.') },
-    { key: 'cr_no', label: 'C.R' }, { key: 'contact_person', label: L('المسؤول', 'Contact') }, { key: 'phone', label: L('التليفون', 'Phone') }, { key: 'email', label: 'E-mail' }, { key: 'address', label: L('العنوان', 'Address'), f: r => v(r.address || r.city || '') }] });
+  const v = x => esc(x ?? ''), has = tab === 'customer' ? await clpHave() : null;
+  grid($('#pa-g'), { rows: tab === 'customer' ? cl : sp, footer: false, onRow: has ? clpCard : undefined, cols: [{ key: 'name', label: L('الاسم', 'Name'), f: r => `<b>${v(r.name)}</b>${r.name_ar ? ' — ' + v(r.name_ar) : ''}` }, { key: 'vat_no', label: L('الرقم الضريبي', 'VAT No.') },
+    { key: 'cr_no', label: 'C.R' }, { key: 'contact_person', label: L('المسؤول', 'Contact') }, { key: 'phone', label: L('التليفون', 'Phone') }, { key: 'email', label: 'E-mail' }, { key: 'address', label: L('العنوان', 'Address'), f: r => v(r.address || r.city || '') }]
+    .concat(has ? [{ key: 'papers', label: L('المستندات', 'Papers'), v: r => Object.keys(CLP_KIND).filter(k => has[r.id]?.has(k)).map(k => L(...CLP_KIND[k])).join('، ') || '—' }] : []) });
 };
 { const base = pageCoA; pageCoA = async function () { await base(); const rows = ACC.accs; $$('#ca-g tbody tr').forEach((tr, i) => { tr.onclick = null; }); const g = $('#ca-g');
     g.addEventListener('click', e => { const tr = e.target.closest('tbody tr'); if (!tr) return; e.stopImmediatePropagation(); const code = tr.querySelector('b.ltr')?.textContent; const a = rows.find(x => x.code === code); if (a) accLedger(a.id); }, true);
