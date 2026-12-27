@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src http://127.0.0.1:* http://localhost:* data: blob:">
+<title>RAFCO-Frame 3D</title>
+<script>
+// Holds RAFCO-Frame's own 3D page for rfPreviewOpen (rframe2.js), which hands over its full text. Opened in a frame without the program's origin, so nothing in here can reach the program or its data
+addEventListener('message', e => {
+  if (e.source !== parent || parent === window || self.origin !== 'null' || e.data?.type !== 'rf-preview-page' || typeof e.data.html !== 'string') return;
+  document.open(); document.write(e.data.html); document.close();
+});
+</script>

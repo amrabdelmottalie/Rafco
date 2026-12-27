@@ -185,7 +185,7 @@ function rfAiTidy(m) {   // numbered building names when they repeat; lists ever
   const names = out.buildings.map(b => String(b.building || '').trim());
   if (out.buildings.length > 1 && (new Set(names).size < names.length || names.some(n => !n))) out.buildings.forEach((b, i) => { b.building = `B${String(i + 1).padStart(2, '0')}`; });
   out.buildings.forEach((b, i) => { b.count = Math.min(30, Math.max(1, Math.round(Number(b.count)) || 1)); b.attached = i > 0 && /^(true|yes|1)$/i.test(String(b.attached)); });
-  out.fields = rfAiLoads(out.fields);
+  out.buildings = out.buildings.map(rfPlain); out.fields = rfAiLoads(out.fields);
   const op = rfAiOpenings(m.openings, out.buildings); out.openings = op.list;
   if (op.dropped) out.uncertain.push(L(`${op.dropped} فتحة ما اتحطتش: مكانها أو مقاسها بره الحيطة`, `${op.dropped} openings were left out: their place or size is outside the wall`));
   out.buildings.forEach(b => { if (b.cr_count != null && b.cr_count !== '') b.cr_count = String(b.cr_count); if (Number(b.cr_count) > 0 && !b.crane) b.crane = 'Yes'; rfAiClad(b); });
