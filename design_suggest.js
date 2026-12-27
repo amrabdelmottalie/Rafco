@@ -3,6 +3,10 @@
    2. Take RAFCO-Frame's depth and keep the outside dimensions (design_geometry.js).
    3. Send the model as it is (design_one_button.js).
    Every try is a full RAFCO-Frame run, so it starts on a press. The one that is accepted goes to STAAD as it is: RAFCO-Frame does not run again.
+   Also, each with one press and nothing changed before it:
+   - the form or the confirmed dimensions were changed after a design: what changed, and a way back to the values of the design or of the confirmation;
+   - a run that STAAD could not analyse, or a design that cannot be drawn, made by an older version than the one that runs now: do it again on the present versions;
+   - sections that STAAD has not checked: check them; a stair at an angle that is not drawn: the nearest one that is.
    The tries are kept with the building (_rframe.sg), so a screen that was closed goes on where it was. No SQL. Loaded after design_one_button.js. */
 'use strict';
 const SG_STEP = 0.1, SG_MIN = 1, SG_MAX = 5, SG_MS = 4000;
@@ -75,4 +79,71 @@ async function sgPanel(box, root, ctx, j) {
 { const base = stPanel; stPanel = async function (box, root, ctx, j) {
     await base(box, root, ctx, j); if (!box.isConnected || !ctx.design || !ctx.ed || !root._so || $('#sg-box', box)) return;
     if ($('#st-go', box)?.dataset.moved && $('.panel > h4', box)) await sgPanel(box, root, ctx, j);
+  }; }
+
+// ---------- back to the values of the design, or on with the new ones ----------
+const sgName = k => { const f = rfDef(k); return f ? L(f.ar, f.en) : k; }, sgList = a => a.slice(0, 5).map(x => `${esc(x.t)}: <bdi dir="ltr">${esc(x.was)}</bdi> ${L('بقت', 'became')} <bdi dir="ltr">${esc(x.now)}</bdi>`).join(L('، ', ', ')) + (a.length > 5 ? '…' : '');
+const sgShow = v => { const t = typeof v === 'object' ? '' : String(v ?? '').trim(); return !t || t.startsWith('[') ? L('(جدول أو فاضية)', '(table or empty)') : t; };
+/** what the form says now against the design j, or null when nothing changed or the change is not one of values (another building beside it, an opening) */
+function sgChanged(root, ctx, j) {
+  const form = $('#rf-form', root); if (!ctx.ed || !form || !$('[data-rf]', form) || j?.status !== 'done') return null; const was = crSeat(stFields(ctx, j) || {}), now = rfFields(form);
+  const d = soDiff(now, was).filter(k => $(`[data-rf="${k}"]`, form)); return d.length && !soMoved(root, ctx, j) ? d.map(k => ({ k, t: sgName(k), was: sgShow(was[k] ?? rfDef(k)?.default), now: sgShow(now[k] ?? rfDef(k)?.default) })) : null;
+}
+function sgBack(root, ctx, j) {
+  const form = $('#rf-form', root), was = crSeat(stFields(ctx, j)), G = ctx.est().inputs?._rframe?.geo_was;
+  for (const x of sgChanged(root, ctx, j) || []) { const i = $(`[data-rf="${x.k}"]`, form), v = was[x.k] ?? rfDef(x.k)?.default ?? ''; i.value = typeof v === 'object' ? JSON.stringify(v) : v; i.dispatchEvent(new Event('change', { bubbles: true })); }
+  if (G?.ok?.steel && !geNo(root) && geSame(geForm(root), G.ok.steel)) sgGeoBack(root, ctx); else geSave(root, ctx);
+  if (sgChanged(root, ctx, j)) toast(L('فيه خانات ما رجعتش، راجعها', 'Some boxes did not go back, check them'), true); else toast(L('رجعت بيانات التصميم', 'The values of the design are back'));
+  return stPanel($('#st-box', root), root, ctx, j);
+}
+// ---------- the confirmed dimensions: kept whole at every confirmation, so that a change can be taken back ----------
+const sgGeoList = () => [['width', L('العرض', 'Width')], ['length', L('الطول', 'Length')], ['eave', L('الإيف', 'Eave')], ['ridge', L('الريدج', 'Ridge')], ['gd', L('الجيرت', 'Girt')], ['pd', L('المدادة', 'Purlin')], ['end', L('محور أول فريم', 'First frame axis')], ['level', L('منسوب البيز بليت', 'Base plate level')]];
+{ const base = geConfirm; geConfirm = function (root, ctx) {
+    const at = geOf(ctx).ok?.at; base(root, ctx); const g = geOf(ctx); if (!g.ok || g.ok.at === at) return;
+    const cur = ctx.est(); cur.inputs = { ...cur.inputs, _rframe: { ...cur.inputs._rframe, geo_was: structuredClone(g) } }; ctx.markDirty();
+  }; }
+function sgGeoBack(root, ctx) { const G = ctx.est().inputs?._rframe?.geo_was; if (!G) return; gePutGeo(ctx, structuredClone(G)); geWrite(root, ctx); geDraw(root, true); soDraw(root); }
+{ const base = geDraw; geDraw = function (root, ...a) {
+    const r = base(root, ...a), ctx = root._so?.ctx, el = $('#ge-out'); $('#sg-geo')?.remove(); const G = ctx?.ed && !geNo(root) ? ctx.est().inputs?._rframe?.geo_was : null; if (!el || !G || (G.n || 0) !== geBlds(root).length || !geStop(root, ctx)) return r;
+    const { g } = geValues(root, ctx), d = sgGeoList().filter(([k]) => Math.abs(Number(g[k] ?? 0) - Number(G[k] ?? 0)) > 0.0005).map(([k, t]) => ({ t, was: G[k] ?? '—', now: g[k] ?? '—' }));
+    el.insertAdjacentHTML('beforeend', `<div class="msg wait" id="sg-geo">${L('اتغير بعد التأكيد', 'Changed since the confirmation')}${d.length ? `: ${sgList(d)}` : ''}. ${L('لو التغيير مقصود، أكّد الجيومتري. لو لأ، ارجع.', 'If the change is meant, confirm the geometry. If not, go back.')}<br><button class="btn ghost sm" style="margin-top:6px">↺ ${L('رجّع الأبعاد اللي اتأكدت', 'Back to the confirmed dimensions')}</button></div>`);
+    $('#sg-geo button').onclick = () => sgGeoBack(root, ctx); return r;
+  }; }
+{ const base = soDraw; soDraw = function (root) {
+    base(root); const g = root._so, j = root._geJob; if (!g?.box.isConnected || !j) return; const d = sgChanged(root, g.ctx, j); if (!d) return;
+    g.box.insertAdjacentHTML('beforeend', `<div class="muted" id="sg-chg" style="margin-top:8px">${L('اتغير عن آخر تصميم', 'Changed since the last design')}: ${sgList(d)}. ${L('الزرار اللي فوق هيصمّم بالجديد، أو', 'The button above designs with the new values, or')} <a class="link">↺ ${L('ارجع لبيانات التصميم', 'go back to the values of the design')}</a></div>`);
+    $('#sg-chg a', g.box).onclick = () => { Promise.resolve(sgBack(root, g.ctx, j)).catch(fail); };
+  }; }
+
+// ---------- a run that stopped, made by versions that were replaced since ----------
+const sgOldRf = j => !!j?.result?.version && !!RF_FV && !rfSameVer(j.result.version, RF_FV);
+const sgAgain = (root, ctx, el, text) => { el.insertAdjacentHTML('beforeend', `<div class="sg-new" style="margin-top:8px">${text}<br><button class="btn sm" style="margin-top:6px">${L('صمّم تاني بالنسخ الحالية', 'Design again on the present versions')}</button></div>`); $('.sg-new button', el).onclick = () => { root._soTwice = null; soStart(root, ctx); root._so.box.scrollIntoView({ behavior: 'smooth' }); }; };
+{ const base = stPanel; stPanel = async function (box, root, ctx, j) {
+    await base(box, root, ctx, j); const w = box.isConnected && ctx.design && ctx.ed && root._so && $('#st-why', box); if (!w || $('.sg-new', w)) return; let row; try { row = await stLast(ctx); } catch (e) { return; }
+    if (!w.isConnected || $('.sg-new', w) || row?.result?.status !== 'unstable') return; const st = root._so.st, a = sgOldRf(j) ? `RAFCO-Frame ${j.result.version} → ${RF_FV}` : '', b = st?.version && row.result.station_version && st.version !== row.result.station_version ? `STAAD ${row.result.station_version} → ${st.version}` : '';
+    if (a || b) sgAgain(root, ctx, w, `<b>${L('الاقتراح', 'Suggestion')}:</b> ${L('البرامج اتحدثت بعد التشغيل ده', 'The programs were updated after this run')} (<bdi dir="ltr">${esc([a, b].filter(Boolean).join(', '))}</bdi>). ${L('الزرار ده بيعمل موديل جديد، مش نفس الملف القديم، ومش مضمون إن التحديث يحلها.', 'This makes a new model, not the same old file; the update may or may not solve it.')}`);
+  }; }
+
+// a file that did not come: the design made no STAAD model, or STAAD finished a design without its final model
+{ const base = stPanel; stPanel = async function (box, root, ctx, j) {
+    await base(box, root, ctx, j); const p = box.isConnected && ctx.design && ctx.ed && root._so && $('.panel', box); if (!p || $('.sg-new', box) || ctx.est().inputs?._rframe?.mode === 'free') return; let row; try { row = await stLast(ctx); } catch (e) { return; }
+    if (!p.isConnected || $('.sg-new', box) || ['queued', 'running'].includes(row?.status)) return;
+    const say = (id, t) => { const x = document.createElement('div'); x.className = 'msg in'; x.id = id; p.append(x); sgAgain(root, ctx, x, `<b>${L('الاقتراح', 'Suggestion')}:</b> ${t}`); };
+    if (j?.status === 'done' && !stModels(j).length) say('sg-nostd', L('RAFCO-Frame يصمّم تاني ويطلّع موديل STAAD، وبعدها يتبعت لوحده.', 'RAFCO-Frame designs again and makes the STAAD model, which is then sent by itself.'));
+    else if (row?.kind === 'design' && row.status === 'done' && String(row.rf_job) === String(j?.id) && stClean(row.result) && !row.files?.['final.std']) say('sg-nofinal', L('STAAD خلّص التصميم بس ملف الموديل النهائي (final.std) ما وصلش، ومن غيره الوصلات والرسومات واقفة. صمّم تاني عشان يطلع.', 'STAAD finished, but its final model (final.std) did not arrive, and the connections and drawings wait for it. Design again to get it.'));
+  }; }
+
+// ---------- drawings ----------
+const sgTurn = v => ((Math.round(Number(v) / 90) * 90) % 360 + 360) % 360;
+/** the rows of the mezzanine table with every stair at the nearest angle that is drawn, or null */
+function sgStairs(fields) { const x = fields?.mezzanine, a = Array.isArray(x) ? x : rf75Parse(x); if (!a) return null; const off = r => rf75Set(r.stair_rot) && isFinite(Number(r.stair_rot)) && Number(r.stair_rot) % 90 !== 0; return a.some(off) ? { was: a.filter(off).map(r => r.stair_rot), now: a.filter(off).map(r => sgTurn(r.stair_rot)), rows: a.map(r => (off(r) ? { ...r, stair_rot: sgTurn(r.stair_rot) } : r)) } : null; }
+{ const base = ddPanel; ddPanel = async function (stBox, root, ctx, j) {
+    await base(stBox, root, ctx, j); const el = stBox.isConnected && stBox.parentElement.querySelector('#dd-box'); if (!el || !ctx.ed || !root._so || $('.sg-dd', el)) return; let row, src; try { row = await stLast(ctx); if (!ddClosed(row, j)) return; src = ddSource(ctx, j, row); } catch (e) { return; } if (!el.isConnected || $('.sg-dd', el)) return;
+    const add = html => { const x = document.createElement('div'); x.className = 'msg in sg-dd'; x.style.marginTop = '8px'; x.innerHTML = `<b>${L('الاقتراح', 'Suggestion')}:</b> ${html}`; (el.querySelector('.msg') || el.lastElementChild).after(x); return x; }, btn = t => `<br><button class="btn sm" style="margin-top:6px">${t}</button>`;
+    if ($('#dd-hold', el) && ddChanged(root, ctx, j)) { const d = sgChanged(root, ctx, j); if (!d) return; const x = add(`${L('ارجع لبيانات التصميم المعتمد وكمّل الرسومات. اللي اتغير', 'Go back to the values of the approved design and go on with the drawings. Changed')}: ${sgList(d)}.${btn(`↺ ${L('ارجع لبيانات التصميم', 'Back to the values of the design')}`)}`); $('button', x).onclick = () => { Promise.resolve(sgBack(root, ctx, j)).then(() => { if (x.isConnected) ddPanel(stBox, root, ctx, j); }).catch(fail); }; return; }
+    if (!src.why?.length) return; const en = src.why.map(w => w.en).join(' '), s = /stair is turned/.test(en) ? sgStairs(stFields(ctx, j)) : null;
+    if (s) { const x = add(`${L('لف السلم على أقرب زاوية بتترسم', 'Turn the stair to the nearest angle that is drawn')} (<bdi dir="ltr">${esc(s.was.map((v, i) => `${v}° → ${s.now[i]}°`).join(', '))}</bdi>). ${L('ده بيغيّر مكان السلم، ومحتاج تصميم واعتماد جديد.', 'This moves the stair and needs a new design and approval.')}${btn(L('حط الزاوية دي في الفورم', 'Put this angle on the form'))}`);
+      $('button', x).onclick = () => { const i = $('[data-rf="mezzanine"]', $('#rf-form', root)); if (!i) return toast(L('جدول الميزانين مش في الفورم', 'The mezzanine table is not on the form'), true); i.value = JSON.stringify(s.rows); i.dispatchEvent(new Event('change', { bubbles: true })); geSave(root, ctx); soDraw(root); root._so.box.scrollIntoView({ behavior: 'smooth' }); }; return; }
+    if (/differ from the ones STAAD checked/.test(en)) { const x = add(`${L('STAAD يفحص القطاعات دي، وبعدها الاعتماد والرسومات.', 'STAAD checks these sections; the approval and the drawings follow.')}${btn(L('ابعتها لفحص STAAD', 'Send them to a STAAD check'))}`), b = $('button', x); b.onclick = async () => { b.disabled = true; try { await stSend(ctx, j, 'check', null); await stPanel(stBox, root, ctx, j); } catch (e) { b.disabled = false; fail(e); } }; return; }
+    if (sgOldRf(j)) sgAgain(root, ctx, add(`${L('التصميم ده من نسخة أقدم من RAFCO-Frame', 'This design is from an older RAFCO-Frame')} (<bdi dir="ltr">${esc(j.result.version)} → ${esc(RF_FV)}</bdi>).`), L('النسخة الحالية ممكن تطلع بيانات رسم أكمل، ومش مضمون. محتاج اعتماد جديد.', 'The present version may give more complete drawing data; that is not certain. It needs a new approval.'));
   }; }
