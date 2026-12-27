@@ -233,7 +233,7 @@ if (typeof RF75_TBL !== 'undefined') {
 }
 const RF36_CHANGED = new Set();
 window.addEventListener('message', async ev => { const d = ev.data || {}; if (d.type !== 'rafco-frame-result' || d.status !== 'done' || !d.id) return;
-  let o = ''; try { o = new URL(RF_URL()).origin; } catch (e) { /* */ } if (o && ev.origin !== o) return;
+  let o = ''; try { o = new URL(RF_URL()).origin; } catch (e) { /* */ } if (o && ev.origin !== o && !(ev.origin === 'null' && $$('#rf-pv').some(f => f.contentWindow === ev.source))) return;      // the 3D preview is opened without the page's own storage, so it has no origin
   const root = $('.rf'), ctx = root?._ctx; if (!ctx) return; if (d.inputs_changed) RF36_CHANGED.add(String(d.id)); else RF36_CHANGED.delete(String(d.id));
   rf75Save(ctx, { job: d.id, at: d.at || new Date().toISOString(), edited: false, ...(d.kind === 'mezz' ? { mode: 'mezz' } : {}) });
   try { const j = await rfGet('/jobs/' + d.id); if (j?.status === 'done') rfResult(root, ctx, j); } catch (e) { console.warn(e); } });

@@ -95,12 +95,13 @@ function rfVis(scope, get) {   // show only what applies
       $$('[data-rf]', box).forEach(i => { if (!i.value.trim()) delete fields[i.dataset.rf]; });
       cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R0, fields, ...(root.dataset.mode === 'free' ? {} : { buildings: blds.map(rfClean) }) } }; ctx.markDirty();
     };
-    $('#rf-3d', box).onclick = () => { const f = rfFields(box); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))], null, ro ? null : {
+    $('#rf-3d', box).onclick = () => { const f = rfFields(box), own = blds.map(rfClean); rfPreviewOpen(root.dataset.mode === 'free' ? [f] : [f, ...blds.map(b => ({ ...f, ...rfClean(b) }))], null, ro ? null : {
       fields: d => { let n = 0;
         Object.entries(d.fields || {}).forEach(([k, v]) => { const i = $(`[data-rf="${k}"]`, box); if (!i || v == null) return; const sv = rfTxt(v);
           if (i.tagName === 'SELECT' && ![...i.options].some(o => o.value === sv)) i.insertAdjacentHTML('beforeend', `<option>${esc(sv)}</option>`);
           if (i.value !== sv) { i.value = sv; n++; } });
-        if (Array.isArray(d.buildings)) { blds.splice(0, blds.length, ...d.buildings.map(x => rfClean(x))); n++; drawB(); }
+        if (Array.isArray(d.buildings)) { blds.splice(0, blds.length, ...d.buildings.map((x, i) => Object.fromEntries(Object.entries(rfClean(x)).filter(([k, v]) => RF_BKEYS.includes(k) || own[i]?.[k] != null || rfTxt(v) !== rfTxt(f[k])))));      // what it only took over from building 1 keeps following building 1
+          n++; drawB(); }
         if (d.free && Array.isArray(d.free.mems)) { R.free = { ...(R.free || {}), ...d.free, src: L('من المعاينة 3D', 'from the 3D preview') }; n++; drawF(); }
         vis(); const cur = ctx.est(); if (n) { cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields: rfFields(box), buildings: blds.map(rfClean), free: R.free || null } }; if (cur.status !== 'approved') ctx.markDirty(); } },
       job: d => { const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), fields: rfFields(box), buildings: blds.map(rfClean), job: d.id, at: new Date().toISOString() } };
@@ -187,19 +188,53 @@ function rfFixWire(root, ctx, box, R, j, rerun) {
   }; }
 
 // ---------- 3D preview served by the engine ----------
+// The page of the engine (read from 1.0.11.13) keeps a memory of its own in the browser. Its first opening ends on a sample free model, that is remembered for every
+// building after it, and on a free model it draws nothing of what we send. So for a building it is opened without that memory (sandbox without the page's own storage).
+// It still starts on a sample, posts that before it has read ours, and drops a message with the same outline as what it shows.
+// So what is written in the program is marked, nothing is taken from the page before it answers with that mark, and then only what is really changed there comes back.
+const RF_PV_OWN = ['job', 'name', 'client', 'location'], RF_PV_LOADS = ['DL', 'COLL', 'LR', 'LR_purlin', 'V', 'exposure', 'enclosure', 'seismic', 'Ss', 'S1', 'site', 'R', 'Ie', 'Cd', 'drift', 'defl_roof', 'defl_wind', 'member_type', 'hr_grade', 'bu_grade', 'fdn', 'fdn_qa', 'fdn_depth', 'fdn_fc', 'fdn_fy', 'fdn_cover', 'fdn_types', 'fdn_ties'];
+let RF_PV_MARK = Math.floor(Math.random() * 900);
+/** ours -> the message. The mark is a millionth of a metre on the height of the block wall: the page compares that box, and nothing is drawn differently */
+function rfPvMsg(m, raw) {
+  const side = f => (/^s[12]$/i.test(f?.low_side || '') ? { ...f, low_side: /2$/.test(f.low_side) ? 'Right' : 'Left' } : { ...f }), all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(side), f = all[0];
+  if (!raw) { for (const k of RF_PV_OWN) if (String(f[k] ?? '').trim() === '') f[k] = ' '; for (const k of RF_PV_LOADS) if (String(f[k] ?? '').trim() === '' && String(rfDef(k)?.default ?? '') !== '') f[k] = String(rfDef(k).default); }      // an empty box would keep the value of the last building
+  RF_PV_MARK = RF_PV_MARK % 999 + 1; const h = Number(f.block_h), mark = Number(((String(f.block_h ?? '').trim() !== '' && isFinite(h) ? h : 3) + RF_PV_MARK * 1e-6).toFixed(6));
+  return { mark, was: f.block_h, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
+}
+const rfPvSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** what changed in the page between two of its answers. rows = the side buildings as the program has them */
+function rfPvDiff(last, d, rows) {
+  const ch = (a, b) => Object.fromEntries(Object.entries(b || {}).filter(([k, v]) => v != null && rfTxt(v) !== rfTxt(a?.[k]))), out = { type: d.type }, f = ch(last.fields, d.fields), A = last.buildings || [], B = d.buildings || [];
+  if (Object.keys(f).length) out.fields = f;
+  if (Array.isArray(d.buildings) && !rfPvSame(A, B)) out.buildings = B.map((b, i) => (B.length >= A.length && A[i] && rows[i] ? { ...rows[i], ...ch(A[i], b) } : b));
+  for (const k of ['openings', 'free']) if (d[k] && !rfPvSame(last[k], d[k])) out[k] = d[k];
+  return Object.keys(out).length > 1 ? out : null;
+}
 function rfPreviewOpen(buildings, openings, on, raw) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
-  const msg = raw || { type: 'rafco-frame-preview', ...(buildings.length > 1 ? { buildings } : { fields: buildings[0] || {} }), ...(openings ? { openings } : {}) };
-  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write; fullscreen"></iframe>
+  const src = raw || { type: 'rafco-frame-preview', fields: buildings[0] || {}, buildings: buildings.slice(1), ...(openings ? { openings } : {}) }, root = $('.rf'), plain = !['free', 'mezz'].includes(root?.dataset.mode);
+  const cur = rfPvMsg(src, raw), old = new Set(); let last = null, rows = src.buildings || [], at = Date.now(), heard = 0;
+  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe>
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');
-  const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(msg, '*'); } catch (e) { /* */ } };
-  f.addEventListener('load', () => { send(); [600, 1500, 3000].forEach(t => setTimeout(send, t)); });
+  const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(cur.msg, '*'); } catch (e) { /* */ } };
+  let again = 2; f.addEventListener('load', () => { [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
+    setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });      // the engine sometimes drops the connection in the middle of the page (1 MB)
+  const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
+  const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark)), clean = d => { if (!d.fields || !near(d.fields.block_h, cur.mark)) return d; const { block_h: _h, ...x } = d.fields; return { ...d, fields: cur.was == null ? x : { ...x, block_h: cur.was } }; };
+  const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
+  const answer = d => {
+    if (!last) {
+      if (!ours(d)) return heard < 6 ? send() : 0;      // its sample: it can read now, so no waiting for the rest of the page
+      last = d; if (raw) return take(clean(d)); if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
+    }
+    const x = raw ? clean(d) : rfPvDiff(last, d, rows); last = d; if (x) take(x);
+  };
   // N13: what is changed inside the preview comes back to the form (engine sends rafco-frame-fields / -job / -close)
   let origin = ''; try { origin = new URL(RF_URL()).origin; } catch (e) { /* */ }
-  const lis = ev => { if (ev.source !== f.contentWindow || (origin && ev.origin !== origin)) return; const d = ev.data || {};
-    if (d.type === 'rafco-frame-fields' && on?.fields) on.fields(d);
-    else if (d.type === 'rafco-frame-job' && d.id && on?.job) on.job(d);
+  const lis = ev => { if (ev.source !== f.contentWindow || (origin && ev.origin !== (plain ? 'null' : origin))) return; const d = ev.data || {}; if (!heard++) at = Date.now();
+    if (d.type === 'rafco-frame-fields') answer(d);
+    else if (d.type === 'rafco-frame-job' && d.id) { if (!last || (root?._ctx?.design && Date.now() - at < 6000)) old.add(d.id); if (!old.has(d.id)) on?.job?.(d); }      // on opening it shows its last design again: that is not a design of this building
     else if (d.type === 'rafco-frame-close') m.close(); };
   window.addEventListener('message', lis);
   const obs = new MutationObserver(() => { if (!document.body.contains(f)) { window.removeEventListener('message', lis); obs.disconnect(); } }); obs.observe(document.body, { childList: true, subtree: true });
