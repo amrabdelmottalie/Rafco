@@ -94,6 +94,7 @@ async function soStart(root, ctx) {
     if (!why) {
       const x = await soReady(root, ctx);
       if (x.j && soDone(ctx, x.j, row, g.st) && root._soTwice !== row.id) { root._soTwice = row.id; root._soArmed = false; return soSay(root, `<div class="msg wait" id="so-same">${L('STAAD صمّم المبنى ده بنفس البيانات قبل كده، والنتيجة تحت الفورم. لو عايزه يعيد من الأول، دوس الزرار تاني.', 'STAAD has already done this building with the same data. The result is below the form. To do it again from the start, press the button once more.')}</div>`); }
+      const same = x.j && root._soTwice !== row?.id ? obSame(x.j, row, g.st) : ''; if (same) { root._soTwice = row.id; root._soArmed = false; return soSay(root, `<div class="msg err" id="ob-same">${same}</div>`); }   // design_one_button.js
       if (x.j) {
         const { j } = x, cur = ctx.est(), R = cur.inputs?._rframe || {}, shape = soShape(root, ctx);
         if (x.found) { const { st_prev: _p, st_auto: _a, ...rest } = R; cur.inputs = { ...cur.inputs, _rframe: { ...rest, job: j.id, fields: rfFields($('#rf-form', root)), job_fields: { id: j.id, fields: j.fields }, st_shape: { job: j.id, shape }, at: new Date().toISOString() } }; ctx.markDirty(); }
@@ -144,7 +145,7 @@ async function soKeep(root, ctx, j, a, box) {
     const a = ctx.ed && soWish(ctx), id = String(j.id);
     if (a && String(a.job) === id && !root._soBusy) {
       soSet(ctx, null);                                                  // once only, whatever happens next
-      root._soBusy = (async () => { let why; try { why = Date.now() - new Date(a.at).getTime() > SO_AGE ? L('التصميم ده فات عليه أكتر من يوم، فما اتبعتش لـ STAAD لوحده. راجعه وابعته من الزرار اللي تحت.', 'This design is more than a day old, so it was not sent to STAAD by itself. Check it, then send it with the button below.') : await soKeep(root, ctx, j, a, box); } catch (e) { why = stWords(e); }
+      root._soBusy = (async () => { let why; try { why = Date.now() - new Date(a.at).getTime() > SO_AGE ? L('التصميم ده فات عليه أكتر من يوم، فما اتبعتش لـ STAAD لوحده. راجعه ودوس "صمّم على STAAD" اللي فوق الفورم.', 'This design is more than a day old, so it was not sent to STAAD by itself. Check it, then press "Design in STAAD" above the form.') : await soKeep(root, ctx, j, a, box); } catch (e) { why = stWords(e); }
         root._soWhy = why ? { id, why } : null; root._soSay = why ? '' : `<div class="msg ok">${L('الموديل اتبعت لـ STAAD. النتيجة هتظهر تحت الفورم.', 'The model was sent to STAAD. The result shows below the form.')}</div>`; })();
     }
     if (root._soBusy) { box.innerHTML = `<div class="msg in">${L('الموديل جاهز، وبيتبعت لـ STAAD…', 'The model is ready and is being sent to STAAD…')}</div>`; await root._soBusy; root._soBusy = null; }
