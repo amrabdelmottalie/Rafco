@@ -205,12 +205,31 @@ function rfFixWire(root, ctx, box, R, j, rerun) {
 // So what is written in the program is marked, nothing is taken from the page before it answers with that mark, and then only what is really changed there comes back.
 const RF_PV_OWN = ['job', 'name', 'client', 'location'], RF_PV_LOADS = ['DL', 'COLL', 'LR', 'LR_purlin', 'V', 'exposure', 'enclosure', 'seismic', 'Ss', 'S1', 'site', 'R', 'Ie', 'Cd', 'drift', 'defl_roof', 'defl_wind', 'member_type', 'hr_grade', 'bu_grade', 'fdn', 'fdn_qa', 'fdn_depth', 'fdn_fc', 'fdn_fy', 'fdn_cover', 'fdn_types', 'fdn_ties'];
 let RF_PV_MARK = Math.floor(Math.random() * 900);
+/** The page draws NOTHING of a building whose block wall reaches the eave (it wants half a metre under it), and leaves its last drawing on the screen, which is its own sample.
+ * A wall of full height is an ordinary building here, so the picture gets the highest wall it can draw. What is written in the program stays, and a line says so */
+function rfPvFit(b, i, notes) {
+  if (!/^y/i.test(String(b.block ?? '').trim())) return; b.block = 'Yes'; const h = Number(b.block_h), e = Number(b.eave), top = Number((e - 0.51).toFixed(3));
+  if (h > 0 && top > 0 && h >= e - 0.5) { b.block_h = String(top); notes.push({ k: 'block_h', b: i, sent: String(h), shown: String(top) }); }
+}
+/** why the page would refuse to draw it: the same checks as its own, so that the reason stands on the screen in place of another building */
+function rfPvWhy(sent) {
+  const out = [], n = v => parseFloat(v), slope = v => { const m = String(v).match(/^([\d.]+)\s*[:/]\s*([\d.]+)$/), x = m ? m[1] / m[2] : n(v); return x < 1 ? x : 1 / x; };
+  [sent.fields, ...(sent.buildings || []).map(b => ({ ...sent.fields, ...b }))].forEach((f, i) => { const bad = (k, w) => out.push({ k, b: i, sent: String(f[k] ?? ''), why: w }), has = k => String(f[k] ?? '').trim() !== '';
+    for (const k of ['span', 'length', 'eave']) if (!(n(f[k]) > 0)) bad(k, L('لازم رقم أكبر من صفر', 'must be a number above zero'));
+    if (has('slope') && !(slope(f.slope) > 0 && slope(f.slope) < 1)) bad('slope', L('لازم زي 1:20', 'must be like 1:20'));
+    if (has('bays') && !(/^\d+$/.test(String(f.bays).trim()) ? Number(f.bays) > 0 : rfBays(f.bays).length && rfBays(f.bays).every(x => x > 0))) bad('bays', L('مش مكتوبة صح', 'not written correctly'));
+    for (const k of ['purlin_sp', 'girt_sp']) if (has(k) && !(n(f[k]) >= 0.5)) bad(k, L('لازم 0.5 م أو أكتر', 'must be 0.5 m or more'));
+    if (f.block === 'Yes' && has('block_h') && !(n(f.block_h) > 0 && n(f.block_h) < n(f.eave) - 0.5)) bad('block_h', L('لازم أقل من الإيف بنص متر', 'must be half a metre under the eave'));
+    if (/^y/i.test(String(f.crane ?? ''))) for (const k of ['cr_cap', 'cr_level', 'cr_eout']) if (has(k) && !isFinite(n(f[k]))) bad(k, L('لازم رقم', 'must be a number')); });
+  return out;
+}
 /** ours -> the message. The mark is a millionth of a metre on the height of the block wall: the page compares that box, and nothing is drawn differently */
 function rfPvMsg(m, raw) {
-  const all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(rfPlain), f = all[0];
+  const all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(rfPlain), f = all[0], notes = [];
+  all.forEach((b, i) => rfPvFit(b, i, notes));
   if (!raw) { for (const k of RF_PV_OWN) if (String(f[k] ?? '').trim() === '') f[k] = ' '; for (const k of RF_PV_LOADS) if (String(f[k] ?? '').trim() === '' && String(rfDef(k)?.default ?? '') !== '') f[k] = String(rfDef(k).default); }      // an empty box would keep the value of the last building
   RF_PV_MARK = RF_PV_MARK % 999 + 1; const h = Number(f.block_h), mark = Number(((String(f.block_h ?? '').trim() !== '' && isFinite(h) ? h : 3) + RF_PV_MARK * 1e-6).toFixed(6));
-  return { mark, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
+  return { mark, notes, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
 }
 const rfPvSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** what changed in the page between two of its answers. rows = the side buildings as the program has them */
@@ -222,7 +241,7 @@ function rfPvDiff(last, d, rows) {
   return Object.keys(out).length > 1 ? out : null;
 }
 /** which of the values that were sent does the page not show? Compared with its own answer, so a value can never stay behind without a word */
-const RF_PV_SHOWN = [...RF_BKEYS.filter(k => k !== 'start' && k !== 'block_h'), ...RF_PV_LOADS, 'wall_bracing', 'int_col_top'];
+const RF_PV_SHOWN = [...RF_BKEYS.filter(k => !['start', 'block_h', 'roof', 'wall'].includes(k)), ...RF_PV_LOADS, 'wall_bracing', 'int_col_top'];
 function rfPvMissed(sent, d) {
   const num = v => (/^-?[\d.]+$/.test(v) ? Number(v) : null), txt = v => String(v ?? '').trim(), slope = v => { const m = v.match(/^([\d.]+)\s*:\s*([\d.]+)$/); return m ? m[1] / m[2] : Number(v); };
   const same = (k, a, b) => (k === 'slope' ? Math.abs(slope(a) - slope(b)) < 1e-4 : k === 'roof_type' ? /^mono/i.test(a) === /^mono/i.test(b) : k === 'bays' && num(a) == null && num(b) == null ? String(rfBays(a)) === String(rfBays(b)) : num(a) != null && num(b) != null ? Math.abs(num(a) - num(b)) < 0.006 : a.toLowerCase().replace(/\s+/g, '') === b.toLowerCase().replace(/\s+/g, ''));
@@ -230,32 +249,39 @@ function rfPvMissed(sent, d) {
   return [sent.fields, ...(sent.buildings || [])].flatMap((s, i) => { const e = i ? d.buildings?.[i - 1] : d.fields; return e ? one(s, e, !i).map(x => ({ ...x, b: i })) : [{ k: 'building', sent: String(i + 1), shown: '', b: i }]; })
     .concat((sent.openings || []).length === (d.openings || []).length || !Array.isArray(d.openings) ? [] : [{ k: 'openings', sent: String((sent.openings || []).length), shown: String(d.openings.length), b: 0 }]);
 }
-function rfPvState(m, sent, d) {
-  const el = $('#rf-pv-state', m.el); if (!el) return; const name = k => { const f = rfDef(k); return f ? L(f.ar, f.en) : { building: L('مبنى', 'Building'), openings: L('عدد الفتحات', 'Openings') }[k] || k; };
-  if (!d) { el.className = 'msg err'; el.textContent = L('المعاينة ما ردتش، فممكن اللي ظاهر ما يكونش المبنى ده. اتأكد إن محرك RAFCO-Frame شغال على الجهاز، واقفلها وافتحها تاني.', 'The preview did not answer, so what it shows may not be this building. Check that the RAFCO-Frame engine runs on this PC, then close it and open it again.'); return; }
-  const miss = rfPvMissed(sent, d), f = d.fields || {};
+/** the line above the preview, and the cover over it: the page starts on a sample, and a sample must never stand where the building should be */
+function rfPvState(m, cur, d) {
+  const el = $('#rf-pv-state', m.el), cover = $('#rf-pv-cover', m.el); if (!el) return; const sent = cur.msg, lr = x => `<bdi dir="ltr">${esc(x)}</bdi>`;
+  const name = x => { const f = rfDef(x.k); return `${esc(f ? L(f.ar, f.en) : { building: L('مبنى', 'Building'), openings: L('عدد الفتحات', 'Openings') }[x.k] || x.k)}${x.b ? ` (${L('مبنى', 'building')} ${x.b + 1})` : ''}`; };
+  if (!d) { const why = rfPvWhy(sent); el.className = 'msg err'; if (cover) cover.textContent = L('المبنى ما اترسمش. السبب مكتوب فوق.', 'The building was not drawn. The reason is written above.');
+    el.innerHTML = why.length ? `<b>${L('المعاينة ما قدرتش ترسم المبنى. صلّح دي', 'The preview could not draw the building. Correct this')}:</b> ${why.map(x => `${name(x)} ${lr(x.sent || '—')}: ${esc(x.why)}`).join(L('، ', ', '))}`
+      : `<b>${L('المعاينة ما ردتش على البرنامج', 'The preview did not answer the program')}.</b> ${L('اتأكد إن محرك RAFCO-Frame شغال على الجهاز، واقفلها وافتحها تاني.', 'Check that the RAFCO-Frame engine runs on this PC, then close it and open it again.')}`; return; }
+  cover?.remove(); const miss = rfPvMissed(sent, d), f = d.fields || {}, notes = cur.notes.map(x => `${name(x)}: ${L('المكتوب', 'written')} ${lr(x.sent)}، ${L('والمعاينة بترسمه', 'and the preview draws')} ${lr(x.shown)} ${L('لأنها مش بترسم بلوك واصل للإيف. المكتوب عندك ما اتغيرش', 'because it draws no block wall up to the eave. What you wrote is unchanged')}`);
+  [sent.fields, ...(sent.buildings || [])].forEach((s, i) => { const e = i ? d.buildings?.[i - 1] : d.fields, cut = ['roof', 'wall'].filter(k => String(s[k] ?? '').trim() && e?.[k] != null && String(s[k]).trim() !== String(e[k]).trim()); if (cut.length === 2 && cut.every(k => /^(none|no)$/i.test(String(s[k]).trim()))) notes.push(`${L('مكتوب من غير كسوة، والمعاينة دايمًا بترسم كسوة', 'Written without cladding, and the preview always draws it')}${i ? ` (${L('مبنى', 'building')} ${i + 1})` : ''}`); else for (const k of cut) notes.push(`${name({ k, b: i })}: ${L('المكتوب', 'written')} ${lr(s[k])}، ${L('والمعاينة بترسم', 'and the preview draws')} ${lr(e[k])}`);
+    const y = rfBays(s.bays), sum = y.reduce((a, b) => a + b, 0); if (!/^\d+$/.test(String(s.bays ?? '').trim()) && sum > 0 && Math.abs(sum - Number(s.length)) > 0.006) miss.push({ k: 'length', b: i, sent: String(s.length), shown: `${Number(sum.toFixed(3))} (${L('مجموع البواكي', 'sum of the bays')})` }); });
   el.className = miss.length ? 'msg err' : 'msg ok';
-  el.innerHTML = miss.length ? `<b>${L('المعاينة ما أخدتش القيم دي زي ما هي مكتوبة', 'The preview did not take these values as they are written')}:</b> ${miss.map(x => `${esc(name(x.k))}${x.b ? ` (${x.b + 1})` : ''}: <bdi dir="ltr">${esc(x.sent)}</bdi> ${L('والمعاينة بتعرض', 'but it shows')} <bdi dir="ltr">${esc(x.shown || '—')}</bdi>`).join(L('، ', ', '))}`
-    : `✔ ${L('المعاينة بتعرض المكتوب في البرنامج', 'The preview shows what is written in the program')}: <bdi dir="ltr">${esc(f.span)} × ${esc(f.length)} × ${esc(f.eave)} m</bdi> · ${L('البواكي', 'bays')} <bdi dir="ltr">${esc(f.bays)}</bdi> · ${L('الميل', 'slope')} <bdi dir="ltr">${esc(f.slope)}</bdi> · ${/^mono/i.test(f.roof_type) ? L('ميل واحد', 'single slope') : L('جمالون', 'gable')}`;
+  el.innerHTML = (miss.length ? `<b>${L('المعاينة ما أخدتش القيم دي زي ما هي مكتوبة', 'The preview did not take these values as they are written')}:</b> ${miss.map(x => `${name(x)}: ${lr(x.sent)} ${L('والمعاينة بتعرض', 'but it shows')} ${lr(x.shown || '—')}`).join(L('، ', ', '))}`
+    : `✔ ${L('المعاينة بتعرض المكتوب في البرنامج', 'The preview shows what is written in the program')}: ${lr(`${f.span} × ${f.length} × ${f.eave} m`)} · ${L('البواكي', 'bays')} ${lr(f.bays)} · ${L('الميل', 'slope')} ${lr(f.slope)} · ${/^mono/i.test(f.roof_type) ? L('ميل واحد', 'single slope') : L('جمالون', 'gable')}`)
+    + notes.map(x => `<div class="muted">${x}.</div>`).join('');
 }
 function rfPreviewOpen(buildings, openings, on, raw) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
   const src = raw || { type: 'rafco-frame-preview', fields: buildings[0] || {}, buildings: buildings.slice(1), ...(openings ? { openings } : {}) }, root = $('.rf'), plain = !['free', 'mezz'].includes(root?.dataset.mode);
   const cur = rfPvMsg(src, raw), old = new Set(); let last = null, rows = src.buildings || [], at = Date.now(), heard = 0;
-  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<div class="msg in" id="rf-pv-state" role="status" style="margin-bottom:6px">${L('بنبعت أرقام المبنى للمعاينة…', 'Sending the building to the preview…')}</div><iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe>
+  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<div class="msg in" id="rf-pv-state" role="status" style="margin-bottom:6px">${L('بنبعت أرقام المبنى للمعاينة…', 'Sending the building to the preview…')}</div><div class="rf-pv-w">${plain ? `<div id="rf-pv-cover">${L('بنحمّل المعاينة…', 'Loading the preview…')}</div>` : ''}<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe></div>
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');
   const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(cur.msg, '*'); } catch (e) { /* */ } };
   let again = 2; f.addEventListener('load', () => { [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
     setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });      // the engine sometimes drops the connection in the middle of the page (1 MB)
-  if (!plain) $('#rf-pv-state', m.el)?.remove(); else setTimeout(() => { if (!last && f.isConnected) rfPvState(m, cur.msg, null); }, 15000);
+  if (!plain) $('#rf-pv-state', m.el)?.remove(); else setTimeout(() => { if (!last && f.isConnected) rfPvState(m, cur, null); }, 15000);
   const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
   const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark));
   const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
   const answer = d => {
     if (!last) {
       if (!ours(d)) return heard < 6 ? send() : 0;      // its sample: it can read now, so no waiting for the rest of the page
-      last = d; if (plain) rfPvState(m, cur.msg, d); if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
+      last = d; if (plain) rfPvState(m, cur, d); if (Date.now() - at < 3500) return; last = { ...cur.msg, fields: { ...cur.msg.fields, ...(d.fields?.roof != null ? { roof: d.fields.roof, wall: d.fields.wall } : {}) }, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
     }
     const x = rfPvDiff(last, d, rows); last = d; if (x) { $('#rf-pv-state', m.el)?.remove(); take(x); }      // changed there: the line spoke of the opening
   };

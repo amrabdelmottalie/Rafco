@@ -845,6 +845,7 @@ tr.att-abs td{opacity:.6}
 .rf-bld{border-inline-start:3px solid #1f3864}
 .rf-why{font-size:12px;margin-top:2px}
 .rf-pv-modal .modal{width:96vw;max-width:96vw}
+.rf-pv-w{position:relative}#rf-pv-cover{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;background:#f5f7fa;border-radius:8px;font-size:15px;padding:16px;text-align:center}
 .rf-pv{width:100%;height:76vh;border:1px solid #d0d5dd;border-radius:8px;background:#f5f7fa}
 /* 2.32: group + Excel bar above every table */
 .gt-bar{display:flex;gap:6px;justify-content:flex-end;margin:4px 0}

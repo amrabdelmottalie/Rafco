@@ -252,7 +252,7 @@ function geNear(o, was) { const r = { ...o }; for (const k of GE_FORM) { const a
 { const base = rfPreviewOpen; rfPreviewOpen = function (buildings, openings, on, x) {
     const root = $('.rf'), ctx = root?._ctx; if (!ctx?.design || !root._so || x?.ai || !on?.fields) return base(buildings, openings, on, x);
     const r = base(buildings, openings, { ...on, fields: d => { if (!root.isConnected) return; const now = geForm(root), more = geBlds(root).map((_, i) => geForm(root, i + 1)); on.fields({ ...d, ...(d.fields ? { fields: geNear(d.fields, now) } : {}), ...(Array.isArray(d.buildings) ? { buildings: d.buildings.map((b, i) => geNear(b, more[i])) } : {}) }); geSave(root, ctx); soDraw(root); } }, x);
-    Promise.resolve(r).then(() => { const f = $$('.rf-pv').pop(); if (!f || geNo(root) || $('#ge-pvn')) return; f.insertAdjacentHTML('beforebegin', '<div class="muted" id="ge-pvn" style="margin-bottom:4px"></div>'); gePv(root); }); return r; }; }     // the window opens after a look at the engine
+    Promise.resolve(r).then(() => { const f = $$('.rf-pv').pop(); if (!f || geNo(root) || $('#ge-pvn')) return; (f.closest('.rf-pv-w') || f).insertAdjacentHTML('beforebegin', '<div class="muted" id="ge-pvn" style="margin-bottom:4px"></div>'); gePv(root); }); return r; }; }     // the window opens after a look at the engine
 { const base = rfForm; rfForm = function (box, ctx, R, ro) {
     if (ctx.design && !R.job) { if (R.fields) Object.assign(R.fields, rfPlain(R.fields)); (R.buildings || []).forEach(b => Object.assign(b, rfPlain(b))); }      // saved from an earlier reading in other words
     base(box, ctx, R, ro); const root = box.closest('.rf'); if (!ctx.design || !root) return; root._geSeen = null; if (ro || root._geOn) return; root._geOn = true;
