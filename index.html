@@ -54,6 +54,14 @@
       <div class="auth-links"><span class="link" data-go="login">رجوع</span></div>
     </form>
 
+    <form id="f-newpass" class="hidden">
+      <label>كلمة المرور الجديدة (6 أحرف على الأقل)</label>
+      <input name="password" type="password" class="ltr" minlength="6" required autocomplete="new-password">
+      <label>اكتبها مرة تانية</label>
+      <input name="again" type="password" class="ltr" minlength="6" required autocomplete="new-password">
+      <button class="btn" type="submit">حفظ كلمة المرور والدخول</button>
+    </form>
+
     <div id="pending" class="hidden">
       <div class="msg ok">تم تسجيل حسابك. في انتظار أن يحدد المدير صلاحيتك، ثم سجّل الدخول مرة أخرى.</div>
       <button class="btn ghost" id="btn-pending-out" type="button">خروج</button>

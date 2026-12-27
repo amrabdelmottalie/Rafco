@@ -208,14 +208,25 @@ async function start() {
   }
   const cfg = await window.desktop.getConfig();
   if (!cfg.supabaseUrl || !cfg.supabaseKey) { showAuth(); return openSettings(true); }
+  const link = resetLink();   // read before createClient: the library clears the address
   S.sb = supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
   const { data } = await S.sb.auth.getSession();
+  if (link && link.ok && data.session) { S.resetUser = data.session.user; return showAuth('newpass'); }
+  if (link) { showAuth('reset'); return authMsg('الرابط ده انتهى أو اتفتح قبل كده. اكتب بريدك واطلب رابط جديد، وافتح آخر رسالة وصلتك بس.'); }
   if (data.session) await afterLogin(data.session.user); else showAuth();
+}
+
+// opened from the "forgot password" mail: null = no, { ok } = the link is good / expired or already used
+function resetLink() {
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (q.get('type') === 'recovery' && q.get('access_token')) return { ok: true };
+  if (q.get('error_code') === 'otp_expired') { history.replaceState(null, '', location.pathname + location.search); return { ok: false }; }
+  return null;
 }
 
 function showAuth(which = 'login') {
   $('#shell').classList.add('hidden'); $('#auth').classList.remove('hidden');
-  ['login', 'signup', 'reset'].forEach(f => $('#f-' + f).classList.toggle('hidden', f !== which));
+  ['login', 'signup', 'reset', 'newpass'].forEach(f => $('#f-' + f).classList.toggle('hidden', f !== which));
   $('#pending').classList.add('hidden');
   $('#auth-msg').innerHTML = '';
 }
@@ -223,7 +234,9 @@ function authMsg(t, ok = false) { $('#auth-msg').innerHTML = `<div class="msg ${
 const AUTH_ERR = {
   'Invalid login credentials': 'البريد أو كلمة المرور غير صحيحة',
   'Email not confirmed': 'لم يتم تأكيد البريد بعد — افتح رسالة التأكيد في بريدك',
-  'User already registered': 'هذا البريد مسجل بالفعل'
+  'User already registered': 'هذا البريد مسجل بالفعل',
+  'email rate limit exceeded': 'اتبعتت رسايل كتير. استنى ساعة وجرب تاني، أو افتح آخر رسالة وصلتك',
+  'New password should be different from the old password.': 'اكتب كلمة مرور غير القديمة'
 };
 
 $$('[data-go]').forEach(a => a.onclick = () => showAuth(a.dataset.go));
@@ -247,8 +260,17 @@ $('#f-signup').onsubmit = async e => {
 $('#f-reset').onsubmit = async e => {
   e.preventDefault();
   const { error } = await S.sb.auth.resetPasswordForEmail(new FormData(e.target).get('email').trim());
-  if (error) return authMsg(error.message);
-  authMsg('تم إرسال رابط تغيير كلمة المرور إلى بريدك.', true);
+  if (error) return authMsg(AUTH_ERR[error.message] || error.message);
+  authMsg('تم إرسال رابط تغيير كلمة المرور إلى بريدك. افتح آخر رسالة، واكتب كلمة المرور الجديدة في الصفحة اللي هتفتح، وبعدها ادخل بيها من أي جهاز.', true);
+};
+$('#f-newpass').onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target), p = f.get('password');
+  if (p !== f.get('again')) return authMsg('كلمتين المرور مش زي بعض');
+  const { error } = await S.sb.auth.updateUser({ password: p });
+  if (error) return authMsg(AUTH_ERR[error.message] || error.message);
+  e.target.reset(); $('#auth-msg').innerHTML = ''; toast('تم تغيير كلمة المرور');
+  await afterLogin(S.resetUser);
 };
 $('#btn-pending-out').onclick = async () => { await S.sb.auth.signOut(); showAuth(); };
 $('#btn-out').onclick = async () => { await S.sb.auth.signOut(); location.reload(); };
@@ -287,7 +309,7 @@ async function afterLogin(user) {
   S.profile = prof;
   if (!prof || prof.role === 'pending' || !prof.active) {
     $('#shell').classList.add('hidden'); $('#auth').classList.remove('hidden');
-    ['login', 'signup', 'reset'].forEach(f => $('#f-' + f).classList.add('hidden'));
+    ['login', 'signup', 'reset', 'newpass'].forEach(f => $('#f-' + f).classList.add('hidden'));
     $('#pending').classList.remove('hidden');
     if (prof && !prof.active) $('#pending .msg').textContent = 'هذا الحساب موقوف. تواصل مع المدير.';
     return;
