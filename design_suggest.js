@@ -66,7 +66,7 @@ async function sgPanel(box, root, ctx, j) {
       if (!id) { const key = `${j.id}|${i}`; if (!SG_POST.has(key)) SG_POST.set(key, sgRun(ctx, j, fields, p, i).finally(() => SG_POST.delete(key))); id = await SG_POST.get(key); const c = sgState(ctx, j); if (!c) return; sgKeep(ctx, { ...c, tries: { ...c.tries, [i]: id } }); }
       let x; for (;;) { if (end()) return; try { x = await rfGet('/jobs/' + id); } catch (e) { if (!stNet(e)) throw e; } if (end()) return; if (x && ['done', 'error'].includes(x.status)) break; const w = $('#sg-w', f); if (w) w.textContent = x?.status === 'queued' ? (x.log || []).slice(-1)[0] || '' : ''; await new Promise(r => setTimeout(r, SG_MS)); }
       if (x.status === 'error') throw new Error(`RAFCO-Frame: ${x.error || ''}`);
-      done[i] = x; ok[i] = !geMoved(ctx, x) && !(was?.ok && !x.result?.summary?.ok);
+      done[i] = x; ok[i] = !geMoved(ctx, x) && !(dqPass(was) && !dqPass(x.result?.summary));
     }
     const b = sgBest(ok); if (!isFinite(b)) { f.innerHTML = `<div id="sg-none">${L('RAFCO-Frame ما لقاش مسافة تنفع مع المقاس ده لحد', 'RAFCO-Frame found no spacing that works with this size, down to')} ${names(p.n)}. ${L('اختار واحد من الاتنين اللي تحت.', 'Choose one of the two below.')}</div>`; return; }
     const x = done[b], s = x.result.summary, a = Number(was?.total_kg), k = Number(s.total_kg), d = Math.round(k - a), odd = p.list.some(q => q.key === 'purlin_sp') ? sgOdd(s, geOf(ctx).pd) : [];

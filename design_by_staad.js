@@ -76,11 +76,11 @@ function syEditor(sections, groups, check = 'start') {
   return { frames: out, ewc, errors: [...new Set(errors)] };
 }
 // RAFCO-Frame calculates connections, bases, anchors, purlins and girts on those sections. From this run come the drawings and its part of the note
-async function syParts(root, ctx, j, row) {
+async function syParts(root, ctx, j, row, patch) {   // patch: design_sequence.js, changes the engineer accepted
   const ap = syEditor(j.result?.sections, syGroups(row)); if (ap.errors.length) throw new Error(ap.errors.slice(0, 4).join('\n'));
   const off = String(j.id).match(/^off:(\d+)$/); let opt = {};
   if (off) { const { data } = await S.sb.from('rf_jobs').select('options').eq('id', Number(off[1])).maybeSingle(); opt = data?.options || {}; } else opt = rfExtraOpt($('#rf-form', root));
-  const shape = soShape(root, ctx), res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, drawings: false, calcnote: true, model3d: false, ifc: false, shop: false, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: ap.frames, ...(ap.ewc ? { ewc: ap.ewc } : {}), source: 'STAAD design ' + row.id } } });
+  const shape = soShape(root, ctx), body = { fields: stFields(ctx, j), options: { ...opt, drawings: false, calcnote: true, model3d: false, ifc: false, shop: false, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: ap.frames, ...(ap.ewc ? { ewc: ap.ewc } : {}), ...dqHold(root, j), source: 'STAAD design ' + row.id } } }, res = await rfPost('/jobs', patch ? patch(body) : body);
   const { error } = await S.sb.rpc('st_parts', { p_job: row.id, p_rf_job: String(res.id) }); if (error) throw error;
   const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), st_shape: { job: res.id, shape }, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
   rfPoll(root, ctx, res.id);
@@ -88,7 +88,7 @@ async function syParts(root, ctx, j, row) {
 // RAFCO-Frame can finish without these two files (its log then only says "skipped"), so the files are looked for, not the status of the run
 const SY_FILES = [['design_data', L('ملف بيانات الرسم، فمفيش رسومات كاد للتصميم ده', 'the drawing data file, so there are no CAD drawings for this design')], ['calcnote_secondary', L('حسابات الوصلات والقواعد للنوتة، فالنوتة هتفضل مسودة', 'its part of the calculation note, so the note stays a draft')]];
 const syMissing = j => SY_FILES.filter(([k]) => !(j.result?.files || []).some(f => f.kind === k)).map(x => x[1]);
-const syWrong = (row, j) => (row?.kind === 'design' && String(row.rf_applied_job) === String(j.id) ? syEditor(j.result?.sections, syGroups(row), 'final').errors : []);
+let syWrong = (row, j) => (row?.kind === 'design' && String(row.rf_applied_job) === String(j.id) ? syEditor(j.result?.sections, syGroups(row), 'final').errors : []);
 const SY_FORCE = L('قوى القواعد والوصلات من تحليل RAFCO-Frame مش من STAAD، وما اتقارنتش بردود أفعال STAAD.', 'The forces for bases and connections come from RAFCO-Frame’s own analysis, not from STAAD, and were not compared with STAAD’s reactions.');
 const SY_WRONG = L('RAFCO-Frame رجّع قطاعات مختلفة عن قطاعات STAAD النهائية، فالرسومات والنوتة واقفين', 'RAFCO-Frame came back with sections that differ from STAAD’s final ones, so the drawings and the note are on hold');
 { const base = ddSource; ddSource = function (ctx, j, row) { return syWrong(row, j).length ? { hold: esc(SY_WRONG) } : base(ctx, j, row?.kind === 'design' ? { ...row, sections: null } : row); }; }   // the sections that were sent are not the final ones; syWrong has compared those

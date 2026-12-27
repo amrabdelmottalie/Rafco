@@ -202,7 +202,7 @@ async function stToFrame(root, ctx, j, row) {
   if (off) { const { data } = await S.sb.from('rf_jobs').select('options').eq('id', Number(off[1])).maybeSingle(); opt = data?.options || {}; }
   else opt = { ...rfExtraOpt($('#rf-form', root)), drawings: true, calcnote: true };
   const shape = soShape(root, ctx);                                      // as it is when it is sent, not when the engine has answered
-  const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: full.frames, ...(full.ewc ? { ewc: full.ewc } : {}), source: 'STAAD job ' + row.id } } });
+  const res = await rfPost('/jobs', { fields: stFields(ctx, j), options: { ...opt, staad: true, staad_code: '2016', ...(rfHas('1.0.9') ? { folder: 'design' } : {}), editor: { mode: 'check', frames: full.frames, ...(full.ewc ? { ewc: full.ewc } : {}), ...dqHold(root, j), source: 'STAAD job ' + row.id } } });
   const { error } = await S.sb.rpc('st_applied', { p_job: row.id, p_rf_job: String(res.id) }); if (error) throw error;
   const cur = ctx.est(); cur.inputs = { ...(cur.inputs || {}), _rframe: { ...(cur.inputs?._rframe || {}), job: res.id, st_prev: stPrev(ctx, j, res.id), st_shape: { job: res.id, shape }, at: new Date().toISOString() } }; if (cur.status !== 'approved') ctx.markDirty();
   rfPoll(root, ctx, res.id);
