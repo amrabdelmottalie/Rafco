@@ -50,7 +50,7 @@ const geAll = root => [0, ...geBlds(root).map((_, i) => i + 1)], geNm = b => `${
 // models that have no geometry of this kind. They keep RAFCO-Frame's own boxes, and the card says so
 function geNo(root) {
   if (root.dataset.mode === 'free' || root.dataset.mode === 'mezz') return L('الأبعاد الخارجية للمبنى العادي بس، مش للموديل الحر ولا الميزانين لوحده.', 'The outside dimensions are for a normal building, not for a free model or a mezzanine on its own.');
-  return geAll(root).some(b => !/^(gable|mono)/i.test(geForm(root, b).roof_type || 'Gable')) ? L('نوع السقف ده لسه مش محسوب هنا، فاكتب الأبعاد في خانات RAFCO-Frame تحت بنفسك.', 'This roof type is not worked out here yet, so enter the dimensions in RAFCO-Frame’s boxes below yourself.') : '';
+  return geAll(root).some(b => !/^(gable|mono)/i.test(rfPlain({ roof_type: geForm(root, b).roof_type }).roof_type || 'Gable')) ? L('نوع السقف ده لسه مش محسوب هنا، فاكتب الأبعاد في خانات RAFCO-Frame تحت بنفسك.', 'This roof type is not worked out here yet, so enter the dimensions in RAFCO-Frame’s boxes below yourself.') : '';
 }
 // what the STAAD station builds from: one building only
 const geSkip = root => geNo(root) || (geBlds(root).length ? L('فيه أكتر من مبنى جنب بعض، والمحطة بتبني مبنى واحد بس.', 'There are several buildings side by side, and the station builds one only.') : '');
@@ -59,7 +59,7 @@ const GE_DIM = ['width', 'length', 'eave', 'ridge'], GE_FORM = ['span', 'eave', 
 function geTyped(root, ctx, b) { const t = geOf(ctx), n = geBlds(root).length, own = (b ? t.more?.[b - 1] : t) || {}, on = (t.n || 0) === n, o = {}; for (const k of ['gd', 'pd', 'end', 'level', 'clear']) if (k in t) o[k] = t[k]; if (on) for (const k of [...GE_DIM, 'slope', 'keep']) if (k in own) o[k] = own[k]; o.ok = on ? t.ok : null; return o; }
 // the values on the card: what was typed, then what the design knows, then what the form says
 function geValues(root, ctx, b = 0) {
-  const f = geForm(root, b), t = geTyped(root, ctx, b), mono = /^mono/i.test(f.roof_type || ''), open = geOpen(f), n = geBlds(root).length, known = geParts(ctx.est().inputs?._rframe?.summary, open), slope = geSlope(t.slope) ?? geSlope(f.slope), g = { girt: open ? 'none' : 'out', level: GE_N(t.level) ?? 0, slope0: slope }, src = {};
+  const f = geForm(root, b), t = geTyped(root, ctx, b), mono = /^mono/i.test(rfPlain({ roof_type: f.roof_type }).roof_type || ''), open = geOpen(f), n = geBlds(root).length, known = geParts(ctx.est().inputs?._rframe?.summary, open), slope = geSlope(t.slope) ?? geSlope(f.slope), g = { girt: open ? 'none' : 'out', level: GE_N(t.level) ?? 0, slope0: slope }, src = {};
   if (n) g.sides = (b ? '' : 'L') + (b === n ? 'R' : ''); if (mono && geRight(f.low_side)) g.low = 'R';
   const c0 = t.ok ? null : GE_N(ctx.est().inputs?._rframe?.st_depth?.clear); g.clear = t.clear != null ? GE_N(t.clear) : c0 == null ? null : geR(c0 + g.level / 1000);
   // assumed until a design says otherwise: 200 mm girts and purlins, and a 250 mm end wall column (an open building: a 200 mm flange). geMoved() holds the design when RAFCO-Frame comes out with others
@@ -254,6 +254,7 @@ function geNear(o, was) { const r = { ...o }; for (const k of GE_FORM) { const a
     const r = base(buildings, openings, { ...on, fields: d => { if (!root.isConnected) return; const now = geForm(root), more = geBlds(root).map((_, i) => geForm(root, i + 1)); on.fields({ ...d, ...(d.fields ? { fields: geNear(d.fields, now) } : {}), ...(Array.isArray(d.buildings) ? { buildings: d.buildings.map((b, i) => geNear(b, more[i])) } : {}) }); geSave(root, ctx); soDraw(root); } }, x);
     Promise.resolve(r).then(() => { const f = $$('.rf-pv').pop(); if (!f || geNo(root) || $('#ge-pvn')) return; f.insertAdjacentHTML('beforebegin', '<div class="muted" id="ge-pvn" style="margin-bottom:4px"></div>'); gePv(root); }); return r; }; }     // the window opens after a look at the engine
 { const base = rfForm; rfForm = function (box, ctx, R, ro) {
+    if (ctx.design && !R.job) { if (R.fields) Object.assign(R.fields, rfPlain(R.fields)); (R.buildings || []).forEach(b => Object.assign(b, rfPlain(b))); }      // saved from an earlier reading in other words
     base(box, ctx, R, ro); const root = box.closest('.rf'); if (!ctx.design || !root) return; root._geSeen = null; if (ro || root._geOn) return; root._geOn = true;
     root.addEventListener('click', e => { if (e.target.closest('#rf-3d')) geWrite(root, ctx); }, true);
     const keep = () => { if (!root._geBusy) geSave(root, ctx); };

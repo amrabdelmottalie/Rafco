@@ -207,7 +207,7 @@ const RF_PV_OWN = ['job', 'name', 'client', 'location'], RF_PV_LOADS = ['DL', 'C
 let RF_PV_MARK = Math.floor(Math.random() * 900);
 /** ours -> the message. The mark is a millionth of a metre on the height of the block wall: the page compares that box, and nothing is drawn differently */
 function rfPvMsg(m, raw) {
-  const side = f => (/^s[12]$/i.test(f?.low_side || '') ? { ...f, low_side: /2$/.test(f.low_side) ? 'Right' : 'Left' } : { ...f }), all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(side), f = all[0];
+  const all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(rfPlain), f = all[0];
   if (!raw) { for (const k of RF_PV_OWN) if (String(f[k] ?? '').trim() === '') f[k] = ' '; for (const k of RF_PV_LOADS) if (String(f[k] ?? '').trim() === '' && String(rfDef(k)?.default ?? '') !== '') f[k] = String(rfDef(k).default); }      // an empty box would keep the value of the last building
   RF_PV_MARK = RF_PV_MARK % 999 + 1; const h = Number(f.block_h), mark = Number(((String(f.block_h ?? '').trim() !== '' && isFinite(h) ? h : 3) + RF_PV_MARK * 1e-6).toFixed(6));
   return { mark, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
@@ -221,25 +221,43 @@ function rfPvDiff(last, d, rows) {
   for (const k of ['openings', 'free']) if (d[k] && !rfPvSame(last[k], d[k])) out[k] = d[k];
   return Object.keys(out).length > 1 ? out : null;
 }
+/** which of the values that were sent does the page not show? Compared with its own answer, so a value can never stay behind without a word */
+const RF_PV_SHOWN = [...RF_BKEYS.filter(k => k !== 'start' && k !== 'block_h'), ...RF_PV_LOADS, 'wall_bracing', 'int_col_top'];
+function rfPvMissed(sent, d) {
+  const num = v => (/^-?[\d.]+$/.test(v) ? Number(v) : null), txt = v => String(v ?? '').trim(), slope = v => { const m = v.match(/^([\d.]+)\s*:\s*([\d.]+)$/); return m ? m[1] / m[2] : Number(v); };
+  const same = (k, a, b) => (k === 'slope' ? Math.abs(slope(a) - slope(b)) < 1e-4 : k === 'roof_type' ? /^mono/i.test(a) === /^mono/i.test(b) : k === 'bays' && num(a) == null && num(b) == null ? String(rfBays(a)) === String(rfBays(b)) : num(a) != null && num(b) != null ? Math.abs(num(a) - num(b)) < 0.006 : a.toLowerCase().replace(/\s+/g, '') === b.toLowerCase().replace(/\s+/g, ''));
+  const one = (s, e, main) => RF_PV_SHOWN.filter(k => (main || RF_BKEYS.includes(k)) && txt(s[k]) !== '' && e && e[k] !== undefined && !(k === 'low_side' && !/^mono/i.test(txt(s.roof_type))) && !same(k, txt(s[k]), txt(e[k]))).map(k => ({ k, sent: txt(s[k]), shown: txt(e[k]) }));
+  return [sent.fields, ...(sent.buildings || [])].flatMap((s, i) => { const e = i ? d.buildings?.[i - 1] : d.fields; return e ? one(s, e, !i).map(x => ({ ...x, b: i })) : [{ k: 'building', sent: String(i + 1), shown: '', b: i }]; })
+    .concat((sent.openings || []).length === (d.openings || []).length || !Array.isArray(d.openings) ? [] : [{ k: 'openings', sent: String((sent.openings || []).length), shown: String(d.openings.length), b: 0 }]);
+}
+function rfPvState(m, sent, d) {
+  const el = $('#rf-pv-state', m.el); if (!el) return; const name = k => { const f = rfDef(k); return f ? L(f.ar, f.en) : { building: L('مبنى', 'Building'), openings: L('عدد الفتحات', 'Openings') }[k] || k; };
+  if (!d) { el.className = 'msg err'; el.textContent = L('المعاينة ما ردتش، فممكن اللي ظاهر ما يكونش المبنى ده. اتأكد إن محرك RAFCO-Frame شغال على الجهاز، واقفلها وافتحها تاني.', 'The preview did not answer, so what it shows may not be this building. Check that the RAFCO-Frame engine runs on this PC, then close it and open it again.'); return; }
+  const miss = rfPvMissed(sent, d), f = d.fields || {};
+  el.className = miss.length ? 'msg err' : 'msg ok';
+  el.innerHTML = miss.length ? `<b>${L('المعاينة ما أخدتش القيم دي زي ما هي مكتوبة', 'The preview did not take these values as they are written')}:</b> ${miss.map(x => `${esc(name(x.k))}${x.b ? ` (${x.b + 1})` : ''}: <bdi dir="ltr">${esc(x.sent)}</bdi> ${L('والمعاينة بتعرض', 'but it shows')} <bdi dir="ltr">${esc(x.shown || '—')}</bdi>`).join(L('، ', ', '))}`
+    : `✔ ${L('المعاينة بتعرض المكتوب في البرنامج', 'The preview shows what is written in the program')}: <bdi dir="ltr">${esc(f.span)} × ${esc(f.length)} × ${esc(f.eave)} m</bdi> · ${L('البواكي', 'bays')} <bdi dir="ltr">${esc(f.bays)}</bdi> · ${L('الميل', 'slope')} <bdi dir="ltr">${esc(f.slope)}</bdi> · ${/^mono/i.test(f.roof_type) ? L('ميل واحد', 'single slope') : L('جمالون', 'gable')}`;
+}
 function rfPreviewOpen(buildings, openings, on, raw) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
   const src = raw || { type: 'rafco-frame-preview', fields: buildings[0] || {}, buildings: buildings.slice(1), ...(openings ? { openings } : {}) }, root = $('.rf'), plain = !['free', 'mezz'].includes(root?.dataset.mode);
   const cur = rfPvMsg(src, raw), old = new Set(); let last = null, rows = src.buildings || [], at = Date.now(), heard = 0;
-  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe>
+  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<div class="msg in" id="rf-pv-state" role="status" style="margin-bottom:6px">${L('بنبعت أرقام المبنى للمعاينة…', 'Sending the building to the preview…')}</div><iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe>
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');
   const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(cur.msg, '*'); } catch (e) { /* */ } };
   let again = 2; f.addEventListener('load', () => { [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
     setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });      // the engine sometimes drops the connection in the middle of the page (1 MB)
+  if (!plain) $('#rf-pv-state', m.el)?.remove(); else setTimeout(() => { if (!last && f.isConnected) rfPvState(m, cur.msg, null); }, 15000);
   const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
   const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark));
   const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
   const answer = d => {
     if (!last) {
       if (!ours(d)) return heard < 6 ? send() : 0;      // its sample: it can read now, so no waiting for the rest of the page
-      last = d; if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
+      last = d; if (plain) rfPvState(m, cur.msg, d); if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
     }
-    const x = rfPvDiff(last, d, rows); last = d; if (x) take(x);
+    const x = rfPvDiff(last, d, rows); last = d; if (x) { $('#rf-pv-state', m.el)?.remove(); take(x); }      // changed there: the line spoke of the opening
   };
   // N13: what is changed inside the preview comes back to the form (engine sends rafco-frame-fields / -job / -close)
   let origin = ''; try { origin = new URL(RF_URL()).origin; } catch (e) { /* */ }
