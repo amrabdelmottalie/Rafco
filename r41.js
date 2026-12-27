@@ -14,5 +14,7 @@ function rfNoFrameMsg() {
 }
 const rfGuard = base => async function (...a) { if (!(await rfLocalOk())) return rfNoFrameMsg(); return base.apply(this, a); };
 if (typeof rfPreviewOpen === 'function') rfPreviewOpen = rfGuard(rfPreviewOpen);
+// the preview's page is fetched as soon as its button is on the screen, so that it is whole by the time it is pressed
+if (typeof rfForm === 'function') { const base = rfForm; rfForm = function (...x) { const r = base.apply(this, x); if ($('#rf-3d', x[0])) rfLocalOk().then(ok => ok && rfPvPage()).catch(() => {}); return r; }; }
 if (typeof rf75Editor === 'function') rf75Editor = rfGuard(rf75Editor);
 if (typeof rf102Screen === 'function') rf102Screen = rfGuard(rf102Screen);

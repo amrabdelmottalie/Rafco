@@ -253,7 +253,8 @@ function rfPvMissed(sent, d) {
 function rfPvState(m, cur, d) {
   const el = $('#rf-pv-state', m.el), cover = $('#rf-pv-cover', m.el); if (!el) return; const sent = cur.msg, lr = x => `<bdi dir="ltr">${esc(x)}</bdi>`;
   const name = x => { const f = rfDef(x.k); return `${esc(f ? L(f.ar, f.en) : { building: L('مبنى', 'Building'), openings: L('عدد الفتحات', 'Openings') }[x.k] || x.k)}${x.b ? ` (${L('مبنى', 'building')} ${x.b + 1})` : ''}`; };
-  if (!d) { const why = rfPvWhy(sent); el.className = 'msg err'; if (cover) cover.textContent = L('المبنى ما اترسمش. السبب مكتوب فوق.', 'The building was not drawn. The reason is written above.');
+  const why = rfPvWhy(sent); if (!d || why.length) {      // with such a value it may answer all the same, and what it draws is not the building
+    el.className = 'msg err'; if (cover) cover.textContent = L('المبنى ما اترسمش. السبب مكتوب فوق.', 'The building was not drawn. The reason is written above.');
     el.innerHTML = why.length ? `<b>${L('المعاينة ما قدرتش ترسم المبنى. صلّح دي', 'The preview could not draw the building. Correct this')}:</b> ${why.map(x => `${name(x)} ${lr(x.sent || '—')}: ${esc(x.why)}`).join(L('، ', ', '))}`
       : `<b>${L('المعاينة ما ردتش على البرنامج', 'The preview did not answer the program')}.</b> ${L('اتأكد إن محرك RAFCO-Frame شغال على الجهاز، واقفلها وافتحها تاني.', 'Check that the RAFCO-Frame engine runs on this PC, then close it and open it again.')}`; return; }
   cover?.remove(); const miss = rfPvMissed(sent, d), f = d.fields || {}, notes = cur.notes.map(x => `${name(x)}: ${L('المكتوب', 'written')} ${lr(x.sent)}، ${L('والمعاينة بترسمه', 'and the preview draws')} ${lr(x.shown)} ${L('لأنها مش بترسم بلوك واصل للإيف. المكتوب عندك ما اتغيرش', 'because it draws no block wall up to the eave. What you wrote is unchanged')}`);
@@ -264,17 +265,45 @@ function rfPvState(m, cur, d) {
     : `✔ ${L('المعاينة بتعرض المكتوب في البرنامج', 'The preview shows what is written in the program')}: ${lr(`${f.span} × ${f.length} × ${f.eave} m`)} · ${L('البواكي', 'bays')} ${lr(f.bays)} · ${L('الميل', 'slope')} ${lr(f.slope)} · ${/^mono/i.test(f.roof_type) ? L('ميل واحد', 'single slope') : L('جمالون', 'gable')}`)
     + notes.map(x => `<div class="muted">${x}.</div>`).join('');
 }
+/** The page is 1 MB and the engine writes it in one go: on some PCs the end of it is cut off (seen on the office PC, 27 Dec 2026, in more than half of the downloads), and the end is the part
+ * that listens to us. So the program downloads it itself, tries again at once when it stalls, and keeps the whole page for this version of the engine */
+const RF_PV_PAGE = { key: '', html: '', job: null };
+const rfPvDb = (mode, fn) => new Promise((res, rej) => { const q = indexedDB.open('rafco-preview', 1); q.onupgradeneeded = () => q.result.createObjectStore('page'); q.onerror = () => rej(q.error);
+  q.onsuccess = () => { const db = q.result, tx = db.transaction('page', mode), r = fn(tx.objectStore('page')); tx.oncomplete = () => { db.close(); res(r.result); }; tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); }; }; });
+async function rfPvGet(url) {      // one download: given up when nothing more has come for a second
+  const c = new AbortController(); let t; const wait = ms => { clearTimeout(t); t = setTimeout(() => c.abort(), ms); };
+  try { wait(4000); const r = await fetch(url, { cache: 'no-store', signal: c.signal }); if (!r.ok || !r.body) return ''; const want = Number(r.headers.get('content-length')) || 0, rd = r.body.getReader(), parts = []; let got = 0;
+    for (;;) { wait(1000); const x = await rd.read(); if (x.done) break; parts.push(x.value); got += x.value.length; }
+    const html = await new Blob(parts).text(); return (!want || got >= want) && html.includes('rafco-frame-preview') && html.includes('</script>') ? html : '';
+  } catch (e) { return ''; } finally { clearTimeout(t); }
+}
+function rfPvPage() {
+  const url = RF_URL(); if (RF_PV_PAGE.job?.url === url) return RF_PV_PAGE.job.p;
+  const p = (async () => {
+    const h = await fetch(url + '/health', { cache: 'no-store' }).then(r => r.json()).catch(() => null), key = h?.version ? `${url}|${h.version}` : ''; if (key && RF_PV_PAGE.key === key) return RF_PV_PAGE.html;
+    let html = ''; const kept = key ? await rfPvDb('readonly', s => s.get('last')).catch(() => null) : null; if (kept?.key === key && kept?.html) html = kept.html;
+    for (let i = 0; i < 12 && !html; i++) html = (await Promise.all([0, 1, 2, 3].map(() => rfPvGet(url + '/preview3d')))).find(Boolean) || '';
+    if (html && key) { RF_PV_PAGE.key = key; RF_PV_PAGE.html = html; if (kept?.key !== key) rfPvDb('readwrite', s => s.put({ key, html }, 'last')).catch(() => {}); }
+    return html;
+  })().finally(() => { RF_PV_PAGE.job = null; });
+  RF_PV_PAGE.job = { url, p }; return p;
+}
+/** the page works out the engine's address from its own, and here it has none */
+const rfPvText = html => { const u = JSON.stringify(RF_URL()).replace(/</g, '\\u003c'); return html.replace(/const ENG = \(location\.protocol[^\n]*/, () => `const ENG = ${u};`).replace(/location\.origin \+ '\/jobs\/'/g, () => "ENG + '/jobs/'"); };
 function rfPreviewOpen(buildings, openings, on, raw) {
   // inside the app: the desktop shell sends window.open to the outside browser, where the form data cannot reach the page
   const src = raw || { type: 'rafco-frame-preview', fields: buildings[0] || {}, buildings: buildings.slice(1), ...(openings ? { openings } : {}) }, root = $('.rf'), plain = !['free', 'mezz'].includes(root?.dataset.mode);
   const cur = rfPvMsg(src, raw), old = new Set(); let last = null, rows = src.buildings || [], at = Date.now(), heard = 0;
-  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<div class="msg in" id="rf-pv-state" role="status" style="margin-bottom:6px">${L('بنبعت أرقام المبنى للمعاينة…', 'Sending the building to the preview…')}</div><div class="rf-pv-w">${plain ? `<div id="rf-pv-cover">${L('بنحمّل المعاينة…', 'Loading the preview…')}</div>` : ''}<iframe id="rf-pv" class="rf-pv" src="${esc(RF_URL())}/preview3d" allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe></div>
+  const m = modal({ wide: true, title: `🧊 ${L('معاينة 3D — RAFCO-Frame', '3D preview — RAFCO-Frame')}`, body: `<div class="msg in" id="rf-pv-state" role="status" style="margin-bottom:6px">${L('بنبعت أرقام المبنى للمعاينة…', 'Sending the building to the preview…')}</div><div class="rf-pv-w">${plain ? `<div id="rf-pv-cover">${L('بنحمّل المعاينة…', 'Loading the preview…')}</div>` : ''}<iframe id="rf-pv" class="rf-pv" ${plain ? '' : `src="${esc(RF_URL())}/preview3d"`} allow="clipboard-write *; fullscreen *"${plain ? ' sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox"' : ''}></iframe></div>
     <div class="muted" style="margin-top:4px">${L('لو الشاشة فاضية: اتأكد إن المحرك شغال. وتقدر تاخد صورة من المعاينة (Win+Shift+S) وتلصقها في الكوتيشن.', 'If it stays empty, check that the engine is running. You can take a screenshot of the preview (Win+Shift+S) and paste it into the quotation.')}</div>` });
   m.el.classList.add('rf-pv-modal');
   const f = $('#rf-pv', m.el), send = () => { try { f.contentWindow.postMessage(cur.msg, '*'); } catch (e) { /* */ } };
-  let again = 2; f.addEventListener('load', () => { [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
-    setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });      // the engine sometimes drops the connection in the middle of the page (1 MB)
-  if (!plain) $('#rf-pv-state', m.el)?.remove(); else setTimeout(() => { if (!last && f.isConnected) rfPvState(m, cur, null); }, 15000);
+  let host = false, tries = 0, late = 0; const silent = () => { clearTimeout(late); late = setTimeout(() => { if (!last && f.isConnected && plain) rfPvState(m, cur, null); }, 7000); };
+  f.addEventListener('load', () => { if (!f.getAttribute('src')) return; if (host) { host = false; f.contentWindow.postMessage({ type: 'rf-preview-page', html: rfPvText(host_html) }, '*'); return; }
+    [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t)); silent(); });      // once it has answered, sending again would undo what is being changed there
+  let host_html = ''; const direct = () => { if (!f.isConnected || heard) return; if (tries++ >= 12) return plain && rfPvState(m, cur, null); if (plain || tries > 1) f.src = `${RF_URL()}/preview3d`; setTimeout(direct, 4000); };      // the engine cuts the end of the page off: ask again
+  if (!plain) { $('#rf-pv-state', m.el)?.remove(); direct(); }
+  else rfPvPage().then(html => { if (!f.isConnected) return; if (!html) return direct(); host_html = html; host = true; f.src = 'rf_preview.html'; });
   const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
   const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark));
   const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
