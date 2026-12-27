@@ -40,6 +40,8 @@ function geFromSteel(f, g, mono) {
   return out;
 }
 
+// the low side of a single slope: Right, or S2 as RAFCO AI writes it from a drawing
+const geRight = v => /^(r|s2)/i.test(v || '');
 const geBlds = root => $$('#rf-form .rf-bld', root);
 // the form of building b (0 = the first). The others have their own dimensions and take the rest from the first
 const geForm = (root, b = 0) => { const o = {}; $$('#rf-form [data-rf]', root).forEach(i => { o[i.dataset.rf] = i.value.trim(); }); if (b) $$('[data-rfb]', geBlds(root)[b - 1]).forEach(i => { o[i.dataset.rfb] = i.value.trim(); }); return o; };
@@ -58,7 +60,7 @@ function geTyped(root, ctx, b) { const t = geOf(ctx), n = geBlds(root).length, o
 // the values on the card: what was typed, then what the design knows, then what the form says
 function geValues(root, ctx, b = 0) {
   const f = geForm(root, b), t = geTyped(root, ctx, b), mono = /^mono/i.test(f.roof_type || ''), open = geOpen(f), n = geBlds(root).length, known = geParts(ctx.est().inputs?._rframe?.summary, open), slope = geSlope(t.slope) ?? geSlope(f.slope), g = { girt: open ? 'none' : 'out', level: GE_N(t.level) ?? 0, slope0: slope }, src = {};
-  if (n) g.sides = (b ? '' : 'L') + (b === n ? 'R' : ''); if (mono && /^r/i.test(f.low_side || '')) g.low = 'R';
+  if (n) g.sides = (b ? '' : 'L') + (b === n ? 'R' : ''); if (mono && geRight(f.low_side)) g.low = 'R';
   const c0 = t.ok ? null : GE_N(ctx.est().inputs?._rframe?.st_depth?.clear); g.clear = t.clear != null ? GE_N(t.clear) : c0 == null ? null : geR(c0 + g.level / 1000);
   // assumed until a design says otherwise: 200 mm girts and purlins, and a 250 mm end wall column (an open building: a 200 mm flange). geMoved() holds the design when RAFCO-Frame comes out with others
   for (const k of ['gd', 'pd', 'end']) { g[k] = GE_N(t[k]) ?? known[k] ?? (k !== 'end' ? 200 : open ? 100 : g.gd + 125); src[k] = GE_N(t[k]) != null ? 'typed' : known[k] != null ? 'design' : 'assumed'; }
@@ -152,7 +154,7 @@ function geClear(g, x, j, mono) {
 }
 // a section through the building: grey = outside line, blue = steel line
 function geSketch(g, mono, low, open) {
-  const S = g.sides ?? 'LR', W = 560, y0 = 190, x1 = 90, x2 = W - 90, i = open || !S.includes('L') ? 0 : 12, ir = open || !S.includes('R') ? 0 : 12, top = 88, ry = 52, flip = mono && /^r/i.test(low || ''), a = mono ? (flip ? ry : top) : top, b = mono ? (flip ? top : ry) : top;
+  const S = g.sides ?? 'LR', W = 560, y0 = 190, x1 = 90, x2 = W - 90, i = open || !S.includes('L') ? 0 : 12, ir = open || !S.includes('R') ? 0 : 12, top = 88, ry = 52, flip = mono && geRight(low), a = mono ? (flip ? ry : top) : top, b = mono ? (flip ? top : ry) : top;
   const roof = (p, q, dy) => mono ? `${p},${a + dy} ${q},${b + dy}` : `${p},${a + dy} ${W / 2},${ry + dy} ${q},${b + dy}`, t = (x, y, s, an = 'middle') => `<text x="${x}" y="${y}" text-anchor="${an}" font-size="12" fill="currentColor">${esc(s)}</text>`, m = v => (v == null ? '?' : Number(v).toFixed(3).replace(/0$/, '') + ' m');
   const ex = flip ? x2 : x1, sg = flip ? 1 : -1, rx = mono ? (flip ? x1 : x2) : W / 2;
   return `<svg viewBox="0 0 ${W} 240" role="img" aria-label="${L('قطاع في المبنى بالأبعاد الخارجية', 'Section through the building with the outside dimensions')}" style="width:100%;max-width:560px;display:block;margin:8px auto;direction:ltr">

@@ -284,10 +284,10 @@ function rf75Mode(box) {
   }; }
 
 // ---------- openings: kept from the 3D preview and sent with every design job ----------
-window.addEventListener('message', ev => { const d = ev.data || {}; if (d.type !== 'rafco-frame-fields' || !Array.isArray(d.openings)) return;
+function rfOpeningsKeep(d) { const ctx = $('.rf')?._ctx; if (ctx?.ed) rf75Save(ctx, { openings: d.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) }); }
+window.addEventListener('message', ev => { const d = ev.data || {}; if (d.type !== 'rafco-frame-fields' || !Array.isArray(d.openings) || $$('#rf-pv').some(f => f.contentWindow === ev.source)) return;      // the 3D preview hands over its own (rfPreviewOpen)
   let o = ''; try { o = new URL(RF_URL()).origin; } catch (e) { /* */ } if (o && ev.origin !== o) return;
-  const root = $('.rf'); const ctx = root?._ctx; if (!ctx || !ctx.ed) return;
-  rf75Save(ctx, { openings: d.openings.map(x => ({ ...x, open: x.type === 'open' ? true : !!x.open })) }); });
+  rfOpeningsKeep(d); });
 { const base = rfPreviewOpen; rfPreviewOpen = function (buildings, openings, on, x) {
     if (!openings && !x?.ai) { const R = $('.rf')?._ctx?.est?.().inputs?._rframe; if (Array.isArray(R?.openings) && R.openings.length) openings = R.openings; }
     return base(buildings, openings, on, x); }; }
