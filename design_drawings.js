@@ -122,6 +122,12 @@ function ddLook(d) {
   return `<div class="msg wait" id="dd-look"><b>${L('محتاج مراجعة قبل الاعتماد', 'To look at before the approval')} (${w.length + off.length})</b><div class="muted">${L('النقط دي ما بتوقفش الاعتماد، وموجودة كمان في لوحة OPEN POINTS.', 'These points do not hold the approval. They are also on the sheet OPEN POINTS.')}</div>
     <ul class="ltr" style="max-height:260px;overflow:auto">${w.slice(0, 60).map(x => `<li${must(x) ? ' style="font-weight:600"' : ''}>${esc(x)}</li>`).join('')}${off.map(q => `<li data-dd-off>${esc(`NOT CHECKED: ${pdText(q.name)}${q.why ? ` (${q.why === 'data' ? 'the design data stopped this check' : pdText(q.why)})` : ''}`)}</li>`).join('')}</ul>${w.length > 60 ? `<div class="muted">+ ${w.length - 60}</div>` : ''}${said ? `<div class="muted">${said}</div>` : ''}</div>`;
 }
+/** result.holds (drawing tool 2a7f7b2ea1f5 on): parts that wait for something. A set with holds can be issued, but those parts are not to be fabricated.
+    Absent or null = an older tool, [] = none. Shown for the approved set and for the draft, before the approve button. */
+function ddHolds(rows) {
+  const h = [...new Set(rows.filter(d => d.status === 'done' && Array.isArray(d.result?.holds)).flatMap(d => d.result.holds.map(pdText).filter(Boolean)))]; if (!h.length) return '';
+  return `<div class="msg err" id="dd-holds"><b>⛔ ${L('أجزاء موقوفة: ما تتصنعش', 'Parts on hold: do not fabricate them')} (${h.length})</b><ul class="ltr" style="max-height:200px;overflow:auto">${h.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+}
 const ddFiles = d => (d.result?.files || []).filter(f => ['pdf', 'zip'].includes(f.kind)).map(f => ` · <a class="link" data-ddf="${d.id}|${f.kind}">⬇ ${f.kind === 'pdf' ? 'PDF' : L('أوتوكاد (ZIP)', 'AutoCAD (ZIP)')}</a>`).join('');
 function ddState(d) {
   if (d.status === 'queued') return `⏳ ${d.attempts ? L('هيتحاول تاني', 'will be tried again') : L('في الطابور', 'waiting')}`;
@@ -161,6 +167,7 @@ async function ddPanel(stBox, root, ctx, j) {
       ${rows.length ? `<table class="erows"><tbody>${rows.map(d => `<tr><td><b>${d.approves ? L('النسخة المعتمدة', 'Approved set') : L('مسودة (DRAFT)', 'Draft')}</b></td><td>${ddState(d)}${d.approves && d.status === 'done' ? `<div class="muted">${L('اعتمد الرسومات', 'Drawings approved by')}: ${esc(d.created_by_name || '')} · ${esc(dtL(d.created_at))}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : `<div class="muted">${L('فحص STAAD اتقفل. لسه ما اتطلبتش رسومات للتصميم ده.', 'The STAAD check is closed. No drawings were ordered for this design yet.')}</div>`}
       ${wait ? `<div class="msg wait">${busy ? `${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني.', 'Waiting its turn: the drawing PC is busy with other work.')} <span class="muted">${esc(busy)}</span>` : pdFresh(pc?.last_seen) ? L('هتترسم خلال دقايق.', 'It is drawn within minutes.') : L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
       ${points.length ? `<div class="msg wait" id="dd-points"><b>${L('نقط مفتوحة، والرسومات هتفضل مسودة لحد ما تتقفل', 'Open points: the drawings stay a draft until they are closed')} (${points.length})</b><ul class="ltr">${points.slice(0, 30).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${points.length > 30 ? `<div class="muted">+ ${points.length - 30}</div>` : ''}</div>` : ''}
+      ${ddHolds(rows)}
       ${draft?.status === 'done' ? ddNote(draft) + ddLook(draft) : ''}
       ${done?.status === 'done' && !issued ? `<div class="msg err">${L('الرسومات طلعت مسودة رغم الاعتماد، فما اتحطتش في ملفات الشغلانة.', 'The sheets came out as a draft in spite of the approval, so they were not put in the job files.')}</div>` : ''}
       ${issued ? `<div class="msg ok">${L('الرسومات اتعتمدت وموجودة في ملفات الشغلانة. الختم: ISSUED FOR APPROVAL، يعني جاهزة تتبعت لاعتماد العميل.', 'The drawings are approved and in the job files. The stamp is ISSUED FOR APPROVAL: ready to be sent for the approval of the client.')}</div>` : ''}
