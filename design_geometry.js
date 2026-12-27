@@ -13,7 +13,7 @@ const geOf = ctx => ctx.est().inputs?._rframe?.geo || {};
 function geSlope(v) { const s = String(v ?? '').trim(), m = s.match(/^([\d.]+)\s*:\s*([\d.]+)$/), p = s.match(/^([\d.]+)\s*%$/), n = m ? Number(m[1]) / Number(m[2]) : p ? Number(p[1]) / 100 : Number(s); return s && isFinite(n) && n > 0 && n < 1 ? n : null; }
 // bays: a count ("4") or their widths ("6, 6, 7.5" or "3@6")
 function geBays(v) { const s = String(v ?? '').trim().replace(/\s*[@x×*]\s*/gi, '@'); if (/^\d+$/.test(s)) return { n: Number(s) }; const a = []; for (const t of s.split(/[,+\s]+/).filter(Boolean)) { const m = t.match(/^(\d+)@([\d.]+)$/), w = Number(m ? m[2] : t), k = m ? Number(m[1]) : 1; if (!(w > 0) || k < 1 || k > 200) return {}; for (let i = 0; i < k; i++) a.push(w); } return a.length ? { n: a.length, sum: geR(a.reduce((x, y) => x + y, 0)) } : {}; }
-const geDepth = t => { const m = String(t || '').match(/^\s*[ZC]\s*(\d+(?:\.\d+)?)/i); return m ? Number(m[1]) : null; };
+const geDepth = t => { const m = String(t || '').match(/^\s*(?:\d\s*)?[ZC]\s*(\d+(?:\.\d+)?)/i); return m ? Number(m[1]) : null; };
 const geOpen = f => /^open/i.test(f.enclosure || '');
 // the depths RAFCO-Frame chose, and how far the outside of the end wall is from the first frame axis: its end wall girts sit in front of the end wall columns or of the end frame's flange + 4 mm, whichever is deeper
 function geParts(s, open) {
