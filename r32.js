@@ -290,10 +290,12 @@ async function rfAiMake(r, o = {}) {
 }
 window.rfAiAfter = r => rfAiMake(r).catch(e => console.warn('rf_model', e));
 
-// the message for the preview: the estimation's own fields + building 1 of the model; buildings 2.. beside it
-function rfAiMsg(f, row) {
-  const m = row.model || {};
-  return { type: 'rafco-frame-preview', fields: { ...f, ...(m.fields || {}), ...rfAiStrip(m.buildings?.[0]) }, buildings: (m.buildings || []).slice(1).map(rfAiStrip), openings: m.openings || [] };
+// the message for the preview: ONE separate building of the reading (g of rfAiGroups) with the spans attached to it. RAFCO-Frame puts everything
+// it gets on shared columns, so two separate buildings in one message would show as one connected building
+const rfAiOps = (m, g) => (m.openings || []).flatMap(o => { const [i, w] = /:/.test(o.wall) ? String(o.wall).split(':') : ['0', o.wall], k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...o, wall: `${k}:${w}` }]; });
+function rfAiMsg(f, row, g = rfAiGroups(row.model)[0]) {
+  const m = row.model || {}, b = (g?.idx || []).map(i => rfAiStrip(m.buildings[i]));
+  return { type: 'rafco-frame-preview', fields: { ...f, ...(m.fields || {}), ...b[0] }, buildings: b.slice(1), openings: g ? rfAiOps(m, g) : [] };
 }
 function rfAiBar(row) {
   const m = row.model || {}, u = m.uncertain || [], n = m.notes || [];
@@ -309,13 +311,17 @@ function rfAiSources(row) {
   modal({ wide: true, title: `📑 ${L('مصادر القيم', 'Where the values came from')}`, body: `<div class="tbl-wrap"><table class="lines"><thead><tr><th>${L('القيمة', 'Item')}</th><th>${L('الرقم', 'Value')}</th><th>${L('من', 'From')}</th></tr></thead>
     <tbody>${s.map(x => `<tr><td>${esc(x.item || '')}</td><td class="ltr">${esc(x.value ?? '')}</td><td>${esc(x.from || '')}</td></tr>`).join('')}</tbody></table></div>` });
 }
-async function rfAiSaveEdit(row, d) {
-  const m = { ...(row.model || {}) }, was = m.buildings || [];
-  const keys = (x, i) => ({ ...x, ...(was[i]?.count != null ? { count: was[i].count, attached: was[i].attached } : {}) });
-  if (Array.isArray(d.buildings) && d.buildings.length) m.buildings = d.buildings.map(x => rfClean(x));
-  else if (d.fields) m.buildings = [{ ...(m.buildings?.[0] || {}), ...rfClean(d.fields) }, ...(m.buildings || []).slice(1)];
-  m.buildings = (m.buildings || []).map(keys);
-  if (Array.isArray(d.openings)) m.openings = d.openings;
+// d: what was changed in the preview of building g; the other separate buildings of the reading stay as they are
+async function rfAiSaveEdit(row, d, g = rfAiGroups(row.model)[0]) {
+  const m = { ...(row.model || {}) }, was = m.buildings || [], at = g?.idx[0] ?? 0, n = g?.idx.length || 0, mine = was.slice(at, at + n);
+  const own = k => RF_BKEYS.includes(k) || rfIsCrane(k) || k in (mine[0] || {}), f = Object.entries(rfClean(d.fields || {}));
+  const first = { ...(mine[0] || {}), ...Object.fromEntries(f.filter(([k]) => own(k))) }, common = f.filter(([k]) => !own(k));
+  if (common.length) m.fields = { ...(m.fields || {}), ...Object.fromEntries(common) };
+  const next = [first, ...(Array.isArray(d.buildings) ? d.buildings.map((x, i) => ({ ...rfClean(rfAiStrip(x)), count: 1, attached: true, ...(mine[i + 1]?.building ? { building: mine[i + 1].building } : {}) })) : mine.slice(1))], more = next.length - n;
+  m.buildings = [...was.slice(0, at), ...next, ...was.slice(at + n)];
+  const wall = (o, i) => ({ ...o, wall: `${i}:${String(o.wall).split(':').pop()}` }), old = (m.openings || []).map(o => ({ o, i: /:/.test(o.wall) ? parseInt(o.wall, 10) : 0 })), on = i => i >= at && i < at + n;
+  const ops = Array.isArray(d.openings) ? d.openings.map(o => wall(o, at + (/:/.test(o.wall) ? parseInt(o.wall, 10) : 0))) : old.filter(x => on(x.i) && x.i < at + next.length).map(x => wall(x.o, x.i));
+  m.openings = [...old.filter(x => x.i < at).map(x => wall(x.o, x.i)), ...ops, ...old.filter(x => x.i >= at + n).map(x => wall(x.o, x.i + more))];
   row.model = m; row.status = 'edited';
   const { error } = await S.sb.from('rf_ai_models').update({ model: m, status: 'edited', updated_at: new Date().toISOString() }).eq('id', row.id); if (error) console.warn(error);
 }
@@ -326,8 +332,8 @@ let RF_AI_SEEN = null;
 { const base = rfPreviewOpen; rfPreviewOpen = function (buildings, openings, on, x) {
     const row = x?.ai, seen = RF_AI_SEEN; RF_AI_SEEN = null;
     if (row) {   // the model as RAFCO AI read it (opened from the chat, or from the bar below)
-      const raw = rfAiMsg(buildings[0] || {}, row);
-      const on2 = { ...(on || {}), fields: d => { if (on?.fields) on.fields(d); rfAiSaveEdit(row, d); } };
+      const at = Math.min(x.tab || 0, Math.max(0, rfAiGroups(row.model).length - 1)), now = () => rfAiGroups(row.model)[at], raw = rfAiMsg(buildings[0] || {}, row, now());
+      const on2 = { ...(on || {}), fields: d => { if (on?.fields) on.fields(d); rfAiSaveEdit(row, d, now()); } };
       base(buildings, raw.openings, on2, raw);
     } else base(buildings, openings, on);
     const use = row || seen?.row, md = use && [...$$('.rf-pv-modal')].pop(); if (!md) return;
@@ -335,6 +341,9 @@ let RF_AI_SEEN = null;
     f.insertAdjacentHTML('beforebegin', row || added ? rfAiBar(use)
       : `<div class="ai-box rf-aibar"><b>${L('المعاينة دي بتعرض المكتوب في البرنامج.', 'This preview shows what is written in the program.')}</b> ${L('فيه قراية من RAFCO AI لملفات العميل لسه ما اتضافتش.', 'A RAFCO AI reading of the client files is not added yet.')}
         <button class="btn ghost sm" data-rfshow>🧊 ${L('اعرض قراية RAFCO AI', 'Show the RAFCO AI reading')}</button></div>`);
+    const each = row ? rfAiGroups(row.model) : [];
+    if (each.length > 1) { f.insertAdjacentHTML('beforebegin', `<div class="chips" id="rf-aitabs" style="margin:6px 0">${each.map((g, i) => `<button class="chip ${i === Math.min(x.tab || 0, each.length - 1) ? 'on' : ''}" data-rft="${i}">🏢 <bdi dir="ltr">${esc(g.name)}${g.count > 1 ? ` × ${g.count}` : ''}</bdi></button>`).join('')}<span class="muted">${L('كل مبنى منفصل بيتعرض لوحده', 'Each separate building is shown on its own')}</span></div>`);
+      $$('[data-rft]', md).forEach(b => b.onclick = () => { if (b.classList.contains('on')) return; const out = md.closest('.modal-bg') || md; RF_AI_SEEN = seen; const next = rfPreviewOpen; out.remove(); next([{}], [], on, { ai: row, tab: Number(b.dataset.rft) }); }); }
     if (seen?.r && rfAiCanAdd(seen.r)) $('.rf-aibar', md)?.insertAdjacentHTML('beforeend', ` <button class="btn green sm" data-rfaddb>➕ ${L('ضيف مبانيه', 'Add its buildings')}</button>`);
     const cr = seen?.r || (S.curRfq?.id === use.rfq_id ? S.curRfq : null);
     if (cr) { $('.rf-aibar', md)?.insertAdjacentHTML('beforeend', ` <button class="btn ghost sm" data-rfpics>🖼 ${L('صور الموديل وتعديلها', 'Pictures of the model, to change')}</button>`);

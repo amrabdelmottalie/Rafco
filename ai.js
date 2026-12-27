@@ -536,7 +536,7 @@ async function aiDesignApply(c, row, msg, o = {}) {
   const job = c.design, say = t => { msg.content += `\n\n${t}`; aiDraw(); };
   if (!stEditable(job)) return say(L('الشغلانة للعرض بس، فما كتبتش حاجة.', 'View only, so nothing was written.'));
   const m = row.model, blds = m.buildings.map((b, i) => rfClean(rfAiStrip(i ? b : { ...(m.fields || {}), ...b })));
-  const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], buildings: g.idx.slice(1).map(i => blds[i]), openings: (m.openings || []).flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
+  const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], ...(g.count > 1 ? { count: g.count } : {}), ...(g.idx.length > 1 ? { joined: true } : {}), buildings: g.idx.slice(1).map(i => blds[i]), openings: (m.openings || []).flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
   const all = await aiDesignRows(job), have = stLive(all), done = [], kept = []; AI.wrote = AI.wrote || {};
   for (const g of rfAiGroups(m)) {
     const e = have.find(x => x.building === g.name), key = `${job.id}|${g.name}`;
