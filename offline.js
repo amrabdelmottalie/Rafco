@@ -25,12 +25,18 @@
     let rows = []; try { rows = body ? JSON.parse(body) : []; } catch (e) { /* */ } if (!Array.isArray(rows)) rows = [rows];
     const one = /vnd\.pgrst\.object/.test(accept || ''); return new Response(JSON.stringify(one ? (rows[0] || {}) : rows), { status: status || 201, headers: { 'content-type': 'application/json', 'x-rafco-offline': '1' } });
   }
+  /** a check-out is refused without its site pictures (site_photos.js), so they go first; until they arrive it stays on the device */
+  async function photosSent(it, manual) {
+    let row = null; try { row = [].concat(JSON.parse(it.body))[0]; } catch (e) { /* */ } if (!row?.submitted_at || typeof spFlush !== 'function') return true;
+    try { await spFlush(row.project_no, row.work_date); return true; } catch (e) { if (manual) toast(L('صور الموقع لسه ما اترفعتش', 'The site pictures have not been sent yet') + ': ' + (e.message || e), true); return false; }
+  }
   async function replay(manual) {
     if (replaying) return; const q = ls.get(OB) || []; if (!q.length) return bar(); replaying = true;
     try {
       let tok = null; try { tok = (await S.sb.auth.getSession()).data.session?.access_token; } catch (e) { /* */ }
       while ((ls.get(OB) || []).length) {
         const cur = ls.get(OB), it = cur[0], h = { ...it.headers }; if (tok) h.authorization = 'Bearer ' + tok;
+        if (it.table === 'site_attendance' && !(await photosSent(it, manual))) break;
         let r; try { r = await real(it.url, { method: it.method, headers: h, body: it.body }); } catch (e) { if (manual) toast(L('النت لسه مش راجع', 'Still no internet'), true); break; }
         if (r.status >= 500) break;
         if (!r.ok) { const f = ls.get(OB + '_failed') || []; f.push({ ...it, err: await r.text().catch(() => r.status) }); ls.set(OB + '_failed', f.slice(-50));

@@ -104,11 +104,12 @@ siteAttDay = async function (pno, el, day) {
       <td class="num" data-h>${r?.hours ? fmt(r.hours, 1) : ''}</td><td class="num" data-l>${r && (r.late_min || r.early_min) ? `${r.late_min ? '⏰' + r.late_min : ''} ${r.early_min ? '↩' + r.early_min : ''}` : ''}</td><td class="num" data-ot>${r?.ot_hours ? fmt(r.ot_hours, 1) : ''}</td>
       <td>${can && mode !== 'done' ? `<input data-n value="${esc(r?.notes || '')}">` : esc(r?.notes || '')}</td></tr>`; }).join('')}</tbody></table></div>
     ${can && mode === 'in' ? `<p class="muted">📍 ${L('لازم تفتح اللوكيشن (GPS). الانصراف هيتسجل آخر اليوم من نفس الشاشة.', 'Location (GPS) is required. Check-out is recorded at the end of the day from this screen.')}</p><button class="btn green" id="sa-in">🌅 ${L('تسجيل الحضور', 'Record check-in')}</button>` : ''}
-    ${can && mode === 'out' ? `<h3 class="sec">✍ ${L('توقيع المسؤول', 'Signature')} — ${esc(ME().full_name || '')}</h3><div class="sig-wrap" id="sa-sig"><canvas></canvas><div class="sig-hint">${L('امضي هنا بصباعك', 'Sign here with your finger')}</div></div><div style="margin:6px 0"><span class="link" id="sa-clr">${L('امسح التوقيع', 'Clear')}</span></div>
+    ${can && mode === 'out' ? `<div id="sa-ph"></div><h3 class="sec">✍ ${L('توقيع المسؤول', 'Signature')} — ${esc(ME().full_name || '')}</h3><div class="sig-wrap" id="sa-sig"><canvas></canvas><div class="sig-hint">${L('امضي هنا بصباعك', 'Sign here with your finger')}</div></div><div style="margin:6px 0"><span class="link" id="sa-clr">${L('امسح التوقيع', 'Clear')}</span></div>
       <p class="muted">📍 ${L('لازم تفتح اللوكيشن (GPS) — وبعد التوقيع التليفون هيطلب بصمتك أو Face ID (أو باسورد حسابك).', 'Location (GPS) is required — after signing, the phone asks for your fingerprint / Face ID (or your account password).')}</p>
       <button class="btn green" id="sa-out">🌇 ${L('تسجيل الانصراف وإرسال للاعتماد', 'Record check-out and send for approval')}</button>` : ''}
-    ${mode === 'done' && sig ? `<div><img class="sig-img" src="${esc(sig.sign)}" alt=""></div>` : ''}`}</div>`;
+    ${mode === 'done' ? '<div id="sa-ph"></div>' : ''}${mode === 'done' && sig ? `<div><img class="sig-img" src="${esc(sig.sign)}" alt=""></div>` : ''}`}</div>`;
   $('#sa-d', el).onchange = e => siteAttDay(pno, el, e.target.value || today());
+  if (mode === 'done') spShowDay($('#sa-ph', el), pno, day); else spBox($('#sa-ph', el), pno, day, true);
   if (!ppl.length || !can || mode === 'done') { if (mode === 'done' || !can) $$('input', el).forEach(x => { if (x.id !== 'sa-d') x.disabled = true; }); return; }
   const rowOf = tr => { const r = rec(tr.dataset.e); return { ti: $('[data-i]', tr)?.value || String(r?.time_in || '').slice(0, 5) || null, to: $('[data-o]', tr)?.value || null }; };
   const calc = tr => { const { ti, to } = rowOf(tr), c = ti && to ? attCalc(sh, ti, to) : null; $('[data-h]', tr).textContent = c ? fmt(c.hours, 1) : '';
@@ -146,12 +147,14 @@ siteAttDay = async function (pno, el, day) {
         return { project_no: pno, work_date: day, employee_id: id, name: ppl.find(t => t.employee_id === id)?.name || '', present: p, time_in: ti, time_out: to, hours: c?.hours || 0, late_min: c?.late_min || 0, early_min: c?.early_min || 0, ot_hours: c?.ot_hours || 0, notes: $('[data-n]', tr)?.value.trim() || null, _need: p && gone }; });
       if (out.some(r => r._need && (!r.time_in || !r.time_out))) return toast(L('اكتب ساعة الانصراف لكل حد حاضر', 'Enter the time out for everyone present'), true);
       if (out.some(r => r.present && !r.time_out)) { if (!(await confirmBox(L('فيه ناس حاضرين ومش متعلّم على انصرافهم — هيتسجلوا من غير ساعات. تكمل؟', 'Some present people have no check-out — they will be saved without hours. Continue?')))) return; }
+      if (!(await spEnough(pno, day))) return;
       if (pad.empty()) return toast(L('امضي الأول في المربع', 'Sign in the box first'), true);
       b.disabled = true;
       try { const w = await where(b); if (!w) return;
         let how = await deviceVerify(); if (!how) how = await passwordVerify(); if (!how) { b.disabled = false; return toast(L('لازم تأكيد هويتك علشان الحضور يتسجل', 'Identity confirmation is required'), true); }
         const at = new Date().toISOString(), sign = pad.data();
         const recs = out.map(({ _need, ...r }, i) => ({ ...r, recorded_by_name: myName(), recorded_by: S.user?.id || null, approved: false, gps_lat: w.gps.lat, gps_lng: w.gps.lng, gps_acc: w.gps.acc, dist_m: w.dist, verified: how, submitted_at: at, sign: i === 0 ? sign : null }));
+        await spSend(pno, day);
         const { error } = await S.sb.from('site_attendance').upsert(recs, { onConflict: 'project_no,work_date,employee_id' }); if (error) throw error;
         await notify(['dept:installation', 'ceo'], `🕘 ${pno} ${pname(pno)} — ${day}: ${out.filter(r => r.present).length}/${out.length} ${L('حاضر — مستني اعتمادك', 'present — waiting for your approval')}`, { project_no: pno, kind: 'inst_att' });
         const ea = out.filter(r => r.present && r.early_min); if (ea.length) await notify('hr', `↩ ${pno} — ${day}: ${ea.map(r => `${r.name} ${L('خروج بدري', 'early')} ${r.early_min}د`).join('، ')}`, { project_no: pno, kind: 'site_late' });
