@@ -199,7 +199,7 @@ function rfPvMsg(m, raw) {
   const side = f => (/^s[12]$/i.test(f?.low_side || '') ? { ...f, low_side: /2$/.test(f.low_side) ? 'Right' : 'Left' } : { ...f }), all = (m.fields ? [m.fields, ...(m.buildings || [])] : m.buildings?.length ? m.buildings : [{}]).map(side), f = all[0];
   if (!raw) { for (const k of RF_PV_OWN) if (String(f[k] ?? '').trim() === '') f[k] = ' '; for (const k of RF_PV_LOADS) if (String(f[k] ?? '').trim() === '' && String(rfDef(k)?.default ?? '') !== '') f[k] = String(rfDef(k).default); }      // an empty box would keep the value of the last building
   RF_PV_MARK = RF_PV_MARK % 999 + 1; const h = Number(f.block_h), mark = Number(((String(f.block_h ?? '').trim() !== '' && isFinite(h) ? h : 3) + RF_PV_MARK * 1e-6).toFixed(6));
-  return { mark, was: f.block_h, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
+  return { mark, msg: { ...m, fields: { ...f, block_h: String(mark) }, buildings: all.slice(1) } };
 }
 const rfPvSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** what changed in the page between two of its answers. rows = the side buildings as the program has them */
@@ -221,14 +221,14 @@ function rfPreviewOpen(buildings, openings, on, raw) {
   let again = 2; f.addEventListener('load', () => { [0, 600, 1500, 3000].forEach(t => setTimeout(() => { if (!last) send(); }, t));      // once it has answered, sending again would undo what is being changed there
     setTimeout(() => { if (!heard && again-- > 0 && f.isConnected) f.src = f.src; }, 5000); });      // the engine sometimes drops the connection in the middle of the page (1 MB)
   const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-7, geo = d => ['span', 'length', 'eave'].every(k => cur.msg.fields[k] == null || Math.abs(Number(d.fields?.[k]) - Number(cur.msg.fields[k])) < 0.006);
-  const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark)), clean = d => { if (!d.fields || !near(d.fields.block_h, cur.mark)) return d; const { block_h: _h, ...x } = d.fields; return { ...d, fields: cur.was == null ? x : { ...x, block_h: cur.was } }; };
+  const ours = d => (d.fields?.block_h == null ? geo(d) : near(d.fields.block_h, cur.mark));
   const take = d => { if (d.buildings) rows = d.buildings; if (d.openings) rfOpeningsKeep(d); on?.fields?.(d); };
   const answer = d => {
     if (!last) {
       if (!ours(d)) return heard < 6 ? send() : 0;      // its sample: it can read now, so no waiting for the rest of the page
-      last = d; if (raw) return take(clean(d)); if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
+      last = d; if (Date.now() - at < 3500) return; last = { ...cur.msg, openings: cur.msg.openings || [] };      // it could not read our values at first: somebody put them right there
     }
-    const x = raw ? clean(d) : rfPvDiff(last, d, rows); last = d; if (x) take(x);
+    const x = rfPvDiff(last, d, rows); last = d; if (x) take(x);
   };
   // N13: what is changed inside the preview comes back to the form (engine sends rafco-frame-fields / -job / -close)
   let origin = ''; try { origin = new URL(RF_URL()).origin; } catch (e) { /* */ }

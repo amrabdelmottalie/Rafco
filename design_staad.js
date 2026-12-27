@@ -498,7 +498,7 @@ async function stFromFiles(ctx, box) {
     const { job: _j, summary: _s, at: _a, free: _f, ...R } = cur.inputs?._rframe || {};   // the old result does not belong to the new values
     const { _est: _e, ...I } = cur.inputs || {}; $('#sd-est')?.remove();   // these values no longer come from the estimation
     // one separate building (with its attached spans) per building of the design job
-    const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], buildings: g.idx.slice(1).map(i => blds[i]), openings: m.openings.flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
+    const part = g => ({ mode: 'frame', fields: blds[g.idx[0]], ...(g.count > 1 ? { count: g.count } : {}), ...(g.idx.length > 1 ? { joined: true } : {}), buildings: g.idx.slice(1).map(i => blds[i]), openings: m.openings.flatMap(x => { const [i, w] = String(x.wall).split(':'), k = g.idx.indexOf(Number(i)); return k < 0 ? [] : [{ ...x, wall: `${k}:${w}`, open: x.type === 'open' ? true : !!x.open }]; }) });
     const first = part(groups[0]);
     cur.inputs = { ...I, _rframe: { ...R, ...first, fields: { ...(R.fields || {}), ...first.fields } } };
     ctx.markDirty(); md.close(); if (!(await ctx.save())) return;
