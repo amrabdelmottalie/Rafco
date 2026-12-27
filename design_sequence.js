@@ -38,6 +38,8 @@ const DQ_PATH = /^(options\.editor|fields)(\.(?!__proto__|constructor|prototype)
 /** a change that can be sent, not a sentence to read */
 const dqCan = q => DQ_PATH.test(q?.change?.path || '') && q.change.value !== undefined;
 const dqStops = j => dqList(j?.result?.suggestions);
+/** a pipe beside a line: what is still missing with it (asked by Rafco Frame) */
+const dqPipe = q => /^(CHS|PIPE)/i.test(String(q?.change?.value?.section ?? q?.change?.value ?? '')) ? `<div class="muted dq-pipe">⚠ ${L('الماسورة دي مش بتظهر في الرسومات، ووصلة طرفها لسه ما بتتصممش. لازم مهندس يكمّلهم.', 'This pipe is not shown on the drawings, and its end connection is not designed yet. An engineer must complete both.')}</div>` : '';
 const dqRatio = v => (isFinite(Number(v)) && v != null ? Number(v).toFixed(2) : '—');
 /** the request of the design j again, with the changes that were accepted */
 function dqBody(body, picks) { const b = structuredClone(body); b.options ||= {}; for (const q of picks) dqSet(b, q.change.path, structuredClone(q.change.value)); return b; }
@@ -53,7 +55,7 @@ async function dqAgain(root, ctx, j, row, picks) {
 function dqHtml(stops, can) {
   return stops.map((s, i) => { const list = dqList(s.suggestions); return `<div class="dq-s" style="margin-top:10px"><b>${s.building > 1 ? `${L('مبنى', 'Building')} ${esc(s.building)}: ` : ''}<bdi dir="ltr">${esc(s.name || s.stop)}</bdi></b> <span class="pill out ltr">${esc(dqRatio(s.ratio))}</span><div class="muted"><bdi dir="ltr">${esc(s.reason || '')}</bdi></div>
     ${list.map((q, n) => { const d = Math.round(Number(q.delta_kg)), more = `${q.ratio_after != null ? ` · ${L('النسبة', 'ratio')} <bdi dir="ltr">${esc(dqRatio(q.ratio_before ?? s.ratio))} → ${esc(dqRatio(q.ratio_after))}</bdi>` : ''}${q.delta_kg != null && isFinite(d) ? ` · <bdi dir="ltr">${d > 0 ? '+' : ''}${esc(fmt(d))} kg</bdi>` : ''}${q.tried ? '' : ` · <b>${L('محتاج تجربة', 'not tried yet')}</b>`}`;
-      return dqCan(q) && can ? `<label style="display:block;margin-top:6px"><input type="checkbox" data-dq="${i}:${n}"> <bdi dir="ltr">${esc(q.text || '')}</bdi>${more}</label>` : `<div style="margin-top:6px">• <bdi dir="ltr">${esc(q.text || '')}</bdi>${more}</div>`; }).join('') || `<div>${L('RAFCO-Frame ما لقاش حل مضمون.', 'RAFCO-Frame found no sure solution.')}</div>`}${s.note ? `<div class="muted"><bdi dir="ltr">${esc(s.note)}</bdi></div>` : ''}</div>`; }).join('');
+      return dqCan(q) && can ? `<label style="display:block;margin-top:6px"><input type="checkbox" data-dq="${i}:${n}"> <bdi dir="ltr">${esc(q.text || '')}</bdi>${more}</label>${dqPipe(q)}` : `<div style="margin-top:6px">• <bdi dir="ltr">${esc(q.text || '')}</bdi>${more}</div>`; }).join('') || `<div>${L('RAFCO-Frame ما لقاش حل مضمون.', 'RAFCO-Frame found no sure solution.')}</div>`}${s.note ? `<div class="muted"><bdi dir="ltr">${esc(s.note)}</bdi></div>` : ''}</div>`; }).join('');
 }
 // lines that STAAD does not see. When they fail, the model does not go to STAAD by itself: a heavier line changes the loads. Frames that fail are STAAD's work, so they hold nothing
 const dqHeld = j => dqOnly(j?.result?.summary) && dqStops(j).some(s => dqList(s.suggestions).some(q => /^options\.editor\.secondary\./.test(q?.change?.path || '')) || /purlin|girt|strut/i.test(`${s.stop} ${s.name}`));
