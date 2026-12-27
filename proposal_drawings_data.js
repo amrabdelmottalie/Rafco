@@ -764,7 +764,12 @@ function pdFromFile(file, own, info) {
     } else if (own.plans.some(p => !d.plans?.some(q => q.kind === p.kind && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine or canopy');
   }
   const pu = d.secondary?.purlins; if (!pu || (pu.last_from_end == null && !pu.positions)) throw new Error('design_data: purlin positions');
-  return info?.design ? d : pdMarks(d);
+  pdPairs(d, info?.design); return info?.design ? d : pdMarks(d);
+}
+/** RAFCO-Frame 1.0.11.16 writes two Z side by side as "2Z200x60x20x3" in its file. Until the drawing tool is confirmed to show them as two pieces, the sheets are held */
+function pdPairs(d, design) {
+  const a = ['purlins', 'girts'].flatMap(k => (d.secondary?.[k]?.other_lines || []).filter(o => /^\d[ZC]/i.test(pdText(o.section))).map(o => `${k} ${o.section}, ${o.lines} lines`));
+  if (a.length) pdAddIssues(d, [{ ...pdIssue('PG-4', `these lines are two sections side by side, and the sheets may show them as one: ${a.join('; ')}`), severity: design ? 'blocking' : 'warning' }]);
 }
 // A connection numbered C10 or above reads as the channel size C10 to the drawing tool, which then draws no client set at all. In a proposal such a mark is written C-10, everywhere it is named
 function pdMarks(d) {
