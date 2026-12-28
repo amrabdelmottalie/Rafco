@@ -40,6 +40,14 @@ const aifXml = s => new DOMParser().parseFromString(s, 'application/xml');
 const aifTag = (n, t) => [...n.getElementsByTagNameNS('*', t)];
 const aifZip = async u => { await needZip(); try { return new PizZip(u); } catch (e) { aifNo('الملف تالف أو عليه باسوورد', 'The file is damaged or has a password'); } };
 
+// an Office file is known by what is inside it, whatever its name says (.doc on a new Word file, no extension …)
+async function aifOffice(u, k) {
+  let z; try { z = await aifZip(u); } catch (e) { return k; } const f = z.files;
+  if (f['[Content_Types].xml']) return f['word/document.xml'] ? 'docx' : f['xl/workbook.xml'] || f['xl/workbook.bin'] ? 'xls' : f['ppt/presentation.xml'] ? 'pptx' : k;
+  if (f.mimetype && f['content.xml']) { const m = f.mimetype.asText(); if (/opendocument\.spreadsheet/.test(m)) return 'xls'; if (/opendocument\.(text|presentation|graphics)/.test(m)) return 'odf'; }
+  return k;
+}
+
 // ---------- pictures ----------
 const aifFit = (w, h, edge = AIF.EDGE, mp = AIF.MP) => { const k = Math.min(1, edge / Math.max(w, h), Math.sqrt(mp / (w * h))); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
 const aifJpg = (cv, q = .88) => new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('canvas')), 'image/jpeg', q));
@@ -127,20 +135,49 @@ async function aifPptx(name, u, o) {
   const T = S0.map((n, i) => `[slide ${i + 1}]\n` + aifTag(aifXml(z.file(n).asText()), 'p').map(p => aifTag(p, 't').map(t => t.textContent).join('')).filter(Boolean).join('\n'));
   const m = await aifMedia(name, z, /^ppt\/media\//, o); if (!T.length && !m.parts.length) aifNo('ملف الباوربوينت ما فتحش', 'The PowerPoint file did not open'); return { parts: [{ name: `${name} — slides text`, text: T.join('\n\n') }, ...m.parts], note: m.note };
 }
+// LibreOffice / Google Docs files (.odt / .odp)
+const aifO = (n, out = []) => { for (const c of n.childNodes) { if (c.nodeType === 3) { out.push(c.nodeValue); continue; } if (c.nodeType !== 1) continue; const t = c.localName;
+  if (t === 's') out.push(' '.repeat(Math.min(80, +c.getAttribute('text:c') || 1))); else if (t === 'tab') out.push('\t'); else if (t === 'line-break') out.push('\n'); else if (t === 'annotation' || t === 'tracked-changes') continue;
+  else if (t === 'table-row') out.push([...c.childNodes].filter(x => /table-cell$/.test(x.localName || '')).map(x => aifO(x).join('').replace(/\s*\n\s*/g, ' / ').replace(/[ /]+$/, '').trim()).join(' | ') + '\n');
+  else { if (t === 'page') out.push('\n[slide]\n'); aifO(c, out); if (t === 'p' || t === 'h') out.push('\n'); } } return out; };
+async function aifOdf(name, u, o) {
+  const z = await aifZip(u), T = [];
+  const text = /opendocument\.text/.test(z.files.mimetype.asText());   // the master page of slides holds only empty boxes
+  for (const [n, tag, head] of [['content.xml', 'body', ''], ...(text ? [['styles.xml', 'master-styles', '[header and footer] ']] : [])]) { const f = z.file(n); if (!f) continue; const t = aifTag(aifXml(f.asText()), tag).map(e => aifO(e).join('')).join('\n').replace(/\n{3,}/g, '\n\n').trim(); if (t) T.push(head + t); }
+  const m = await aifMedia(name, z, /^Pictures\//, o), parts = [...(T.length ? [{ name: `${name} — text`, text: T.join('\n\n') }] : []), ...m.parts];
+  if (!parts.length) aifNo('الملف فاضي أو عليه باسوورد', 'The file is empty or has a password'); return { parts, note: m.note };
+}
+// pictures inside old Word / PowerPoint: each one sits behind a small record header, JPEG (F01D, F02A) or PNG (F01E)
+async function aifBlips(name, streams, o) {
+  const parts = [], seen = new Set(); let more = 0;
+  for (const u of streams) { if (!u) continue; const d = new DataView(u.buffer, u.byteOffset, u.byteLength);
+    for (let p = 0; p + 33 < u.length; p++) { if (u[p + 3] !== 0xf0 || (u[p + 2] !== 0x1d && u[p + 2] !== 0x1e && u[p + 2] !== 0x2a)) continue;
+      const len = d.getUint32(p + 4, true), end = p + 8 + len, at = p + 8 + (d.getUint16(p, true) & 16 ? 33 : 17); if (end > u.length || at + 8 > end) continue;
+      const type = u[at] === 0xff && u[at + 1] === 0xd8 ? 'image/jpeg' : u[at] === 0x89 && u[at + 1] === 0x50 ? 'image/png' : ''; if (!type) continue;
+      const b = u.slice(at, end), key = `${b.length}:${b.subarray(-64).join()}`; p = end - 1; if (seen.has(key)) continue; seen.add(key);
+      if (parts.length >= (o.pics || 8)) { more++; continue; }
+      const pic = await aifPic(`${name} — picture inside the file (${seen.size})`, new Blob([b], { type }), 260); if (pic) parts.push(pic); } }
+  return { parts, note: more ? L(`${more} صورة زيادة ما اتبعتتش`, `${more} more pictures were left out`) : '' };
+}
 // old Office files (.doc / .xls / .ppt) and Outlook messages (.msg)
 async function aifOle(name, u, o, dep) {
   await needXlsx(); let c; try { c = XLSX.CFB.read(u, { type: 'array' }); } catch (e) { aifNo('الملف تالف', 'The file is damaged'); }
-  const get = n => { const i = c.FileIndex.findIndex(f => f.name === n && f.content?.length); return i < 0 ? null : new Uint8Array(c.FileIndex[i].content); }, has = n => c.FileIndex.some(f => f.name === n);
-  if (has('Workbook') || has('Book')) return aifXls(name, u, o); if (has('EncryptedPackage')) aifNo('الملف عليه باسوورد', 'The file has a password');
+  // the file's own streams are the ones at its root: a table or chart pasted into Word keeps its own "Workbook" deeper inside
+  const at = n => c.FullPaths.indexOf(c.FullPaths[0] + n), has = n => at(n) >= 0, get = n => { const i = at(n); return i < 0 || !c.FileIndex[i].content?.length ? null : new Uint8Array(c.FileIndex[i].content); };
+  if (has('EncryptedPackage')) aifNo('الملف عليه باسوورد', 'The file has a password'); if (!has('WordDocument') && !has('PowerPoint Document') && (has('Workbook') || has('Book'))) return aifXls(name, u, o);
   const v = u8 => new DataView(u8.buffer, u8.byteOffset, u8.byteLength), w16 = b => new TextDecoder('utf-16le').decode(b);
   if (has('WordDocument')) { const w = get('WordDocument'), d = v(w), fl = d.getUint16(10, true); if (fl & 0x100) aifNo('ملف الوورد عليه باسوورد', 'The Word file has a password'); const tb = get(fl & 0x200 ? '1Table' : '0Table'); let t = '';
     try { let p = d.getUint32(0x1a2, true); const end = p + d.getUint32(0x1a6, true), q = v(tb); while (p < end && tb[p] === 1) p += 3 + q.getUint16(p + 1, true); const len = q.getUint32(p + 1, true), n = (len - 4) / 12, a = p + 5;
       for (let i = 0; i < n; i++) { const cnt = q.getUint32(a + 4 * (i + 1), true) - q.getUint32(a + 4 * i, true), fc = q.getUint32(a + 4 * (n + 1) + 8 * i + 2, true), at = fc & 0x3fffffff; t += fc & 0x40000000 ? new TextDecoder('windows-1252').decode(w.subarray(at / 2, at / 2 + cnt)) : w16(w.subarray(at, at + cnt * 2)); }
     } catch (e) { aifNo('ملف الوورد القديم ما اتقراش. احفظه docx', 'This old Word file could not be read. Save it as docx'); }
-    t = t.replace(/\x13[^\x14\x15]*\x14?/g, '').replace(/\x07/g, ' | ').replace(/[\r\x0b\x0c]/g, '\n').replace(/[\x00-\x08\x0e-\x1f]/g, '').replace(/\n{3,}/g, '\n\n').trim(); if (!t) aifNo('ملف الوورد فاضي', 'The Word file is empty');
-    return { parts: [{ name: `${name} — text`, text: t }], note: L('وورد قديم (doc): الكلام بس، الصور اللي جواه ما بتتقريش', 'old Word (doc): text only, pictures inside it are not read') }; }
+    t = t.replace(/\x13[^\x14\x15]*\x14?/g, '').replace(/\x07/g, ' | ').replace(/[\r\x0b\x0c]/g, '\n').replace(/[\x00-\x08\x0e-\x1f]/g, '').replace(/\n{3,}/g, '\n\n').trim(); const m = await aifBlips(name, [get('Data'), w, tb], o), parts = [...(t ? [{ name: `${name} — text`, text: t }] : []), ...m.parts];
+    const inner = c.FullPaths.map((p, i) => [p, i]).filter(([p, i]) => /\/ObjectPool\/[^/]+\/(Workbook|Book)$/i.test(p) && c.FileIndex[i].content?.length).slice(0, 5);
+    for (let k = 0; k < inner.length; k++) try { parts.push(...(await aifXls(`${name} › table ${k + 1}`, new Uint8Array(c.FileIndex[inner[k][1]].content), o)).parts); } catch (e) { /* the shown copy is in the text or pictures */ }
+    if (!parts.length) aifNo('ملف الوورد فاضي', 'The Word file is empty');
+    return { parts, note: [L('وورد قديم (doc): الرسومات المعمولة جوه الوورد نفسه ما بتتقريش', 'old Word (doc): drawings made inside Word itself are not read'), m.note].filter(Boolean).join(' · ') }; }
   if (has('PowerPoint Document')) { const w = get('PowerPoint Document'), d = v(w), T = []; const go = (p, end) => { while (p + 8 <= end) { const ver = d.getUint16(p, true) & 15, ty = d.getUint16(p + 2, true), n = d.getUint32(p + 4, true), s = p + 8; if (s + n > end) break; if (ty === 0x3f8 || ty === 0xff0) { /* the master page */ } else if (ver === 15) go(s, s + n); else if (ty === 0xfa0) T.push(w16(w.subarray(s, s + n))); else if (ty === 0xfa8) T.push(new TextDecoder('windows-1252').decode(w.subarray(s, s + n))); p = s + n; } }; go(0, w.length);
-    if (!T.length) aifNo('ملف الباوربوينت القديم ما اتقراش. احفظه pptx أو PDF', 'This old PowerPoint file could not be read. Save it as pptx or PDF'); return { parts: [{ name: `${name} — slides text`, text: [...new Set(T)].join('\n').replace(/\r/g, '\n') }], note: L('الكلام بس، الصور اللي جواه ما بتتقريش', 'text only, pictures inside it are not read') }; }
+    const m = await aifBlips(name, [get('Pictures')], o), parts = [...(T.length ? [{ name: `${name} — slides text`, text: [...new Set(T)].join('\n').replace(/\r/g, '\n') }] : []), ...m.parts];
+    if (!parts.length) aifNo('ملف الباوربوينت القديم ما اتقراش. احفظه pptx أو PDF', 'This old PowerPoint file could not be read. Save it as pptx or PDF'); return { parts, note: m.note }; }
   const P = c.FullPaths, str = (dir, id) => { for (const [k, f] of [['001F', w16], ['001E', aifText]]) { const i = P.findIndex(p => p === `${dir}__substg1.0_${id}${k}`); if (i >= 0 && c.FileIndex[i].content?.length) return f(new Uint8Array(c.FileIndex[i].content)); } return ''; }, root = P[0];
   if (P.some(p => /__substg1\.0_/.test(p))) { const parts = [], notes = [], html = str(root, '1013'); const txt = str(root, '1000') || (html ? aifHtml(html) : ''); parts.push({ name: `${name} — e-mail`, text: `From: ${str(root, '0C1A')} ${str(root, '5D01') || str(root, '0C1F')}\nTo: ${str(root, '0E04')}\nSubject: ${str(root, '0037')}\n\n${txt}` });
     for (const dir of [...new Set(P.map(p => (p.match(/^.*__attach_version1\.0_#[0-9A-F]+\//i) || [])[0]).filter(x => x && x.split('__attach').length === 2))]) { const i = P.findIndex(p => p === `${dir}__substg1.0_37010102`), n = str(dir, '3707') || str(dir, '3704') || 'attachment'; if (i < 0 || !c.FileIndex[i].content?.length) continue; await aifInto(parts, notes, `${name} › ${n}`, new Uint8Array(c.FileIndex[i].content), o, dep); }
@@ -178,7 +215,9 @@ function aifIfc(name, s) {   // IFC: what it holds, levels, grids and sections (
 
 // ---------- one file → parts {name, type, blob} or {name, text} ----------
 async function aifOne(name, u, o, dep = 0, min = 0) {
-  const k = aifKind(name, u), txt = t => ({ parts: [{ name, text: t }] });
+  let k = aifKind(name, u); const txt = t => ({ parts: [{ name, text: t }] });
+  if (['zip', 'docx', 'xls', 'pptx'].includes(k) && u[0] === 0x50) k = await aifOffice(u, k);
+  if (k === 'odf') return aifOdf(name, u, o);
   if (k === 'empty') aifNo('الملف فاضي (صفر بايت)', 'The file is empty (zero bytes)');
   if (k === 'pdf') return aifPdf(name, u, o.big || 12 * 1048576);
   if (k === 'dwg' || k === 'dxf') return aifCad(name, u, o);
