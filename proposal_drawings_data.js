@@ -687,7 +687,13 @@ function pdFileCaps(d, own) {
         if (old) { old.locations = old.locations.filter(l => !(here(l) && l.end === e)); if (old.ratios_by_location && !old.locations.some(here)) old.ratios_by_location = old.ratios_by_location.filter(l => !here(l)); } } }); }
   d.connections = d.connections.filter(c => c.locations.length);
   d.connections.push(...caps.map(c => ({ ...c, locations: c.locations.map(l => { const m = own.frames.find(q => q.id === l.frame), F = names.get(l.frame); return { ...l, frame: F.id, member: F.rafters[m.rafters.findIndex(q => q.id === l.member)].id }; }) })));
-  if (own.bracing.end_walls) d.bracing.end_walls = own.bracing.end_walls; d.schema_version = '0.3';
+  d.schema_version = '0.3';
+}
+/** the end wall bracing of a post and beam end. RAFCO-Frame writes its cap plates itself from 1.0.11.18 on, and this bracing in no version so far: it comes from our own reading, put on the grids of the file by their places */
+function pdFileEndWalls(d, own) {
+  if (!own.bracing?.end_walls || !d.bracing || d.bracing.end_walls) return;
+  const to = k => { const was = own.geometry[k], x = k === 'cross_grids' ? 'x' : 'y'; return n => { const g = d.geometry[k].find(q => Math.abs(q[x] - was.find(p => p.name === n)[x]) < 1); if (!g) throw new Error('design_data: grid names'); return g.name; }; }, gx = to('cross_grids'), gy = to('long_grids'), e = own.bracing.end_walls;
+  d.bracing.end_walls = { ...e, bays: e.bays.map(b => b.map(gx)), long_grids: e.long_grids.map(gy) }; d.schema_version = '0.3';
 }
 /** RAFCO-Frame 1.0.10 writes the removed column, its base plate and its connection for the frame on the jack beam as well, and not the beam: the frame gets the columns of our own reading, checked against the result */
 function pdFileJack(d, own) {
@@ -741,7 +747,9 @@ function pdFromFile(file, own, info, needs) {
     if ((d.cranes || []).some(c => own.cranes.length && c.seat_level != null && Math.abs(c.seat_level - own.cranes[0].seat_level) > 6)) throw new Error('design_data: crane level');
     if (needs) { const lv = d.bracing?.wall?.tier_levels; if (!Array.isArray(lv) || !lv.every(z => Number.isFinite(z) && z > 0) || pdTierCount(lv, needs.heights) !== needs.crosses) throw new Error('design_data: wall bracing levels'); }
     if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
-    pdAddIssues(d, own.issues);
+    // lines whose places are in the file itself need no confirmation
+    const placed = d.secondary?.purlins?.other_lines, sure = Array.isArray(placed) && placed.length > 0 && placed.every(l => Array.isArray(l.at) && l.at.length === l.lines);
+    pdAddIssues(d, sure ? own.issues.filter(q => q.id !== PD_CHOSEN) : own.issues);
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
     const pu = d.secondary?.purlins, mine = own.secondary?.purlins, n = p => pdRafterL(d.frames.find(F => F.rafters.length) || { rafters: [] }).reduce((k, L) => k + pdToolLines(L, p).length, 0);
     if (pu && ((pu.last_from_end == null && !pu.positions) || (pu.lines && n(pu) !== pu.lines))) { delete pu.last_from_end; delete pu.positions; for (const k of ['spacing', 'first', 'last_from_end', 'positions', 'lines']) if (mine?.[k] !== undefined) pu[k] = mine[k]; }
@@ -754,6 +762,7 @@ function pdFromFile(file, own, info, needs) {
   if (own?.bracing?.struts && d.bracing && !d.bracing.struts) d.bracing.struts = own.bracing.struts;
   if (own?.jack_beams) pdFileJack(d, own);
   if (own?.connections?.some(c => c.type === 'cap_plate')) pdFileCaps(d, own);
+  if (own) pdFileEndWalls(d, own);
   if (own?.attachments) pdFileAttach(d, own);
   if (own?.bracing?.portals) { const have = d.bracing?.portals || [];
     if (have.length && have.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0) !== own.bracing.portals.reduce((n, p) => n + p.bays.length * p.cross_grids.length, 0)) throw new Error('design_data: portal frames');

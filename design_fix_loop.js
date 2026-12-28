@@ -153,6 +153,16 @@ async function fxCheck(ctx, j, F) {
   fxKeep(ctx, { ...F, checked: true });
 }
 const fxMoved = (root, ctx, j) => { const form = $('#rf-form', root); return !!form && !!$('[data-rf]', form) && (stChanged(rfFields(form), crSeat(stFields(ctx, j))) || soMoved(root, ctx, j)); };
+/** The loop accepts its own proposals (Amro, 28 Dec 2026: the program corrects itself and does not come back). It waits for the engineer only when something has no proposal or cannot go out, after FX_SELF.max rounds,
+    when the same change would go twice, when the run is more than a day old, or when the building is approved: an approval is never withdrawn without being asked. Every change stays on the list of the card. */
+const FX_SELF = { on: true, max: 5 };
+async function fxAuto(root, ctx, j, row, D) {
+  const F = D.F, key = `${j.id}|${row?.id}`, at = F?.at || ctx.est().inputs?._rframe?.at, hold = D.items.filter(x => x.hold);
+  if (!FX_SELF.on || root._fxAuto === key || D.why || D.unsent || D.self.length || root._fxSay || !hold.length || !row || nrApproved(row) || (F?.n || 0) >= FX_SELF.max) return false;
+  if (!(Date.now() - new Date(at).getTime() < SO_AGE) || hold.some(x => x.at < 0 || !x.on)) return false;
+  const W = fxWant(D.P, D.items); if (W.errors.length || !W.changes.length || (F?.hist || []).some(h => stKey(h) === stKey(W.changes))) return false;
+  root._fxAuto = key; return fxRun(root, ctx, j, row, W, D.ap);
+}
 let FX_TAKES = { v: null, on: false };
 async function fxTakes() { if (FX_TAKES.v !== RF_FV) { let on = false; try { on = Number((await rfGet('/health'))?.accepts?.['editor.connections']) >= 1; } catch (e) { return false; } FX_TAKES = { v: RF_FV, on }; } return FX_TAKES.on; }
 
@@ -252,7 +262,9 @@ async function fxPanel(box, root, ctx, j) {
     el.innerHTML = `<h4 style="margin:0">🔧 ${L('RAFCO-Frame غيّر قطاعات عشان الوصلات تنجح', 'RAFCO-Frame changed sections so that the connections pass')}</h4><ul id="fx-self" style="margin:6px 0">${self.slice(0, 20).map(t => `<li dir="auto">${esc(t)}</li>`).join('')}</ul>${root._fxSay ? `<div class="msg err">${esc(root._fxSay)}</div>` : ''}<div>${L('لو موافق، STAAD يفحص القطاعات دي زي ما هي، من غير حساب جديد.', 'If you accept, STAAD checks these sections as they are, without a new calculation.')}</div>${why ? `<div class="msg wait" id="fx-why">${esc(why)}</div>` : `<button class="btn" id="fx-send" style="margin-top:8px">✔ ${L('موافق، ابعتها لفحص STAAD', 'Accept, send them to a STAAD check')}</button>`}`;
     fxSendBtn(el, box, root, ctx, j, G, nrApproved(row) ? row : null); return; }
   const key = `${j.id}|${row?.id}|${row?.status}|${conns}`; if (root._fx?.key !== key) root._fx = { key, items: list };                // a repaint keeps what the engineer has set
-  fxDraw(el, root, ctx, j, row, { P, items: root._fx.items, ap, F, can: !why, why, self, unsent, send: (unsent || !!sf) && !self.length });
+  const D = { P, items: root._fx.items, ap, F, can: !why, why, self, unsent, send: (unsent || !!sf) && !self.length };
+  try { if (await fxAuto(root, ctx, j, row, D)) { el.innerHTML = `<h4 style="margin:0">🔧 ${L('تصحيح التصميم', 'Design correction')}</h4><div id="fx-auto">${L('فيه حاجات ما نجحتش، والبرنامج بيصلحها لوحده. RAFCO-Frame بيعيد الحساب، وبعدها STAAD يفحصه.', 'Some items did not pass, and the program is correcting them by itself. RAFCO-Frame calculates again, and STAAD then checks it.')}</div><ul style="margin:6px 0 0">${(fxState(ctx)?.hist.at(-1) || []).slice(0, 12).map(t => `<li dir="auto">${esc(t)}</li>`).join('')}</ul>`; return; } } catch (e) { root._fxSay = errText(e); }
+  fxDraw(el, root, ctx, j, row, D);
 }
 function fxSendBtn(el, box, root, ctx, j, G, held) { root._fxSay = ''; const b = $('#fx-send', el); if (b) b.onclick = async () => { try {
   if (held) { await nrReady(j, held, false); if (!await confirmBox(L('المبنى معتمد. لو كمّلت، الاعتماد هيتسحب لحد اعتماد جديد. تكمّل؟', 'The building is approved. Going on withdraws the approval until a new one. Go on?'))) return; const { error } = await S.sb.rpc('st_withdraw', { p_job: held.id, p_note: `${L('تصحيح التصميم', 'Design correction')}: ${(G.hist.at(-1) || []).join(' • ')}`.slice(0, 1500) }); if (error) throw error; }
