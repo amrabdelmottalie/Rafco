@@ -65,6 +65,8 @@ const pdHere = ctx => PD.on && !!ctx && !ctx.design;
       if (gone) toast(L('⚠ رسومات البروبوزال اتغيرت بعد ما اخترت مرفقات الكوتيشن. راجع الملفات المتعلّم عليها.', '⚠ The proposal drawings changed after the quotation files were picked. Check which files are ticked.'), true); } catch (e) { console.warn('client files', e); }
     return all; }; }
 
+/** the levels of the wall bracing are only in the drawing data file, and it could not be read or does not fit the number of rods */
+const pdNoLevels = () => new Error(L('أماكن تربيط الحيطة موجودة في ملف بيانات الرسم بتاع RAFCO-Frame بس، والملف ما اتقراش أو مش راكب على عدد الأسياخ. افتح RAFCO-Frame وجرّب تاني، ولو فضلت صمّم المبنى تاني', 'The places of the wall bracing are only in the drawing data file of RAFCO-Frame, and it could not be read or does not match the number of rods. Start RAFCO-Frame and try again; if it stays, design the building again'));
 function pdConvert(ctx, j, R) {
   const r = ctx.r, e = ctx.est(), client = (S.clients || []).find(c => c.id === r.client_id) || {};
   const info = { design: !!ctx.design, tool: PD.tool, fields: R.job === j.id ? R.fields : {}, buildings: R.job === j.id ? R.buildings : null, openings: R.openings, version: j.result.version || (typeof RF_FV === 'string' ? RF_FV : null), job_ref: String(j.id).slice(0, 12), date: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }),
@@ -75,10 +77,10 @@ function pdConvert(ctx, j, R) {
       pdAddIssues(d, own.issues); return d; } };
     // buildings side by side: every building has its own file. If one cannot be used, our own reading of that building is
     if (own.parts) return { design: own.design, file: async () => pdSet(own.parts, await Promise.all(own.parts.map(async q => {
-      if (!q.file) return q.own; try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, q.file.name)).text()), q.own, q.info); } catch (x) { console.warn('design_data', q.id, x); return q.own; } })), info) };
+      if (!q.file) return q.own; try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, q.file.name)).text()), q.own, q.info, q.needs); } catch (x) { console.warn('design_data', q.id, x); if (q.needs) throw pdNoLevels(); return q.own; } })), info) };
     if (!own.design || !file) return own;
     // read only when the drawings are ordered; if it cannot be read, our own reading of the result is used
-    return { design: own.design, file: async () => { try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), own.design, info); } catch (x) { console.warn('design_data', x); return own.design; } } };
+    return { design: own.design, file: async () => { try { return pdFromFile(JSON.parse(await (await rfBlob(j.id, file.name)).text()), own.design, info, own.needs); } catch (x) { console.warn('design_data', x); if (own.needs) throw pdNoLevels(); return own.design; } } };
   } catch (x) { console.error('proposal drawings', x); return { why: [{ ar: 'بيانات التصميم مش كاملة (' + x.message + ')', en: 'the design data is not complete (' + x.message + ')' }] }; }
 }
 
