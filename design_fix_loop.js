@@ -156,10 +156,11 @@ const fxMoved = (root, ctx, j) => { const form = $('#rf-form', root); return !!f
 /** The loop accepts its own proposals (Amro, 28 Dec 2026: the program corrects itself and does not come back). It waits for the engineer only when something has no proposal or cannot go out, after FX_SELF.max rounds,
     when the same change would go twice, when the run is more than a day old, or when the building is approved: an approval is never withdrawn without being asked. Every change stays on the list of the card. */
 const FX_SELF = { on: true, max: 5 };
+const fxFresh = (ctx, F) => Date.now() - new Date(F?.at || ctx.est().inputs?._rframe?.at).getTime() < SO_AGE;
 async function fxAuto(root, ctx, j, row, D) {
-  const F = D.F, key = `${j.id}|${row?.id}`, at = F?.at || ctx.est().inputs?._rframe?.at, hold = D.items.filter(x => x.hold);
+  const F = D.F, key = `${j.id}|${row?.id}`, hold = D.items.filter(x => x.hold);
   if (!FX_SELF.on || root._fxAuto === key || D.why || D.unsent || D.self.length || root._fxSay || !hold.length || !row || nrApproved(row) || (F?.n || 0) >= FX_SELF.max) return false;
-  if (!(Date.now() - new Date(at).getTime() < SO_AGE) || hold.some(x => x.at < 0 || !x.on)) return false;
+  if (!fxFresh(ctx, F) || hold.some(x => x.at < 0 || !x.on)) return false;
   const W = fxWant(D.P, D.items); if (W.errors.length || !W.changes.length || (F?.hist || []).some(h => stKey(h) === stKey(W.changes))) return false;
   root._fxAuto = key; return fxRun(root, ctx, j, row, W, D.ap);
 }
@@ -259,6 +260,8 @@ async function fxPanel(box, root, ctx, j) {
   // RAFCO-Frame changed a section by itself: accepted as it is, without another run
   if (self.length && !hold.length) {
     const G = { ...(F || {}), design, n: (F?.n || 0) + (mineF ? 0 : 1), from: row?.id ?? null, job: j.id, sent: { frames: P.full.frames, ewc: P.full.ewc }, conns: F?.conns || [], hist: [...(F?.hist || []), self], checked: false, at: new Date().toISOString() };
+    if (FX_SELF.on && !why && row && !nrApproved(row) && !root._fxSay && root._fxAuto !== `${j.id}|${row.id}` && G.n <= FX_SELF.max && fxFresh(ctx, F)) {      // its own change goes to STAAD without a press as well; the card lists it
+      root._fxAuto = `${j.id}|${row.id}`; let sent = false; try { await fxCheck(ctx, j, G); sent = true; } catch (e) { root._fxSay = errText(e); } if (sent) return stPanel(box, root, ctx, j); }
     el.innerHTML = `<h4 style="margin:0">🔧 ${L('RAFCO-Frame غيّر قطاعات عشان الوصلات تنجح', 'RAFCO-Frame changed sections so that the connections pass')}</h4><ul id="fx-self" style="margin:6px 0">${self.slice(0, 20).map(t => `<li dir="auto">${esc(t)}</li>`).join('')}</ul>${root._fxSay ? `<div class="msg err">${esc(root._fxSay)}</div>` : ''}<div>${L('لو موافق، STAAD يفحص القطاعات دي زي ما هي، من غير حساب جديد.', 'If you accept, STAAD checks these sections as they are, without a new calculation.')}</div>${why ? `<div class="msg wait" id="fx-why">${esc(why)}</div>` : `<button class="btn" id="fx-send" style="margin-top:8px">✔ ${L('موافق، ابعتها لفحص STAAD', 'Accept, send them to a STAAD check')}</button>`}`;
     fxSendBtn(el, box, root, ctx, j, G, nrApproved(row) ? row : null); return; }
   const key = `${j.id}|${row?.id}|${row?.status}|${conns}`; if (root._fx?.key !== key) root._fx = { key, items: list };                // a repaint keeps what the engineer has set
