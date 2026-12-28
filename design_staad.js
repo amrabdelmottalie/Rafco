@@ -116,8 +116,11 @@ async function stStation() {
 }
 // the names come from the database, never from this file
 async function stApproval() { const { data, error } = await S.sb.rpc('st_approval'); if (error) throw error; return { me: false, names: [], ...(data || {}) }; }
+/** the newest request of the building. When the engineer went back to an earlier design (design_drawings.js), the newest finished one of the design that is open, so a later request of another design does not hide it. A request under way always comes first */
 async function stLast(ctx) {
-  const { data, error } = await S.sb.from('st_jobs').select('*').eq('model_id', ctx.est().id).order('id', { ascending: false }).limit(1); if (error) throw error; return (data || [])[0] || null;
+  const id = ctx.est().id, job = String(ctx.est().inputs?._rframe?.job ?? ''), q = () => S.sb.from('st_jobs').select('*').eq('model_id', id), top = async x => { const { data, error } = await x.order('id', { ascending: false }).limit(1); if (error) throw error; return (data || [])[0] || null; };
+  const row = await top(q()); if (!row || !job || ['queued', 'running'].includes(row.status) || [row.rf_job, row.rf_applied_job].some(x => String(x) === job)) return row;
+  return await top(q().eq('rf_job', job).eq('status', 'done')) || row;
 }
 
 // why the station stopped, in plain words; its own text stays below it
@@ -180,10 +183,14 @@ function stFull(sections, ap) {
   }
   return { frames, ewc };
 }
-/** the parts that RAFCO-Frame did not keep as they were sent: want = {frames, ewc} */
+/** the parts that RAFCO-Frame says it changed by itself (result.changes): plates wider or thicker for a connection (from 1.0.11.19), splits and depths that suit the plates (from 1.0.11.20). STAAD then checks that model */
+const ST_OWN = ['flange_replacement', 'plate_rules'];
+const stListed = j => new Set((Array.isArray(j.result?.changes) ? j.result.changes : []).filter(c => ST_OWN.includes(c?.type) && c.frame && c.group).map(c => `${c.frame}|${c.group}`));
+/** the parts that RAFCO-Frame did not keep as they were sent, and did not say so: want = {frames, ewc} */
 function stDiffer(want, j) {
-  const got = j.result?.sections || {}, bad = [], near = (a, b, d) => Math.abs(Number(a) - Number(b)) < d;
+  const got = j.result?.sections || {}, own = stListed(j), bad = [], near = (a, b, d) => Math.abs(Number(a) - Number(b)) < d;
   for (const [k, gs] of Object.entries(want.frames)) for (const [g, v] of Object.entries(gs)) { const s = got.frames?.[k]?.[g]?.segs;
+    if (Array.isArray(s) && s.length && own.has(`${k}|${g}`)) continue;
     if (!Array.isArray(s) || s.length !== v.segs.length || v.segs.some((x, i) => x.some((q, n) => !near(q, s[i]?.[n], n < 2 ? 0.02 : 0.21)))) bad.push(`${ST_KIND[k] || k} — ${stGrp(g)}`); }
   if (want.ewc && String(got.ewc || '').toLowerCase() !== want.ewc) bad.push(ST_KIND.ewc);
   return bad;

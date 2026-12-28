@@ -73,10 +73,11 @@ async function nrDesign(ctx, row) {
   for (let r = row, i = 0; r && i < 20; i++) { if (r.kind === 'design') return r.id; const d = await sfDesign(ctx, r); if (d) return d.id; if (!r.parent_id) return null; const { data, error } = await S.sb.from('st_jobs').select('*').eq('id', r.parent_id).maybeSingle(); if (error) throw error; r = data; }
   return null;
 }
-async function nrSend(ctx, j, notes, takes, design) {
+async function nrSend(ctx, j, notes, takes, design, own) {                    // own: what RAFCO-Frame changed by itself, in words, kept with the check
+ 
   const { changes, lost } = nrChanges(await nrModel(j), notes.filter(n => nrWho(n, takes) === 'staad'), j.id), frame = notes.some(n => nrWho(n, takes) === 'frame');
   if (!changes.length && !frame) throw new Error(L('أماكن الملاحظات دي مش موجودة في الموديل الحالي. اكتبها من جديد.', 'The places of these notes are not in the present model. Write them again.'));
-  ctx._stMore = { options: { propose: frame, ...(changes.length ? { changes } : {}) }, note_round: { notes: notes.map(n => n.id), lost, design } };
+  ctx._stMore = { options: { propose: frame, ...(changes.length ? { changes } : {}) }, note_round: { notes: notes.map(n => n.id), lost, design, ...(own?.length ? { own: own.slice(0, 40) } : {}) } };
   try { await stSend(ctx, j, 'check', null); } finally { delete ctx._stMore; }
 }
 /** the sections on the screen as RAFCO-Frame's editor takes them: STAAD's final ones when RAFCO-Frame has not calculated them yet */
@@ -260,7 +261,7 @@ async function nrDraw(box, root, ctx, j, row, st, ap) {
     root._nrBusy = true; nrClear(ctx);
     try { if (Date.now() - new Date(N.at).getTime() > SO_AGE) throw new Error(L('حساب RAFCO-Frame فات عليه أكتر من يوم، فما اتبعتش لوحده. راجعه وابعت الملاحظات تاني.', 'The RAFCO-Frame run is more than a day old, so it was not sent by itself. Check it and send the notes again.'));
       const bad = N.sent ? stDiffer(N.sent, j) : []; if (bad.length) throw new Error(`${L('RAFCO-Frame رجّع قطاعات غير اللي اتبعتت له، فما اتبعتش حاجة لـ STAAD. الأجزاء', 'RAFCO-Frame came back with other sections than it was sent, so nothing went to STAAD. Parts')}: ${bad.slice(0, 6).join('، ')}`);
-      const last = await stLast(ctx); if (String(last?.rf_job) !== String(j.id)) { NR_TYPES = nrTakes(await stStation()); const all = await st3Notes(ctx.est().id); await nrSend(ctx, j, all.filter(n => N.notes.includes(n.id)), NR_TYPES, N.design ?? null); } }
+      const last = await stLast(ctx); if (String(last?.rf_job) !== String(j.id)) { NR_TYPES = nrTakes(await stStation()); const all = await st3Notes(ctx.est().id); await nrSend(ctx, j, all.filter(n => N.notes.includes(n.id)), NR_TYPES, N.design ?? null, N.sent ? fxSelf(N.sent, j) : []); } }
     catch (e) { root._nrSay = errText(e); } finally { root._nrBusy = false; }
   } else if (N && j && String(N.job) !== String(j.id)) {                                          // "gone" can be a lost connection, so it ends the wait only after a day
     const s = await stFrameState(N.job); if (['error', 'cancelled'].includes(s) || (s === 'gone' && Date.now() - new Date(N.at).getTime() > SO_AGE)) { nrClear(ctx); nrRestore(root, ctx, N); root._nrSay = L('RAFCO-Frame ما كملش الحساب على ملاحظاتك، والتصميم رجع زي ما كان. ابعت الملاحظات تاني، ولو اتكررت راجع بيانات المبنى.', 'RAFCO-Frame did not finish with your notes, and the earlier design is back. Send the notes again; if it happens again, check the building data.'); }

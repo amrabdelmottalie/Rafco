@@ -231,9 +231,22 @@ function fxSelf(want, j) {
   for (const c of list) out.push(`${fxWhere(fxKey(c.frame, c.group, 0))} ${fxLtr(`${c.x0}–${c.x1} m`)}: ${fxLtr(`${sec(c.section_before)} → ${sec(c.section_after)}`)}${c.connection_name || c.connection ? L('، عشان ', ', for ') + fxLtr(c.connection_name || c.connection) : ''}${c.ratio_after != null ? ` ${fxLtr(`${dqRatio(c.ratio_before)} → ${dqRatio(c.ratio_after)}`)}` : ''}${c.kg ? `${L('، ', ', ')}${fxLtr(`${c.kg > 0 ? '+' : ''}${fmt(Math.round(c.kg))} kg`)} ${L('للعضو', 'per member')}` : ''}`);
   for (const [k, gs] of Object.entries(want?.frames || {})) for (const [g, v] of Object.entries(gs)) { const n = got.frames?.[k]?.[g]?.segs; if (!Array.isArray(n)) { out.push(`${fxWhere(fxKey(k, g, 0))}: ${L('مش راجع', 'missing')}`); continue; }
     if (n.length !== v.segs.length) { out.push(`${fxWhere(fxKey(k, g, 0))}: ${L('التقسيم اتغير', 'divided differently')}`); continue; }
-    v.segs.forEach((r, i) => { if (!told.has(key(k, g, r[0])) && n[i].some((x, m) => Math.abs(Number(x) - Number(r[m])) > (m < 2 ? 0.02 : 0.21))) out.push(`${fxWhere(fxKey(k, g, i))} ${fxLtr(`${r[0]}–${r[1]} m`)}: ${fxLtr(`${fxPlates(r)} (${r[6]}/${r[7]}) → ${fxPlates(n[i])} (${n[i][6]}/${n[i][7]})`)}`); }); }
+    v.segs.forEach((r, i) => { if (!told.has(key(k, g, r[0])) && n[i].some((x, m) => Math.abs(Number(x) - Number(r[m])) > (m < 2 ? 0.02 : 0.21))) out.push(`${fxWhere(fxKey(k, g, i))} ${fxLtr(`${r[0]}–${r[1]} m${[0, 1].some(m => Math.abs(Number(n[i][m]) - Number(r[m])) > 0.002) ? ` → ${n[i][0]}–${n[i][1]} m` : ''}`)}: ${fxLtr(`${fxPlates(r)} (${r[6]}/${r[7]}) → ${fxPlates(n[i])} (${n[i][6]}/${n[i][7]})`)}`); }); }
   if (want?.ewc && String(got.ewc || '').toLowerCase() !== String(want.ewc).toLowerCase()) out.push(`${ST_KIND.ewc}: ${fxLtr(`${want.ewc} → ${got.ewc || '—'}`)}`); return out;
 }
+/** what RAFCO-Frame changed by itself in the model of this check: kept with a round of notes; for a final check, the difference from the sections approved before it */
+async function fxOwn(row, j) {
+  if (!row || row.kind === 'design' || String(row.rf_job) !== String(j.id)) return [];
+  if (row.kind !== 'verify' || !row.parent_id) return Array.isArray(row.note_round?.own) ? row.note_round.own.filter(t => typeof t === 'string') : [];
+  if (!stListed(j).size) return [];
+  const { data: p, error } = await S.sb.from('st_jobs').select('sections,accepted,result').eq('id', row.parent_id).maybeSingle(); if (error) throw error; if (!p?.sections) return [];
+  const ap = stApply(p.sections, p.result?.proposals || [], p.accepted || []); return ap.errors.length ? [] : fxSelf(stFull(p.sections, ap), j);
+}
+const fxOwnHtml = list => `<details class="msg in" id="fx-own" open><summary><b>${L('RAFCO-Frame ظبط القطاعات دي بنفسه، وSTAAD بيفحصها بعد التعديل', 'RAFCO-Frame adjusted these sections by itself, and STAAD checks them as adjusted')}</b> (${list.length})</summary><ul style="margin:4px 0 0">${list.slice(0, 40).map(t => `<li dir="auto">${esc(t)}</li>`).join('')}</ul></details>`;
+{ const base = stPanel; stPanel = async function (box, root, ctx, j) {
+    await base(box, root, ctx, j); if (!ctx.design || !box.isConnected || j?.status !== 'done' || !j.result) return;
+    try { const row = await stLast(ctx), list = await fxOwn(row, j), h = $('.panel > h4', box); if (list.length && h && box.isConnected && !$('#fx-own', box) && !$('#fx-self', box)) h.insertAdjacentHTML('afterend', fxOwnHtml(list)); } catch (e) { if (!stNet(e)) console.error(e); }
+  }; }
 /** something STAAD does not judge fails in this run: the engineer decides before it goes to STAAD (design_final_check.js asks) */
 const fxHolds = j => { try { return fxItems(fxParts(j), j, null, [], false).some(x => x.hold); } catch (e) { return false; } };
 /** the sections that this run was given: the loop's, or STAAD's final ones */
