@@ -193,14 +193,43 @@ function ddState(d) {
 const ddChanged = (root, ctx, j) => { const f = $('#rf-form', root); return ctx.ed && !!f && !!$('[data-rf]', f) && (stChanged(rfFields(f), crSeat(stFields(ctx, j))) || soMoved(root, ctx, j)); };
 const DD_CHANGED = L('بيانات المبنى اتغيرت بعد التصميم، فالرسومات وقفت. صمّم وافحص تاني الأول.', 'The building data changed after the design, so the drawings are on hold. Design and check again first.');
 
+/** a newer design is open on the screen (P0010, 28 Dec 2026): the drawings belong to the last approved check, which is of an earlier one. { row, draws } or null */
+async function ddOlder(ctx, j) {
+  const { data, error } = await S.sb.from('st_jobs').select('*').eq('model_id', ctx.est().id).eq('decision', 'approved').order('id', { ascending: false }).limit(1); if (error) throw error;
+  const row = (data || [])[0], job = row && stPartsJob(row); if (!job || String(job) === String(j.id) || !ddClosed(row, { id: job })) return null;
+  const q = await S.sb.from('draw_jobs').select('id,status,attempts,approves,error_code,error,error_items,result,created_at,created_by_name,pcode,rx:design->reactions->>model').eq('st_job', row.id).eq('options->>kind', 'design').order('id', { ascending: false }).limit(20); if (q.error) throw q.error;
+  const draft = q.data.find(d => !d.approves && d.status !== 'cancelled'), done = draft && q.data.find(d => d.approves === draft.id && d.status !== 'cancelled'); return { row, job, draws: [done, draft].filter(Boolean) };
+}
+const ddOldHtml = (O, ctx) => `<div class="msg wait" id="dd-older"><b>${L('فيه تصميم أحدث مفتوح، ولسه ما اتفحصش على STAAD واتعتمد.', 'A newer design is open. It is not checked in STAAD and approved yet.')}</b><div>${O.draws.length ? L('الرسومات اللي تحت من التصميم المعتمد اللي قبله', 'The drawings below are of the approved design before it') : L('التصميم المعتمد اللي قبله ما اتطلبتش ليه رسومات', 'No drawings were ordered for the approved design before it')} (${L('فحص STAAD رقم', 'STAAD check')} ${esc(O.row.id)} · ${esc(dtL(O.row.decided_at))}).</div>
+    ${ctx.ed ? `<button class="btn sm" id="dd-back" style="margin-top:8px">↩ ${L('ارجع للتصميم المعتمد', 'Go back to the approved design')}</button>` : ''}</div>${ddRowsHtml(O.draws)}`;
+const ddRowsHtml = rows => (!rows.length ? '' : `<table class="erows"><tbody>${rows.map(d => `<tr><td><b>${d.approves ? L('النسخة المعتمدة', 'Approved set') : L('مسودة (DRAFT)', 'Draft')}</b></td><td>${ddState(d)}${d.approves && d.status === 'done' ? `<div class="muted">${L('اعتمد الرسومات', 'Drawings approved by')}: ${esc(d.created_by_name || '')} · ${esc(dtL(d.created_at))}</div>` : ''}</td></tr>`).join('')}</tbody></table>`);
+/** opens the approved design again, with the values it was made with. The newer run is not deleted: it stays with RAFCO-Frame */
+async function ddBack(root, ctx, j, O) {
+  let n; try { n = await rfGet('/jobs/' + O.job); } catch (e) { throw stNet(e) ? e : new Error(L('التصميم المعتمد مش موجود على محرك RAFCO-Frame ده. افتحه من الجهاز اللي اتعمل عليه.', 'This RAFCO-Frame engine does not have the approved design. Open it on the PC where it was made.')); }
+  if (n.status !== 'done' || !n.result) throw new Error(L('التصميم المعتمد ما اتقراش من RAFCO-Frame', 'The approved design could not be read from RAFCO-Frame'));
+  if (O.row.sections && stKey(O.row.sections) !== stKey(n.result.sections)) throw new Error(L('التصميم اللي على المحرك قطاعاته غير اللي STAAD فحصها', 'The design on the engine has other sections than the ones STAAD checked'));
+  const cur = ctx.est(), R = cur.inputs?._rframe || {}, now = $('#rf-form', root), typed = now && $('[data-rf]', now) ? rfFields(now) : R.fields || {}, was = n.fields || typed, diff = Object.keys(was).filter(k => String(was[k] ?? '') !== String(typed[k] ?? '')), shape = (R.openings || []).length > 0 || (R.buildings || []).length > 0;
+  if (!await confirmBox([L('هترجع للتصميم المعتمد. التصميم الأحدث مش هيتمسح من RAFCO-Frame، بس مش هيبقى المفتوح هنا.', 'This goes back to the approved design. The newer one is not deleted from RAFCO-Frame, but it is no longer the one that is open here.'), diff.length ? `${L('قيم هترجع زي ما كانت، عددها', 'Values that go back')}: ${diff.length}.` : '', shape ? L('لو كنت غيّرت الفتحات أو المباني بعد الاعتماد، رجّعها بإيدك.', 'If you changed openings or buildings after the approval, put them back by hand.') : '', L('تكمّل؟', 'Go on?')].filter(Boolean).join(' '))) return false;
+  for (const k of diff) { const i = $(`[data-rf="${k}"]`, now || root); if (i) i.value = was[k] ?? ''; }
+  const { st_shape: _s, ...rest } = R; cur.inputs = { ...cur.inputs, _rframe: { ...rest, fields: { ...(R.fields || {}), ...was }, job: O.job, job_fields: { id: O.job, fields: { ...was } }, st_prev: stPrev(ctx, j, O.job) } }; ctx.markDirty(); rfResult(root, ctx, n); return true;
+}
+/** the links of a set: PDF, ZIP, and the reactions as Excel */
+function ddWire(el, rows) {
+  $$('[data-ddf]', el).forEach(a => a.onclick = async () => { const [id, kind] = a.dataset.ddf.split('|'), d = rows.find(q => String(q.id) === id), f = d.result.files.find(q => q.kind === kind);
+    try { const { data: fs } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', d.id), r = (fs || []).find(q => q.name.endsWith('.' + kind)); await downloadPath(r ? fileRef(r) : f.path, r ? r.name : f.name); } catch (e) { fail(e); } });
+  $$('[data-ddx]', el).forEach(a => a.onclick = async () => { try { const f = await ddRxFile(rows.find(q => String(q.id) === a.dataset.ddx)), u = URL.createObjectURL(f), x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); } catch (e) { fail(e); } });
+}
 async function ddPanel(stBox, root, ctx, j) {
   const my = ++DD.tick, live = () => my === DD.tick && stBox.isConnected, on = await ddFlag(), admin = ME().role === 'admin'; if (!live()) return;
   let el = stBox.parentElement.querySelector('#dd-box'); if (!on && !admin) return el?.remove();
   const row = await stLast(ctx), closed = ddClosed(row, j); if (!live()) return;
-  if (!closed && !admin) return el?.remove();
+  let older = null; if (on && !closed) try { older = await ddOlder(ctx, j); } catch (e) { console.warn('design drawings', e); } if (!live()) return;
+  if (!closed && !admin && !older) return el?.remove();
   if (!el) { el = document.createElement('div'); el.id = 'dd-box'; el.className = 'panel wide'; el.style.marginTop = '12px'; } if (stBox.nextElementSibling !== el) stBox.after(el);
   const head = `<h4>📐 ${L('رسومات التصميم', 'Design drawings')}</h4>${admin ? `<label class="chk"><input type="checkbox" id="dd-on" ${on ? 'checked' : ''}> ${L('رسومات التصميم من RAFCO AutoCAD بعد فحص STAAD (لكل المهندسين)', 'Design drawings from RAFCO AutoCAD after the STAAD check (for all engineers)')}</label>` : ''}`;
   const sw = () => { const c = $('#dd-on', el); if (c) c.onchange = async () => { const { error } = await S.sb.from('app_settings').upsert({ key: 'design_drawings', value: c.checked, updated_at: new Date().toISOString() }); if (error) { c.checked = on; return fail(error); } ddPanel(stBox, root, ctx, j); }; };
+  if (older) { el.innerHTML = head + ddOldHtml(older, ctx); sw(); ddWire(el, older.draws); const b = $('#dd-back', el);
+    if (b) b.onclick = async () => { try { await ddBack(root, ctx, j, older); } catch (e) { fail(e); } }; return; }
   if (!on || !closed) { el.innerHTML = head + (on ? `<div class="muted">${L('الرسومات بتتطلب بعد ما فحص STAAD للتصميم ده يخلص ويتعتمد.', 'The drawings are ordered after the STAAD check of this design is finished and approved.')}</div>` : ''); return sw(); }
 
   const ap = await stApproval(), may = ctx.ed || ap.me;
@@ -218,7 +247,7 @@ async function ddPanel(stBox, root, ctx, j) {
       ${src.hold ? `<div class="msg wait" id="dd-hold">${src.hold}</div>` : ''}
       ${src.why ? `<div class="msg wait">${L('RAFCO AutoCAD مش هيقدر يرسم المبنى ده', 'RAFCO AutoCAD cannot draw this building')}: ${esc(pdWhy(src.why))}</div>` : ''}
       ${src.old ? `<div class="msg wait" id="dd-old">${rfVer(j.result.version || RF_FV) >= rfVer('1.0.10') ? L('RAFCO-Frame ما طلعش ملف بيانات الرسم للتصميم ده، فمفيش رسومات كاد ليه لحد ما يتحسب تاني.', 'RAFCO-Frame gave no drawing data file for this design, so there are no CAD drawings for it until it is calculated again.') : L('نسخة RAFCO-Frame اللي صممت المبنى ده ما بتبعتش تفاصيل الوصلات والقواعد. الرسومات هتطلع من غيرها، وهتفضل مسودة. اللوحات دي بتيجي من نسخة 1.0.10.', 'The RAFCO-Frame version of this design does not send the connection and base details. The drawings come without them and stay a draft. Those sheets come from version 1.0.10.')}</div>` : ''}
-      ${rows.length ? `<table class="erows"><tbody>${rows.map(d => `<tr><td><b>${d.approves ? L('النسخة المعتمدة', 'Approved set') : L('مسودة (DRAFT)', 'Draft')}</b></td><td>${ddState(d)}${d.approves && d.status === 'done' ? `<div class="muted">${L('اعتمد الرسومات', 'Drawings approved by')}: ${esc(d.created_by_name || '')} · ${esc(dtL(d.created_at))}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : `<div class="muted">${L('فحص STAAD اتقفل. لسه ما اتطلبتش رسومات للتصميم ده.', 'The STAAD check is closed. No drawings were ordered for this design yet.')}</div>`}
+      ${rows.length ? ddRowsHtml(rows) : `<div class="muted">${L('فحص STAAD اتقفل. لسه ما اتطلبتش رسومات للتصميم ده.', 'The STAAD check is closed. No drawings were ordered for this design yet.')}</div>`}
       ${wait ? `<div class="msg wait">${busy ? `${L('مستنية دورها: جهاز الرسم مشغول بشغل تاني.', 'Waiting its turn: the drawing PC is busy with other work.')} <span class="muted">${esc(busy)}</span>` : pdFresh(pc?.last_seen) ? L('هتترسم خلال دقايق.', 'It is drawn within minutes.') : L('جهاز الرسم مقفول أو مش متصل. الطلب محفوظ وهيترسم لوحده أول ما يشتغل.', 'The drawing PC is off or not connected. The order is kept and is drawn when it is back.')}</div>` : ''}
       ${points.length ? `<div class="msg wait" id="dd-points"><b>${L('نقط مفتوحة، والرسومات هتفضل مسودة لحد ما تتقفل', 'Open points: the drawings stay a draft until they are closed')} (${points.length})</b><ul class="ltr">${points.slice(0, 30).map(x => `<li>${esc(x)}</li>`).join('')}</ul>${points.length > 30 ? `<div class="muted">+ ${points.length - 30}</div>` : ''}</div>` : ''}
       ${ddHolds(rows)}
@@ -236,9 +265,7 @@ async function ddPanel(stBox, root, ctx, j) {
     act('#dd-go', async () => { same(); await rpc('draw_order_design', { p_st_job: row.id, p_design: await src.design() }); });
     act('#dd-ok', async () => { same(); await rpc('draw_approve_design', { p_id: draft.id }); });
     act('#dd-x', async () => { for (const d of rows) if (pdOpen(d)) await rpc('draw_cancel_design', { p_id: d.id }); });
-    $$('[data-ddf]', el).forEach(a => a.onclick = async () => { const [id, kind] = a.dataset.ddf.split('|'), d = rows.find(q => String(q.id) === id), f = d.result.files.find(q => q.kind === kind);
-      try { const { data: fs } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', d.id), r = (fs || []).find(q => q.name.endsWith('.' + kind)); await downloadPath(r ? fileRef(r) : f.path, r ? r.name : f.name); } catch (e) { fail(e); } });
-    $$('[data-ddx]', el).forEach(a => a.onclick = async () => { try { const f = await ddRxFile(rows.find(q => String(q.id) === a.dataset.ddx)), u = URL.createObjectURL(f), x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); } catch (e) { fail(e); } });
+    ddWire(el, rows);
     if (open) setTimeout(() => { if (live()) show().catch(e => console.warn('design drawings', e)); }, 4000);
   };
   await show();
