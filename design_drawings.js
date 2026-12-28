@@ -4,7 +4,7 @@
    Off until an admin turns it on (app_settings.design_drawings). Off = no drawings box for the engineers.
    Also here, always on: the notes of RAFCO-Frame about its files (result.warnings, from 1.0.10), shown beside the files in Design and Estimation. */
 'use strict';
-const DD = { tick: 0, self: new Set(), kept: new Set() };
+const DD = { tick: 0, self: new Set(), kept: new Set(), left: new Set() };
 const DD_OK = 'no valid engineering approval';                 // the one open point that the approval itself closes
 async function ddFlag() { try { const { data, error } = await S.sb.from('app_settings').select('value').eq('key', 'design_drawings').maybeSingle(); if (error) throw error; return data?.value === true || data?.value === 'true'; } catch (e) { return false; } }
 
@@ -184,6 +184,7 @@ const ddFiles = d => (d.result?.files || []).filter(f => ['pdf', 'zip'].includes
 function ddState(d) {
   if (d.status === 'queued') return `⏳ ${d.attempts ? L('هيتحاول تاني', 'will be tried again') : L('في الطابور', 'waiting')}`;
   if (d.status === 'running') return `⏳ ${L('بيترسم…', 'drawing…')}`;
+  if (d.result?.deleted) return `🗑 ${L('المسودة اتمسحت', 'The draft was deleted')} <span class="muted">${esc(d.result.deleted.name || '')} · ${esc(dtL(d.result.deleted.at))}</span>`;
   if (d.status === 'cancelled') return L('اتلغى', 'cancelled');
   if (d.status === 'error') return pdError(d);
   return `${d.result?.draft === false ? '✅' : '📝'} ${(d.result?.sheets || []).length} ${L('لوحة', 'sheets')}${ddFiles(d)}`;
@@ -198,10 +199,10 @@ async function ddOlder(ctx, j) {
   const { data, error } = await S.sb.from('st_jobs').select('*').eq('model_id', ctx.est().id).eq('decision', 'approved').order('id', { ascending: false }).limit(1); if (error) throw error;
   const row = (data || [])[0], job = row && stPartsJob(row); if (!job || String(job) === String(j.id) || !ddClosed(row, { id: job })) return null;
   const q = await S.sb.from('draw_jobs').select('id,status,attempts,approves,error_code,error,error_items,result,created_at,created_by_name,pcode,rx:design->reactions->>model').eq('st_job', row.id).eq('options->>kind', 'design').order('id', { ascending: false }).limit(20); if (q.error) throw q.error;
-  const draft = q.data.find(d => !d.approves && d.status !== 'cancelled'), done = draft && q.data.find(d => d.approves === draft.id && d.status !== 'cancelled'); return { row, job, draws: [done, draft].filter(Boolean) };
+  const draft = q.data.find(d => !d.approves && (d.status !== 'cancelled' || d.result?.deleted)), done = draft && q.data.find(d => d.approves === draft.id && d.status !== 'cancelled'); return { row, job, draws: [done, draft].filter(Boolean) };
 }
 const ddOldHtml = (O, ctx) => `<div class="msg wait" id="dd-older"><b>${L('فيه تصميم أحدث مفتوح، ولسه ما اتفحصش على STAAD واتعتمد.', 'A newer design is open. It is not checked in STAAD and approved yet.')}</b><div>${O.draws.length ? L('الرسومات اللي تحت من التصميم المعتمد اللي قبله', 'The drawings below are of the approved design before it') : L('التصميم المعتمد اللي قبله ما اتطلبتش ليه رسومات', 'No drawings were ordered for the approved design before it')} (${L('فحص STAAD رقم', 'STAAD check')} ${esc(O.row.id)} · ${esc(dtL(O.row.decided_at))}).</div>
-    ${ctx.ed ? `<button class="btn sm" id="dd-back" style="margin-top:8px">↩ ${L('ارجع للتصميم المعتمد', 'Go back to the approved design')}</button>` : ''}</div>${ddRowsHtml(O.draws)}`;
+    ${ctx.ed ? `<button class="btn sm" id="dd-back" style="margin-top:8px">↩ ${L('ارجع للتصميم المعتمد', 'Go back to the approved design')}</button>` : ''}</div>${ddRowsHtml(O.draws)}${ctx.ed ? ddDelBtn(O.draws.find(d => !d.approves), O.draws.find(d => d.approves)) : ''}`;
 const ddRowsHtml = rows => (!rows.length ? '' : `<table class="erows"><tbody>${rows.map(d => `<tr><td><b>${d.approves ? L('النسخة المعتمدة', 'Approved set') : L('مسودة (DRAFT)', 'Draft')}</b></td><td>${ddState(d)}${d.approves && d.status === 'done' ? `<div class="muted">${L('اعتمد الرسومات', 'Drawings approved by')}: ${esc(d.created_by_name || '')} · ${esc(dtL(d.created_at))}</div>` : ''}</td></tr>`).join('')}</tbody></table>`);
 /** opens the approved design again, with the values it was made with. The newer run is not deleted: it stays with RAFCO-Frame */
 async function ddBack(root, ctx, j, O) {
@@ -212,6 +213,19 @@ async function ddBack(root, ctx, j, O) {
   if (!await confirmBox([L('هترجع للتصميم المعتمد. التصميم الأحدث مش هيتمسح من RAFCO-Frame، بس مش هيبقى المفتوح هنا.', 'This goes back to the approved design. The newer one is not deleted from RAFCO-Frame, but it is no longer the one that is open here.'), diff.length ? `${L('قيم هترجع زي ما كانت، عددها', 'Values that go back')}: ${diff.length}.` : '', shape ? L('لو كنت غيّرت الفتحات أو المباني بعد الاعتماد، رجّعها بإيدك.', 'If you changed openings or buildings after the approval, put them back by hand.') : '', L('تكمّل؟', 'Go on?')].filter(Boolean).join(' '))) return false;
   for (const k of diff) { const i = $(`[data-rf="${k}"]`, now || root); if (i) i.value = was[k] ?? ''; }
   const { st_shape: _s, ...rest } = R; cur.inputs = { ...cur.inputs, _rframe: { ...rest, fields: { ...(R.fields || {}), ...was }, job: O.job, job_fields: { id: O.job, fields: { ...was } }, st_prev: stPrev(ctx, j, O.job) } }; ctx.markDirty(); rfResult(root, ctx, n); return true;
+}
+/** a finished draft can be deleted, never an approved set or the draft it was made from (Amro, 28 Dec 2026). The server refuses the same (58_draw_delete_draft.sql). done = the approved set of this draft, if any */
+const ddCanDel = (draft, done) => ['engineering', 'admin'].includes(estRole()) && !!draft && !draft.approves && ((draft.status === 'done' && (!done || done.status === 'error')) || DD.left.has(draft.id));
+const ddDelBtn = (draft, done) => (!ddCanDel(draft, done) ? '' : `<button class="btn ghost sm" id="dd-del">🗑 ${DD.left.has(draft.id) ? L('كمّل مسح الملفات', 'Finish deleting the files') : L('امسح المسودة', 'Delete the draft')}</button>`);
+/** the row is marked first, then its files are removed, then the server says what is left. true = something changed */
+async function ddDelete(draft) {
+  if (!DD.left.has(draft.id) && !await confirmBox(L('هتتمسح مسودة الرسومات دي نهائي: الـ PDF وملفات الأوتوكاد وردود الأفعال. مش هينفع ترجع.\nالتصميم وفحص STAAD واعتماده مش هيتلمسوا، وتقدر ترسم مسودة جديدة.\nتمسح؟', 'This draft of the drawings is deleted for good: the PDF, the AutoCAD files and the reactions. It cannot be brought back.\nThe design, the STAAD check and its approval are not touched, and a new draft can be drawn.\nDelete it?'))) return false;
+  const go = async () => { const { data, error } = await S.sb.rpc('draw_delete_draft', { p_id: draft.id }); if (error) throw error; return Array.isArray(data) ? data : []; };
+  let left = await go(), why = ''; DD.left.add(draft.id);
+  try { for (let i = 0; i < left.length; i += 100) { const { error } = await PF().remove(left.slice(i, i + 100)); if (error) throw error; } if (left.length) left = await go(); } catch (e) { why = errText(e); }
+  if (why || left.length) fail(new Error(`${L('المسودة اتشالت من الشاشة، بس فيه ملفات لسه ما اتمسحتش. دوس "كمّل مسح الملفات".', 'The draft is off the screen, but some of its files are not deleted yet. Press "Finish deleting the files".')}${why ? ` (${why})` : ''}`));
+  else { DD.left.delete(draft.id); toast(L('المسودة اتمسحت', 'The draft was deleted')); }
+  return true;
 }
 /** the links of a set: PDF, ZIP, and the reactions as Excel */
 function ddWire(el, rows) {
@@ -229,7 +243,8 @@ async function ddPanel(stBox, root, ctx, j) {
   const head = `<h4>📐 ${L('رسومات التصميم', 'Design drawings')}</h4>${admin ? `<label class="chk"><input type="checkbox" id="dd-on" ${on ? 'checked' : ''}> ${L('رسومات التصميم من RAFCO AutoCAD بعد فحص STAAD (لكل المهندسين)', 'Design drawings from RAFCO AutoCAD after the STAAD check (for all engineers)')}</label>` : ''}`;
   const sw = () => { const c = $('#dd-on', el); if (c) c.onchange = async () => { const { error } = await S.sb.from('app_settings').upsert({ key: 'design_drawings', value: c.checked, updated_at: new Date().toISOString() }); if (error) { c.checked = on; return fail(error); } ddPanel(stBox, root, ctx, j); }; };
   if (older) { el.innerHTML = head + ddOldHtml(older, ctx); sw(); ddWire(el, older.draws); const b = $('#dd-back', el);
-    if (b) b.onclick = async () => { try { await ddBack(root, ctx, j, older); } catch (e) { fail(e); } }; return; }
+    if (b) b.onclick = async () => { try { await ddBack(root, ctx, j, older); } catch (e) { fail(e); } };
+    const x = $('#dd-del', el); if (x) x.onclick = async () => { try { if (await ddDelete(older.draws.find(d => !d.approves)) && live()) await ddPanel(stBox, root, ctx, j); } catch (e) { fail(ddWords(e)); } }; return; }
   if (!on || !closed) { el.innerHTML = head + (on ? `<div class="muted">${L('الرسومات بتتطلب بعد ما فحص STAAD للتصميم ده يخلص ويتعتمد.', 'The drawings are ordered after the STAAD check of this design is finished and approved.')}</div>` : ''); return sw(); }
 
   const ap = await stApproval(), may = ctx.ed || ap.me;
@@ -258,12 +273,14 @@ async function ddPanel(stBox, root, ctx, j) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
         ${ready && ap.me ? `<button class="btn" id="dd-ok">🖊 ${L('راجعت الرسومات، اعتمدها', 'I reviewed the drawings, approve them')}</button>` : ''}
         ${may && !open && !src.why && !src.hold ? `<button class="btn ${rows.length ? 'ghost sm' : ''}" id="dd-go">📐 ${rows.length ? L('ارسم مسودة تاني', 'Draw the draft again') : L('اعمل الرسومات', 'Make the drawings')}</button>` : ''}
+        ${may && !open ? ddDelBtn(draft, done) : ''}
         ${may && open ? `<button class="btn ghost sm" id="dd-x">✕ ${L('إلغاء', 'Cancel')}</button>` : ''}</div>`;
     sw();
     const act = (id, fn) => { const b = $(id, el); if (b) b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { fail(ddWords(e)); } if (live()) await show(); }; }, rpc = async (n, a) => { const { error: e } = await S.sb.rpc(n, a); if (e) throw e; };
     const same = () => { if (ddChanged(root, ctx, j)) throw new Error(DD_CHANGED); };
     act('#dd-go', async () => { same(); await rpc('draw_order_design', { p_st_job: row.id, p_design: await src.design() }); });
     act('#dd-ok', async () => { same(); await rpc('draw_approve_design', { p_id: draft.id }); });
+    act('#dd-del', () => ddDelete(draft));
     act('#dd-x', async () => { for (const d of rows) if (pdOpen(d)) await rpc('draw_cancel_design', { p_id: d.id }); });
     ddWire(el, rows);
     if (open) setTimeout(() => { if (live()) show().catch(e => console.warn('design drawings', e)); }, 4000);
@@ -271,7 +288,8 @@ async function ddPanel(stBox, root, ctx, j) {
   await show();
 }
 /** what the server refuses, in words */
-const DD_SAY = [[/not closed and approved/, L('فحص STAAD للمبنى ده مش مقفول ومعتمد، أو فيه فحص أحدث. افتح المبنى من جديد.', 'The STAAD check of this building is not closed and approved, or there is a newer one. Open the building again.')],
+const DD_SAY = [[/these drawings are approved/, L('الرسومات دي اتعتمدت أو اتبعتت للاعتماد، فما بتتمسحش.', 'These drawings are approved, or on their way to it, so they are not deleted.')], [/only a finished draft can be deleted/, L('المسودة لسه ما خلصتش. استنى أو الغيها.', 'The draft is not finished yet. Wait, or cancel it.')],
+  [/not closed and approved/, L('فحص STAAD للمبنى ده مش مقفول ومعتمد، أو فيه فحص أحدث. افتح المبنى من جديد.', 'The STAAD check of this building is not closed and approved, or there is a newer one. Open the building again.')],
   [/newer draft/, L('فيه مسودة أحدث اتطلبت. راجعها هي.', 'A newer draft was ordered. Review that one.')], [/open points/, L('لسه فيه نقط مفتوحة في الرسومات، فما ينفعش تتعتمد.', 'The drawings still have open points, so they cannot be approved.')],
   [/already approved/, L('الرسومات دي اتعتمدت قبل كده.', 'These drawings are already approved.')], [/not allowed/, L('مالكش صلاحية للخطوة دي.', 'You are not allowed to do this.')],
   [/draw_jobs_pcode_check|violates check/, L('كود المشروع فيه حروف ما تنفعش في اسم الملفات.', 'The project code has characters that cannot be used in file names.')]];
