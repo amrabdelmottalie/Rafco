@@ -117,10 +117,14 @@ function pdRoofPanels(profile, ewc) {
     for (let k = 1; k < pts.length; k++) { const n = Math.max(1, Math.ceil((pts[k] - pts[k - 1]) / 7500 - 1e-6)); for (let j = 1; j <= n; j++) out.push(Math.round((pts[k - 1] + (pts[k] - pts[k - 1]) * j / n) * 10) / 10); } }
   return out;
 }
-/** levels between the crosses of the side wall bracing, or null when they do not give the number of crosses in the quantities. crosses: in one braced bay, both walls together */
-function pdWallTiers(crosses, heights, first, step, every) {
-  const count = lv => heights.reduce((n, h) => n + 1 + lv.filter(z => z < h - 1).length, 0), all = [];
+/** number of crosses in one braced bay, all walls together, with the walls divided at these levels */
+const pdTierCount = (levels, heights) => heights.reduce((n, h) => n + 1 + levels.filter(z => z < h - 1).length, 0);
+/** levels between the crosses of the side wall bracing, or null when they do not give the number of crosses in the quantities. crosses: in one braced bay, both walls together.
+    From RAFCO-Frame 1.0.10 on (block = height of the block wall) the levels are counted from the floor, and the top of the block wall can be one of them. */
+function pdWallTiers(crosses, heights, first, step, every, block) {
+  const count = lv => pdTierCount(lv, heights), all = [];
   if (count([]) === crosses) return [];
+  if (block) { const lv = []; for (let z = step * every; every > 0 && step > 0 && z < Math.max(...heights) - 1; z += step * every) if (z >= block - 1) lv.push(z); if (count(lv) === crosses) return lv; }
   for (let k = every, z; (z = first + (k - 1) * step) < Math.max(...heights) - 1; k += every) all.push(z);
   // a level close under the eave may have no cross of its own above it
   return [all, all.filter(z => z < Math.max(...heights) - 1000)].find(lv => count(lv) === crosses) || null;
@@ -252,9 +256,11 @@ function pdDesign(job, info) {
   const perBay = item => { const q = qty(item); const n = q ? parseInt(q.qty, 10) : 0; return n / (2 * bays.length) || (n === 0 ? 0 : -1); }, nRoof = perBay('Roof X-bracing'), nWall = perBay('Wall X-bracing');
   // RAFCO-Frame 1.0.8 has 4 equal roof panels and one cross in the height of a wall; 1.0.9 follows its STAAD model. An old result has no version of its own.
   const v = /^(\d+)\.(\d+)\.(\d+)/.exec(res.version || ''), as109 = v ? v[1] * 1e6 + v[2] * 1e3 + +v[3] >= 1000009 : !!res.design_json || nWall > rods.length || nRoof !== 4;
-  const panelX = as109 ? pdRoofPanels(profile, (g.ewc || []).map(pdMm)) : [0, 1, 2, 3, 4].map(i => Math.round(W * i / 4 * 10) / 10), tiers = rods.length ? pdWallTiers(nWall, rods.map(n => roof(n === sides[0] ? 0 : W)), g0, gsp, pdNum(f, 'flange_brace_every')) : nWall ? null : [];
+  const panelX = as109 ? pdRoofPanels(profile, (g.ewc || []).map(pdMm)) : [0, 1, 2, 3, 4].map(i => Math.round(W * i / 4 * 10) / 10), tiers = rods.length ? pdWallTiers(nWall, rods.map(n => roof(n === sides[0] ? 0 : W)), g0, gsp, pdNum(f, 'flange_brace_every'), pdFrom(res.version, [1, 0, 10]) ? blk : null) : nWall ? null : [];
   const roofRod = rod(sec['Roof bracing']), wallRod = rod(sec['Wall bracing']);
-  if (((roofRod || nRoof) && panelX.length - 1 !== nRoof) || ((wallRod || nWall) && !tiers)) return { why: [{ ar: 'أماكن التربيط مش راكبة على عدد الأسياخ في التصميم', en: 'the bracing positions do not match the number of rods in the design' }] };
+  // the drawing data file of RAFCO-Frame gives the levels itself, so a wall that we cannot divide is left to the file. needs: then only the file can be drawn, and only with levels that give this number
+  const needs = (wallRod || nWall) && !tiers && wallRod && rods.length && nWall > rods.length && (res.files || []).some(x => x.kind === 'design_data') ? { crosses: nWall, heights: rods.map(n => roof(n === sides[0] ? 0 : W)) } : null;
+  if (((roofRod || nRoof) && panelX.length - 1 !== nRoof) || ((wallRod || nWall) && !tiers && !needs)) return { why: [{ ar: 'أماكن التربيط مش راكبة على عدد الأسياخ في التصميم. صمّم المبنى تاني بـ RAFCO-Frame عشان يبعت أماكنها', en: 'the bracing positions do not match the number of rods in the design. Design the building again in RAFCO-Frame, so that it sends their places' }] };
 
   // ---- openings: u runs from grid 1 on the side walls and from the first side wall on the end walls
   const OT = { door: 'door', rollup: 'roller door', win: 'window', open: 'open' }, sized = ((s.openings || {}).items) || [];
@@ -303,7 +309,7 @@ function pdDesign(job, info) {
       limits: { sway: 'H/' + pdNum(f, 'drift'), rafter: 'L/' + pdNum(f, 'defl_roof') + ' (live), L/' + pdNum(f, 'defl_wind') + ' (wind)' } },
     geometry: { long_grids: gl.map((name, i) => ({ name, y: y[i] })), cross_grids: xs.map(x => ({ name: gx(x), x })), frame_grids: mainX.map(gx), length: y[nb], width: W, eave, ridge, slope: '1:' + Math.round(100 / sl) / 100, roof_profile: profile, valleys: [], block_wall_height: blk, openings: ops.length ? ops : null },
     frames,
-    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: strut?.struts || null, ...(pf ? { portals: pf.portals } : {}), ...(ewb ? { end_walls: ewb } : {}) },
+    bracing: { roof: roofRod ? { type: 'X', section: roofRod, bays, panel_x: panelX, ratio: null, forces: null } : null, wall: wallRod && rods.length ? { type: 'X', section: wallRod, bays, cross_grids: rods, ...(tiers?.length ? { tier_levels: tiers } : {}), ratio: null, forces: null } : null, struts: strut?.struts || null, ...(pf ? { portals: pf.portals } : {}), ...(ewb ? { end_walls: ewb } : {}) },
     secondary, cladding: { roof: clad('roof') || 'sandwich panel 75 mm', wall: open || !hasGirt ? null : clad('wall') || 'sandwich panel 75 mm' },
     ...(jack ? { sections: jack.sections, jack_beams: jack.beams.map(({ over, ...b }) => b) } : {}),
     cranes, connections: lid ? lid.connections : [], bases: [], reactions: null, weights: null, issues: [...pdIssues(s), ...(strut?.issue ? [strut.issue] : []), ...heavy.issues, ...(lid ? lid.issues : [])],
@@ -319,7 +325,7 @@ function pdDesign(job, info) {
   // hot rolled members are drawn with their real plates. Their names stand in brackets, which the client set leaves out with the other sizes
   let hot = false; for (const F of frames) { const n = pdHotNames(S.frames[F.kind_]); delete F.kind_; if (n) { hot = true; F.title += ` (${n})`; } }
   if (hot) pdHotGrade(design.materials, pdText(f.hr_grade) || 'A36');
-  return { design };
+  return needs ? { design, needs } : { design };
 }
 
 /** Buildings with shared columns are one frame of several spans. The result has no final sections for it, only the drawing data file of RAFCO-Frame (1.0.10 and later), so the drawings come from that file alone.
@@ -358,7 +364,7 @@ function pdSeparate(job, info) {
       if (g?.other_lines) g.other_lines = g.other_lines.flatMap(o => { if (o.walls !== 'side' || !o.at) return [o]; const by = new Map(); for (const z of o.at) { const k = g.cross_grids.filter(n => !gone(z).includes(n)).join(); if (k) by.set(k, [...(by.get(k) || []), z]); }
         return [...by].map(([k, at]) => ({ ...o, lines: at.length, at, ...(k === g.cross_grids.join() ? {} : { grids: k.split(',') }) })); }); if (g?.other_lines && !g.other_lines.length) delete g.other_lines; }
     d.issues = d.issues.map(q => (q.id === PD_HEAVY ? { ...q, severity: 'blocking' } : q)); d.issues = d.issues.filter(q => q.id !== PD_FIRST); if (!i) d.issues.push(...common.map((w, k) => pdIssue('SET-' + (k + 1), w)), pdFirst('buildings side by side', 'blocking'));      // blocking: the client copy waits until an engineer has written that the sheets are right
-    parts.push({ id, x, y: pdMm(b.start || 0), own: d, info: sub, file: files.find(v => v.kind === 'design_data') }); x = Math.round((x + pdMm(b.geometry.span)) * 10) / 10;
+    parts.push({ id, needs: c.needs, x, y: pdMm(b.start || 0), own: d, info: sub, file: files.find(v => v.kind === 'design_data') }); x = Math.round((x + pdMm(b.geometry.span)) * 10) / 10;
   }
   if (why.length) return { why };
   return { parts, design: pdSet(parts, parts.map(q => q.own), info) };
@@ -721,7 +727,7 @@ function pdFileAttach(d, own) {
 
 /** the drawing data file that RAFCO-Frame 1.0.10 and later writes itself (file kind "design_data"), made ready for a proposal:
     names come from the ERP, it is never approved, and what the drawing tool needs but the file does not hold is taken from our own reading (own = pdDesign of the same job). */
-function pdFromFile(file, own, info) {
+function pdFromFile(file, own, info, needs) {
   if (!file || file.schema !== 'rafco-design' || !(file.frames || []).length) throw new Error('design_data');
   const d = structuredClone(file), p = info.project || {}, fill = (to, from) => { if (to && from) for (const [k, v] of Object.entries(from)) if (to[k] === undefined && v !== undefined) to[k] = v; };
   for (const [k, v] of [['job_no', p.job_no], ['name', p.name], ['building', p.building], ['client', p.client]]) if (pdText(v)) d.project[k] = pdText(v);
@@ -730,6 +736,7 @@ function pdFromFile(file, own, info) {
     fill(d.bracing?.roof, { panel_x: own.bracing?.roof?.panel_x }); if (d.bracing?.roof?.type) d.bracing.roof.type = 'X';
     // a file with its bracket at another level is not used
     if ((d.cranes || []).some(c => own.cranes.length && c.seat_level != null && Math.abs(c.seat_level - own.cranes[0].seat_level) > 6)) throw new Error('design_data: crane level');
+    if (needs) { const lv = d.bracing?.wall?.tier_levels; if (!Array.isArray(lv) || !lv.every(z => Number.isFinite(z) && z > 0) || pdTierCount(lv, needs.heights) !== needs.crosses) throw new Error('design_data: wall bracing levels'); }
     if (d.bracing?.wall && own.bracing?.wall) fill(d.bracing.wall, { tier_levels: own.bracing.wall.tier_levels });
     pdAddIssues(d, own.issues);
     // purlins: the file is used as it is when it gives the lines it counts itself; otherwise our own positions, checked against the quantities
