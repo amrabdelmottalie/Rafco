@@ -62,9 +62,9 @@ async function spRow(row) {
   }; }
 
 // new sections of other parts (result.design.other_groups) cannot go back to RAFCO-Frame yet: the run on the final sections would leave them as they were
-{ const base = syParts; syParts = async function (root, ctx, j, row) {
+{ const base = syParts; syParts = async function (root, ctx, j, row, ...more) {
     if ((row.result?.design?.other_groups || []).some(g => stKey(g?.start) !== stKey(g?.final))) throw new Error(L('STAAD غيّر قطاعات في أجزاء غير الفريمات، والبرنامج لسه ما بيقدرش يرجّعها لـ RAFCO-Frame.', 'STAAD changed sections in parts other than the frames, and the program cannot send those back to RAFCO-Frame yet.'));
-    return base(root, ctx, j, row);
+    return base(root, ctx, j, row, ...more);
   }; }
 
 // ---------- a file with members that the station does not know ----------

@@ -244,7 +244,7 @@ function pdDesign(job, info) {
   const rods = pf ? sides.filter(n => !pf.walls.includes(n)) : sides;          // the side walls that have rods
   const blk = pdYes(f.block) ? pdMm(pdNum(f, 'block_h')) : null, gsp = pdMm(pdNum(f, 'girt_sp')), g0 = blk || gsp, hiEave = Math.max(roof(0), roof(W));
   const zGirt = (sec['Wall girt'] || '').split(' ')[0], hasGirt = /^[ZC]\d/i.test(zGirt) && !!qty('Side wall girts'), lines = hasGirt ? Math.max(0, Math.ceil((hiEave - 300 - g0) / gsp - 1e-9)) : 0;
-  const zPur = (sec['Roof purlin'] || '').split(' ')[0], nPur = parseInt((qty('Roof purlins') || {}).qty, 10), ev = /Z\S+/.exec(sec['Eave strut'] || ''), sag = qty('Sag rods');
+  const zPur = (sec['Roof purlin'] || '').split(' ')[0], nPur = parseInt((qty('Roof purlins') || {}).qty, 10), ev = /(?<!\d)Z\S+/.exec(sec['Eave strut'] || ''), sag = qty('Sag rods');
   // a client set does not say that purlins are missing, so nothing is drawn unless every line is certain
   const purlins = /^[ZC]\d/i.test(zPur) ? pdPurlins(zPur, pdMm(pdNum(f, 'purlin_sp')), pdRafterL(frames[0]), nPur) : null;
   if (!purlins) return { why: [{ ar: 'أماكن البيرلينات مش راكبة على عددها في التصميم', en: 'the purlin positions do not match their number in the design' }] };
@@ -289,6 +289,8 @@ function pdDesign(job, info) {
   const isNew2 = pdToolNew2(tool), step = gsp * pdNum(f, 'flange_brace_every'), held = step > 0 && !(blk && pdFrom(res.version, [1, 0, 11])) ? Array.from({ length: 40 }, (_, i) => (i + 1) * step).filter(z => z > (blk || 0) + 200 && z < eave - 500) : [];
   const heavy = !isNew2 ? { issues: pdHeavy(s, info.design) } : pdHeavy(s, info.design, { purlins: frames[0].rafters.flatMap(r => { const L = Math.hypot(r.end[0] - r.start[0], r.end[1] - r.start[1]); return pdToolLines(L, purlins).map(q => Math.round((r.start[0] + (r.end[0] - r.start[0]) * q / L) * 10) / 10); }),
     points: panelX.slice(1, -1), ridge: profile.length > 2 ? profile[1][0] : null, levels: Array.from({ length: lines }, (_, i) => g0 + i * gsp), tiers: held });
+  heavy.issues.push(...pdPipes(s, res, info.design));
+  if (/\dZ\d/i.test(sec['Eave strut'] || '')) heavy.issues.push({ ...pdIssue('PG-3', `the eave purlin of the design is a pair (${sec['Eave strut']}), which the sheets do not show`), severity: info.design ? 'blocking' : 'warning' });
   if (heavy.chosen) heavy.issues.push({ ...pdIssue(PD_CHOSEN, 'the heavier purlins on the roof strut lines are drawn at the purlin nearest to each roof bracing point: RAFCO-Frame does not say which purlin it is, so the engineer must confirm these lines'), severity: 'warning' });
   const first = [...(heavy.purlins?.length || heavy.girts?.length ? ['purlins or girts of another section'] : []), ...(caps.post ? ['post and beam end wall'] : []), ...(caps.cap ? ['interior column with a cap plate'] : []), ...(!info.design && kinds.some(k => Object.values(S.frames[k]).some(m => m.hot_rolled)) ? ['hot rolled members'] : [])]; if (first.length) heavy.issues.push(pdFirst(first.join(', '), 'warning'));
   if (heavy.purlins?.length) purlins.other_lines = heavy.purlins; if (heavy.girts?.length && secondary.girts) secondary.girts.other_lines = heavy.girts;
@@ -435,6 +437,7 @@ const pdFirst = (what, severity) => ({ ...pdIssue(PD_FIRST, `first drawings of t
 function pdOther(odd, at) {
   const o = { purlins: [], girts: [], left: [] }, near = (l, v) => l.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) - 1e-6 ? b : a), l[0]), n = q => parseInt(q.qty, 10), sort = l => [...new Set(l)].sort((a, b) => a - b);
   for (const q of odd) { const k = n(q), sec = { section: q.section };
+    if (/^\d[ZC]/i.test(q.section)) { o.left.push(q); continue; }      // a pair, 2Z200x60x20x3 (RAFCO-Frame 1.0.11.16): the drawing tool has no form for it yet, so it is named and holds the client copy
     if (/^purlins on roof strut lines/i.test(q.item) && k > 0 && at.purlins.length) {
       const x = sort(at.points.flatMap(v => (at.ridge != null && Math.abs(v - at.ridge) < 1 ? [near(at.purlins.filter(u => u < v), v), near(at.purlins.filter(u => u > v), v)] : [near(at.purlins, v)])));
       o.purlins.push({ ...sec, lines: k, at: x.length === k ? x : null, why: 'roof strut lines' }); if (x.length === k) o.chosen = true;
@@ -445,7 +448,7 @@ function pdOther(odd, at) {
   return o;
 }
 function pdHeavy(s, design, at) {
-  const all = (s.quantities || []).map(q => ({ item: pdText(q.item), section: pdText(q.section), qty: pdText(q.qty) })).filter(q => /purlin|girt/i.test(q.item) && /^[ZC]\d/i.test(q.section)), base = n => (all.find(q => q.item.startsWith(n)) || {}).section || null;
+  const all = (s.quantities || []).map(q => ({ item: pdText(q.item), section: pdText(q.section), qty: pdText(q.qty) })).filter(q => /purlin|girt/i.test(q.item) && /^\d?[ZC]\d/i.test(q.section)), base = n => (all.find(q => q.item.startsWith(n)) || {}).section || null;
   const pur = base('Roof purlins'), girt = base('Side wall girts'), pipes = (s.quantities || []).some(q => /^Separate (roof|eave) struts/.test(q.item));
   // attachments are drawn with their own sections, and the sheets name the eave purlin when there are no separate struts
   const odd = all.filter(q => !/^(canopy|parapet|fascia|lean-to)\b/i.test(q.item) && !(/^eave purlins/i.test(q.item) && !pipes) && q.section !== (/girt/i.test(q.item) ? girt : pur));
@@ -769,7 +772,17 @@ function pdFromFile(file, own, info, needs) {
     } else if (own.plans.some(p => !d.plans?.some(q => q.kind === p.kind && Math.abs(q.level - p.level) < 2)) || n('stairs') < own.stairs.length || n('columns') < own.columns.filter(c => !/-LP\d+$/.test(c.id)).length) throw new Error('design_data: mezzanine or canopy');
   }
   const pu = d.secondary?.purlins; if (!pu || (pu.last_from_end == null && !pu.positions)) throw new Error('design_data: purlin positions');
-  return info?.design ? d : pdMarks(d);
+  pdPairs(d, info?.design); return info?.design ? d : pdMarks(d);
+}
+/** a pipe beside a purlin or girt line (RAFCO-Frame 1.0.11.16, the only one that gives sections.secondary): its end connection is not designed, and the sheets have no place for one on a wall */
+function pdPipes(s, res, design) {
+  const a = res?.sections?.secondary ? (s.quantities || []).filter(q => /^Separate .*struts beside/i.test(q.item || '')) : [];
+  return a.length ? [{ ...pdIssue('PG-5', `separate pipes: their end connections are not designed, and the sheets may not show them: ${a.map(q => `${q.item} = ${q.section}, ${q.qty}`).join('; ')}`), severity: design ? 'blocking' : 'warning' }] : [];
+}
+/** RAFCO-Frame 1.0.11.16 writes two Z side by side as "2Z200x60x20x3" in its file. Until the drawing tool is confirmed to show them as two pieces, the sheets are held */
+function pdPairs(d, design) {
+  const a = ['purlins', 'girts'].flatMap(k => (d.secondary?.[k]?.other_lines || []).filter(o => /^\d[ZC]/i.test(pdText(o.section))).map(o => `${k} ${o.section}, ${o.lines} lines`));
+  if (a.length) pdAddIssues(d, [{ ...pdIssue('PG-4', `these lines are two sections side by side, and the sheets may show them as one: ${a.join('; ')}`), severity: design ? 'blocking' : 'warning' }]);
 }
 // A connection numbered C10 or above reads as the channel size C10 to the drawing tool, which then draws no client set at all. In a proposal such a mark is written C-10, everywhere it is named
 function pdMarks(d) {

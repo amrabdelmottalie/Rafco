@@ -6,7 +6,7 @@ let RF_NEW = false, RF_FV = '';
 const rfVer = v => { const p = String(v || '0').split(/[.\-+]/).slice(0, 3).map(x => parseInt(x, 10) || 0); while (p.length < 3) p.push(0); return p.reduce((a, x) => a * 1000 + x, 0); };   // 2.34: '1.0' = 1.0.0 (was 1000 < 0.9.x)
 const RF_MIN = rfVer('0.9.1');
 // fields of each extra building (the rest — loads, wind, seismic, limits — come from building 1)
-const RF_BKEYS = ['span', 'length', 'bays', 'eave', 'slope', 'roof_type', 'low_side', 'start', 'base', 'ewc', 'int_cols', 'braced_bays', 'purlin_sp', 'girt_sp', 'block', 'block_h', 'roof', 'wall'];
+const RF_BKEYS = ['span', 'length', 'bays', 'eave', 'slope', 'roof_type', 'low_side', 'start', 'base', 'ewc', 'int_cols', 'braced_bays', 'purlin_sp', 'girt_sp', 'purlin_depth', 'girt_depth', 'block', 'block_h', 'roof', 'wall'];
 const RF_META = new Set(['job', 'name', 'client', 'building', 'location', 'rev', 'base']);
 const RF_GEO = new Set(RF_BKEYS.concat(['job', 'name', 'client', 'building', 'location', 'rev']));
 const rfIsCrane = k => /^cr_/.test(k) || k === 'crane';
