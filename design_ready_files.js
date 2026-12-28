@@ -2,9 +2,9 @@
    The engineer ticks STAAD's files, the CAD drawings or the calculation note, and they join the job's files without a download and an upload.
    Each file says which check it is from and if it is approved; one that is not approved carries DRAFT in its name, so it stays marked wherever it is sent.
    A result that no longer belongs to the building (a newer check, changed data, sent back, not passed) is not offered, and the reason shows.
-   Nothing new in the database: st_jobs, draw_jobs, st_notes and project_files as they are. Loaded after the other design files and before nav.js, last around openJob. */
+   Nothing new in the database: st_jobs, draw_jobs, rf_jobs and project_files as they are. Loaded after the other design files and before nav.js, last around openJob. */
 'use strict';
-const DR_KIND = { st: 'st_jobs', draw: 'draw_jobs', note: 'st_notes' };
+const DR_KIND = { st: 'st_jobs', draw: 'draw_jobs', note: 'calc_note' };
 // STAAD's files, in the order they show. result.json is for the program only
 const DR_ST = [['final.std', L('الموديل النهائي', 'Final model')], ['corrected.std', L('الموديل اللي STAAD فحصه', 'The model that STAAD checked')], ['final.ANL', L('نتايج التحليل', 'Analysis output')], ['reactions.csv', L('ردود الأفعال على القواعد', 'Base reactions')], ['notes.md', L('ملاحظات الفحص', 'Notes of the check')]];
 const DR_MARK = ' - DRAFT', drSafe = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '_').trim();
@@ -43,7 +43,7 @@ async function drRead(job) {
   const [rows, has] = await Promise.all([get(S.sb.from('st_jobs').select('id,model_id,kind,status,decision,accepted,result,files,design,rf_job,rf_applied_job,finished_at').in('model_id', models.map(m => m.id)).neq('status', 'cancelled').order('id', { ascending: false })), jobFiles(job.id)]);
   const last = models.map(m => ({ m, row: rows.find(r => r.model_id === m.id) })).map(x => ({ ...x, st: drState(x.m, x.row) })), ids = last.filter(x => x.st.approved).map(x => x.row.id);
   const [draws, notes] = ids.length ? await Promise.all([soft(S.sb.from('draw_jobs').select('id,st_job,status,approves,result,finished_at').in('st_job', ids).eq('options->>kind', 'design').neq('status', 'cancelled').order('id', { ascending: false })),
-    soft(S.sb.from('st_notes').select('id,st_job,status,result,files,finished_at').in('st_job', ids).neq('status', 'cancelled').order('id', { ascending: false }))]) : [[], []];
+    soft(S.sb.from('rf_jobs').select('id,status,options,result,updated_at').in('options->staad_note->>source', ids.map(i => 'st_' + i)).neq('status', 'cancelled').order('id', { ascending: false }))]) : [[], []];
   const items = [], lines = [], add = (m, src, ref, name, path, label, approved, at) => { const n = drName(name, !approved); items.push({ key: `${src}|${ref}|${path}`, model: m.id, src, ref, path, name: n, label, approved, at, in: has.some(f => f.ref_table === DR_KIND[src] && String(f.ref_id) === String(ref) && f.name === n) }); };
   for (const { m, row, st } of last) {
     const say = t => lines.push({ model: m.id, text: t }), b = drSafe(m.building); if (st.why) say(st.why); if (!st.ok) continue;
@@ -58,7 +58,7 @@ async function drRead(job) {
       else for (const f of (d.result?.files || []).filter(x => ['pdf', 'zip'].includes(x.kind))) add(m, 'draw', d.id, f.name, f.path, f.kind === 'pdf' ? L('رسومات الكاد PDF', 'CAD drawings, PDF') : L('ملفات أوتوكاد (ZIP)', 'AutoCAD files (ZIP)'), !!set, d.finished_at);
     }
     if (notes instanceof Error) say(`${L('النوتة الحسابية ما اتقرتش', 'The calculation note could not be read')}: ${errText(notes)}`);
-    else { const n = notes.find(x => x.st_job === row.id); if (n?.status === 'done') for (const [f, path] of Object.entries(n.files || {})) if (/\.pdf$/i.test(f)) add(m, 'note', n.id, `${b} - STAAD ${row.id} - ${drSafe(f)}`, path, L('النوتة الحسابية', 'Calculation note'), n.result?.draft === false, n.finished_at); }
+    else { const n = notes.find(x => x.options?.staad_note?.source === snSource(row)), f = n?.status === 'done' && !snOld(n, row) && snPdfOf(n); if (f) add(m, 'note', n.id, `${b} - STAAD ${row.id} - ${drSafe(f.name)}`, f.path, L('النوتة الحسابية', 'Calculation note'), n.result?.summary?.ok !== false, n.updated_at); }
   }
   // files that were taken before, and are no longer what the building has
   const gone = has.filter(f => Object.values(DR_KIND).includes(f.ref_table) && !items.some(x => x.in && f.ref_table === DR_KIND[x.src] && String(f.ref_id) === String(x.ref) && f.name === x.name)).filter(f => !/ - (SUPERSEDED|WITHDRAWN)\./.test(f.name));
@@ -67,7 +67,7 @@ async function drRead(job) {
   return { models, items, lines, has, old: gone.filter(f => !(f.ref_table === DR_KIND.draw && okDraw.has(String(f.ref_id))) && !(f.ref_table === DR_KIND.note && notes instanceof Error)) };
 }
 
-const drBlob = async x => { if (x.src !== 'draw') return snGet(x.path); return (await getBlob(x.path)).blob; };
+const drBlob = async x => { if (x.src === 'st') return snGet(x.path); return (await getBlob(x.path)).blob; };
 /** puts the ticked files into the job. The state is read again first: a file that is out of date by now is not taken */
 async function drTake(job, keys) {
   const now = await drRead(job), pick = keys.map(k => now.items.find(x => x.key === k.key && x.name === k.name)); if (pick.some(x => !x)) throw new Error(L('حالة الملفات اتغيرت دلوقتي. راجع القايمة واختار تاني.', 'The files changed just now. Look at the list and pick again.'));
