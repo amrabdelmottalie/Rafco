@@ -72,7 +72,7 @@ function nbDraw(box, root, ctx, j, row, ap, all, st) {
   const run = (b, words) => (b ? { btn: b.textContent.trim(), press: () => b.click() } : { why: words || waitWhy });
   // the same request again, for what a newer station can do. A design that STAAD changed gets it with its last check; one with notes needs the notes again
   const resend = words => { const f = step('#sy-go', '#sy-re', '#sf-go', '#sf-re'); if (f) return { ...run(f), hint: L('بيتحسب مع فحص STAAD الأخير.', 'It comes with STAAD’s last check.') };
-    if (!(live && first && ctx.ed && free) || row.note_round || row.kind === 'verify') return { why: waitWhy };
+    if (!(live && first && ctx.ed && free) || (row.note_round && !row.note_round.fix) || row.kind === 'verify') return { why: waitWhy };
     return { btn: words, press: async b => { b.disabled = true; try { await stSend(ctx, j, row.kind, null); } catch (e) { fail(e); } await again(); } }; };
   const must = notes.filter(n => n.level === 'must'), order = [...must, ...notes.filter(n => n.level !== 'must')].map(n => ({ n, k: nbKind(n, r) }));
   const item = ({ n, k }) => {
