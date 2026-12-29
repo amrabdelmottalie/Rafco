@@ -242,8 +242,10 @@ async function svOpen(box, job, model, designEl) {
         if (x.row && go) rows.push(x.row); else if (x.hand) rows.push(svRow(model, null, `${SV_AI}${x.say} (${WHO[x.hand]})`, '', n.id)); any = any || go;
         if (go && x.rule && kind && on2(`${n.id}|${i}|r`)) { const r = { sheet_kind: kind, body: x.rule, change: x.change || null, note_id: n.id }, k = stKey([kind, r.change ? svCanon(r.change) : r.body]); if (!have.has(k)) { have.add(k); rules.push(r); } } });
       if (!any) rows.push(svRow(model, null, SV_AI + L('الطلب اتشال منك قبل الإرسال', 'You took the request off before sending'), '', n.id)); }
-    const { error } = await S.sb.from('design_notes').insert(rows); if (error) throw error; L1.forEach(n => V.R.delete(n.id)); await again(); paint();
+    const told = L1.flatMap(n => V.R.get(n.id).filter(x => x.hand === 'program').map(x => [n, x])); const { error } = await S.sb.from('design_notes').insert(rows); if (error) throw error; L1.forEach(n => V.R.delete(n.id)); await again(); paint();
     if (rules.length) { const { error: e2 } = await S.sb.from('drawing_rules').insert(rules); if (e2) fail(new Error(`${L('القاعدة الثابتة ما اتسجلتش', 'The standing rule was not recorded')}: ${errText(e2)}`)); V.rules = await svRules(); paint(); }
+    for (const [n, x] of told) await rptNote(n.id, x.say, x.rule);      // straight to the developer of the drawing program (station_reports.js)
+    if (told.length && $('#rpt-box')) rptDraw($('#rpt-box'), job, model).catch(e => console.warn(e));
     if (!rows.some(r => r.change)) return toast(L('اتسجلت. مفيش حاجة تتعدل بالرسم دلوقتي', 'Recorded. Nothing to draw again now'));
     await svOrder(root()); toast(L('اتبعتت للمحطة، والمسودة بتترسم', 'Sent to the station: the draft is being drawn')); await watch();
   }
