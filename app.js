@@ -202,9 +202,8 @@ async function start() {
       bar(info);
       try { if (window.Notification && Notification.permission !== 'denied') { const n = new Notification('RAFCO ERP — تحديث جديد v' + info.version, { body: (info.notes || 'اضغط لتشغيل التحديث').slice(0, 180), icon: 'logo.png' }); n.onclick = () => window.desktop.applyUpdate(); } } catch (e) {}
     });
-    setInterval(() => { if (!$('#upd-bar')) window.desktop.checkUpdate().catch(() => {}); }, 10 * 60 * 1000);
     window.desktop.onNeedsInstaller(info => toast(`يوجد إصدار جديد v${info.version} يحتاج تثبيت ملف Setup جديد — تواصل مع المدير`, true));
-    $('#chk-upd').onclick = async () => { toast('جاري البحث عن تحديث…'); const v = await window.desktop.checkUpdate(); if (!v) toast('البرنامج على آخر إصدار'); };
+    $('#chk-upd').onclick = async () => { toast('جاري البحث عن تحديث…'); const v = await (window.rafcoCheckUpdate || window.desktop.checkUpdate)(); if (!v) toast('البرنامج على آخر إصدار'); };
   }
   const cfg = await window.desktop.getConfig();
   if (!cfg.supabaseUrl || !cfg.supabaseKey) { showAuth(); return openSettings(true); }

@@ -173,7 +173,19 @@ if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_d
 (function () {
   if (!window.desktop || !window.desktop.checkUpdate || !window.desktop.applyUpdate) return;
   const cmpV = (a, b) => { const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
-  let shown = false;
+  let shown = false, ready = null, onReady = null;
+  // The installed program starts its own download 4 seconds after opening and every 30 minutes, and checkUpdate() starts
+  // another one into the same folder (no lock in the program). So while its download is due to be running, only wait for it.
+  const BG_EVERY = 30 * 60000, BG_WAIT = 8 * 60000;
+  function waitForBackground() {
+    const left = BG_WAIT - (performance.now() % BG_EVERY);
+    if (ready) return Promise.resolve(ready.version);
+    if (left <= 0) return Promise.resolve(null);
+    return new Promise(res => { const t = setTimeout(() => { onReady = null; res(null); }, left); onReady = v => { clearTimeout(t); onReady = null; res(v); }; });
+  }
+  // one check at a time, used by this screen and by the "تحديث" link
+  let flight = null;
+  window.rafcoCheckUpdate = () => flight || (flight = (async () => (await waitForBackground()) || window.desktop.checkUpdate())().finally(() => { flight = null; }));
   async function currentVer() { const v = String(await window.desktop.version() || ''); return /web/.test(v) ? null : v.trim(); }
   async function manifest() {
     const cfg = await window.desktop.getConfig(); if (!cfg?.supabaseUrl) return null;
@@ -207,7 +219,10 @@ if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_d
       const ti = setInterval(() => { const el = (Date.now() - t0) / 1000; $('#upd-el') && ($('#upd-el').textContent = Math.round(el) + ' ' + L('ث', 's'));
         pct = speed ? Math.min(95, (el * speed / Math.max(total, 1)) * 100) : Math.min(90, pct + (90 - pct) * 0.04);
         if ($('#upd-fill')) $('#upd-fill').style.width = pct.toFixed(0) + '%'; if ($('#upd-pct')) $('#upd-pct').textContent = pct.toFixed(0) + '%'; }, 500);
-      let v = null, err = null; try { v = await window.desktop.checkUpdate(); } catch (e) { err = e.message; }
+      if (!m.force) { st.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="upd-later">${L('كمّل شغلك — التحميل مكمل، وما تقفلش البرنامج', 'Keep working — the download continues, do not close the program')}</button>`);
+        $('#upd-later').onclick = () => { o.style.display = 'none'; }; }
+      let v = null, err = null; try { v = await window.rafcoCheckUpdate(); } catch (e) { err = e.message; }
+      o.style.display = '';
       clearInterval(ti);
       if (v) {
         $('#upd-fill').style.width = '100%'; $('#upd-pct').textContent = '100%';
@@ -228,11 +243,12 @@ if (typeof NOTICE_GO === 'object') Object.assign(NOTICE_GO, { payreq: 'acc_sup_d
       const m = await manifest(); if (!m || !m.version || cmpV(m.version, cur) <= 0) return;
       const sv = window.desktop.shellVersion ? await window.desktop.shellVersion() : null;
       if (m.minShell && sv && cmpV(sv, m.minShell) < 0) return;   // needs a new installer — the old message handles it
+      const o = $('#upd-screen'); if (o) o.style.display = '';
       shown = true; overlay(m);
     } catch (e) { console.warn('update poll', e); }
   }
   // the program's own background download finished → same screen (it goes fast because the files are already there)
-  window.desktop.onUpdateReady && window.desktop.onUpdateReady(() => { if (!shown) poll(); });
+  window.desktop.onUpdateReady && window.desktop.onUpdateReady(info => { ready = info || {}; if (onReady) onReady(ready.version); else if (!shown) poll(); });
   setTimeout(poll, 6000);
   setInterval(poll, 5 * 60 * 1000);
 })();
