@@ -4,8 +4,8 @@
    FW_RULES reads which card is standing there and offers its buttons in the window. A card that is gone closes its window. "Later" leaves the card as it was and a line that opens the window again.
    By itself, once for the same data and the same versions, and never on an approved building, a design that is more than a day old, or a reader's screen:
    looking for a spacing that keeps the confirmed depth, a design that made no STAAD model or lost its final one, a run that STAAD could not analyse when a program was updated since, a STAAD design that stopped with an error.
-   Whole program: a reading that fails because the connection dropped is tried again, and an expired sign-in is renewed and the request goes once more. Saving is never repeated by itself, because it may have arrived.
-   No SQL. Loaded last, before boot.js: it wraps createClient. */
+   Design only (Amro, 29 Dec 2026): Design, STAAD and the design drawings. Every other screen stays as it was.
+   No SQL. Loaded last, before boot.js. */
 'use strict';
 const FW = { on: true, win: null, later: new Set(), touched: new Set(), busy: false, n: 0 };
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -17,17 +17,17 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 </style>`);
 
 /** the window. opts: [{ t: what to choose, d: what happens, run }], best = index of the recommended one. Resolves to the index, or -1 for "later" */
-function fwAsk({ q, why = '', opts, best = 0, title, later }) {
+function fwAsk({ q, why = '', opts, best = 0 }) {
   return new Promise(res => {
     let got = false; const end = i => { if (!got) { got = true; res(i); } };
-    const m = modal({ title: title || `🧩 ${L('اختار الحل', 'Choose the solution')}`, onClose: () => end(-1),
+    const m = modal({ title: `🧩 ${L('اختار الحل', 'Choose the solution')}`, onClose: () => end(-1),
       body: `<div class="fw-q">${esc(q)}</div>${why ? `<div class="fw-w muted" style="white-space:pre-line">${esc(why)}</div>` : ''}
         ${opts.map((o, i) => `<button type="button" class="fw-o ${i === best ? 'best' : ''}" data-fw="${i}"><span class="fw-n">${i + 1}</span><span><span class="fw-t">${esc(o.t)}</span>${i === best ? `<span class="fw-b">${L('الأنسب', 'Recommended')}</span>` : ''}<br><span class="muted">${esc(o.d || '')}</span></span></button>`).join('')}`,
-      foot: later === false ? '' : `<button class="btn ghost" data-fw-later>${L('بعدين', 'Later')}</button>` });
+      foot: `<button class="btn ghost" data-fw-later>${L('بعدين', 'Later')}</button>` });
     m.el.classList.add('fw'); const b = $('.modal-b', m.el); b.tabIndex = -1; b.focus();                          // not on a choice: an Enter that was meant for the form must not choose
     m.el.setAttribute('role', 'dialog'); m.el.setAttribute('aria-modal', 'true');
-    $$('[data-fw]', m.el).forEach(x => { x.onclick = () => { end(Number(x.dataset.fw)); m.el.remove(); }; }); const l = $('[data-fw-later]', m.el); if (l) l.onclick = m.close;
-    if (later !== false) FW.win = { close: m.close, el: m.el };
+    $$('[data-fw]', m.el).forEach(x => { x.onclick = () => { end(Number(x.dataset.fw)); m.el.remove(); }; }); $('[data-fw-later]', m.el).onclick = m.close;
+    FW.win = { close: m.close, el: m.el };
   });
 }
 
@@ -130,35 +130,3 @@ function fwOpen(rule, key, root, ctx, row) {
 for (const t of ['input', 'change', 'click']) document.addEventListener(t, e => { const r = e.isTrusted && e.target.closest?.('.rf'); if (r?._ctx?.design) { FW.touched.add(fwId(r._ctx)); if (t !== 'click') FW.typed = Date.now(); } }, true);
 const fwTick = async () => { if (!FW.on || FW.busy) return; FW.busy = true; try { await fwScan(); } catch (e) { console.warn('solution window', e); } finally { FW.busy = false; } };
 setInterval(fwTick, 1200);
-
-// ---------- the whole program ----------
-// two people on the same quotation or estimate
-editGuard = async function (table, id, loadedAt) {
-  if (!id || !loadedAt) return true;
-  try { const { data } = await S.sb.from(table).select('updated_at').eq('id', id).maybeSingle();
-    if (data?.updated_at && new Date(data.updated_at) - new Date(loadedAt) > 1500) { const at = new Date(data.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-      return (await fwAsk({ later: false, q: L(`حد تاني حفظ تعديل على ده الساعة ${at} بعد ما انت فتحته. نعمل إيه؟`, `Someone else saved a change to this at ${at}, after you opened it. What do we do?`),
-        opts: [{ t: L('ما تحفظش، وسيب تعديله', 'Do not save, keep their change'), d: L('اللي كتبته يفضل قدامك على الشاشة. اقفل وافتح تاني تشوف تعديله.', 'What you wrote stays on the screen. Close and open again to see their change.') }, { t: L('احفظ تعديلي فوقه', 'Save mine over it'), d: L('تعديله هيضيع.', 'Their change is lost.') }] })) === 1; }
-  } catch (e) { /* no check possible: save as before */ }
-  return true;
-};
-let FW_CLIENT = null, FW_SIGN = false;
-const FW_OLD = /JWT expired|PGRST30[13]|token (is|has) expired|invalid JWT/i, fwWait = ms => new Promise(r => setTimeout(r, ms));
-async function fwFetch(url, init = {}) {
-  const u = String(url?.url || url), read = /^(GET|HEAD)$/i.test(init.method || url?.method || 'GET'), auth = u.includes('/auth/v1/');
-  let r; for (let i = 0; ; i++) {
-    try { r = await fetch(url, init); if (!read || auth || i >= 2 || ![502, 503, 504].includes(r.status)) break; } catch (e) { if (!read || auth || i >= 2 || init.signal?.aborted || navigator.onLine === false) throw e; }
-    await fwWait(700 * (i + 1) ** 2); if (init.signal?.aborted) return fetch(url, init); }
-  if (r.status !== 401 || auth || !FW_CLIENT || !FW_OLD.test(await r.clone().text().catch(() => ''))) return r;
-  // refused at the door, so nothing was done: renew the sign-in and send it once more
-  const { data, error } = await FW_CLIENT.auth.refreshSession().catch(error => ({ error })), t = data?.session?.access_token;
-  if (!t) { if (error && !/fetch|network|timeout/i.test(error.message || '')) fwSignIn(); return r; }
-  const h = new Headers(init.headers || {}); h.set('Authorization', `Bearer ${t}`); return fetch(url, { ...init, headers: h });
-}
-async function fwSignIn() {
-  if (FW_SIGN || !S.user) return; FW_SIGN = true;
-  const i = await fwAsk({ later: false, q: L('الدخول بتاعك انتهى، والبرنامج ما قدرش يجدده لوحده. نعمل إيه؟', 'Your sign-in ended, and the program could not renew it by itself. What do we do?'),
-    opts: [{ t: L('ادخل تاني دلوقتي', 'Sign in again now'), d: L('البرنامج يفتح من جديد على شاشة الدخول. اللي ما اتحفظش بيضيع.', 'The program opens again at the sign-in page. What is not saved is lost.') }, { t: L('استنى أنسخ اللي كتبته', 'Wait, I will copy what I wrote'), d: L('الشاشة تفضل زي ما هي، بس مفيش حاجة هتتحفظ غير لما تدخل تاني.', 'The screen stays, but nothing is saved until you sign in again.') }] });
-  if (i === 0) return location.reload(); setTimeout(() => { FW_SIGN = false; }, 120000);
-}
-if (window.supabase?.createClient) { const cc = supabase.createClient.bind(supabase); supabase.createClient = (u, k, o = {}) => (FW_CLIENT = cc(u, k, { ...o, global: { ...(o.global || {}), fetch: fwFetch } })); }
