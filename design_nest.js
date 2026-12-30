@@ -36,9 +36,9 @@ function dnParts(data, mult = 1) {
     };
     const builtUp = (what, s, len, n, d0, d1, tw, from, cut = 0, cutF = 0) => {
       const o = s.outer_flange || {}, i = s.inner_flange || {};
-      plate(what, 'FL', o.t, o.b, len, n, from, null, built); plate(what, 'FL', i.t, i.b, len - cutF, n, cutF ? 'calc' : from, null, built);
+      plate(what, 'FL', o.t, o.b, len, n, from, null, built); if (!cutF || len - cutF > 50) plate(what, 'FL', i.t, i.b, len - cutF, n, cutF ? 'calc' : from, null, built);   // none left, or a few mm: the knee's plate covers it
       const h0 = d0 - dnN(o.t) - dnN(i.t), h1 = d1 - dnN(o.t) - dnN(i.t), L1 = len - cut;
-      if (L1 > 1) web(what, tw, h0, h0 + (h1 - h0) * L1 / len, L1, n, cut ? 'calc' : from);
+      if (L1 > (cut ? 50 : 1)) web(what, tw, h0, h0 + (h1 - h0) * L1 / len, L1, n, cut ? 'calc' : from);
     };
     const frames = d.frames || [], F = new Map(frames.map(f => [f.id, f])), grids = f => (f?.grids || []).length, allFrames = frames.reduce((a, f) => a + grids(f), 0);
     const bases = new Map((d.bases || []).map(b => [b.id, b]));
