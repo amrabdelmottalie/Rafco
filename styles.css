@@ -1004,3 +1004,21 @@ tr.att-abs td{opacity:.6}
 .tk-tab th, .tk-tab td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: start; }
 .tk-tab th { color: var(--muted); font-size: 12px; }
 .tk-tab .num { text-align: start; }
+.tk-q { list-style: none; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fff; }
+.tk-ans { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.tk-ans textarea { flex: 1 1 100%; min-width: 0; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; unicode-bidi: plaintext; text-align: start; }
+.tk-q .tk-ans > .btn:not(.sm) { min-height: 44px; }
+.tk-rec { font-size: 11px; font-weight: 600; opacity: .9; margin-inline-start: 6px; }
+.tk-scope { flex: 1 1 100%; display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-scope .chip { display: inline-flex; gap: 6px; align-items: center; margin: 0; font-weight: 400; }
+.tk-scope .chip:has(input:checked) { border-color: var(--navy2); background: #eef1fa; }
+.tk-scope input { width: auto; min-width: 0; margin: 0; }
+.tk-pics { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.tk-pics figure { margin: 0; max-width: 100%; }
+.tk-pics button { padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #f4f6f9; cursor: zoom-in; overflow: hidden; display: block; max-width: 100%; }
+.tk-pics img { display: block; height: 230px; min-width: 120px; max-width: 100%; object-fit: contain; }
+.tk-pics figcaption { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.tq-list { list-style: none; margin: 6px 0 14px; padding: 0; }
+.tq-list h4 { margin: 12px 0 4px; }
+@media (max-width: 820px) { .tk-q .tk-ans > .btn:not(.sm) { flex: 1 1 100%; } .tk-pics img { height: auto; max-height: 300px; } }
+li:not(.tk-q) > .tk-pics img { height: 80px; min-width: 0; }
