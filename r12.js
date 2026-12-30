@@ -246,6 +246,7 @@ function driveFolderUrl(pcode, folder, job) {   // asked once per folder; an err
 }
 function folderViewer(el, rows, opt = {}) {
   el._fv = opt;
+  rows = rows.filter(r => !isJunk(r));
   let cwd = opt.start || '', drv = typeof opt.drive === 'string' ? opt.drive : null, drvWhy = '';
   const drvBtn = () => !opt.drive ? '' : drv ? `<a class="btn ghost sm" data-fv="drive" href="${esc(drv)}" target="_blank" rel="noopener">🔗 Google Drive</a>`
     : `<button class="btn ghost sm" data-fv="drive" disabled title="${esc(drvWhy || L('بيجيب لينك الفولدر…', 'Getting the folder link…'))}">🔗 Google Drive</button>`;

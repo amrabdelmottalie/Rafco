@@ -56,9 +56,14 @@ function uploadFailedBox(pcode, folder, bad, extra = { kind: 'client' }) {
 const fileRef = row => String(row.drive_id).startsWith('sb:') ? row.drive_id.slice(3) : 'gdrive:' + row.drive_id;
 const KIND_AR = { ifc: 'IFC Model', erection: L('رسومات التركيب', 'Erection drawings'), model: 'Tekla Model', drawings: 'Drawings', reports: 'Reports', assembly_list: 'Assembly List', part_list: 'Part List', bolt_list: 'Bolt List', submission: L('ملفات التسليم', 'Submission'),
   client_comments: L('ملاحظات العميل', 'Client comments'), approval: L('ملف الاعتماد', 'Approval'), invoice: L('فاتورة', 'Invoice'), dn: L('إشعار تسليم', 'Delivery note'), signed_dn: L('إشعار تسليم موقّع', 'Signed DN') };
+// Windows / AutoCAD files nobody wants to see (old uploads listed them; the server skips them now)
+const JUNK_FILE = /(^|[\\/])(desktop\.ini|thumbs\.db|\.ds_store|~\$[^\\/]*)$|\.dwl2?$/i;
+const isJunk = f => JUNK_FILE.test(f.name || '');
+// files the engine writes for itself ("ERP internal works" on the Drive): not for Projects Management
+const isInternal = f => /(^|\/)(view3d|view_(front|side|plan|specs)|quote_page3)\.png$|(^|\/)P\d{4}\b[^/]* - (FOUNDATION CALCULATION NOTE|CALCULATION NOTE|DESIGN DATA|NESTING PLAN|STAAD 2D FRAMES|STAAD 3D MODEL)\b[^/]* Rev ?\d+|(^|\/)ERP internal works\//i.test(f.name || '');
 function filesHtml(rows, key = 'pf') {
-  if (!rows.length) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
-  return `<ul class="flist">${rows.map((f, i) => `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span> <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
+  if (rows.every(isJunk)) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
+  return `<ul class="flist">${rows.map((f, i) => isJunk(f) ? '' : `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span> <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
 }
 function wireFiles(el, rows, key = 'pf') { $$(`[data-${key}]`, el).forEach(a => a.onclick = () => { const f = rows[Number(a.dataset[key])]; downloadPath(fileRef(f), f.name); });
   $$(`[data-${key}]`, el).forEach(a => { const f = rows[Number(a.dataset[key])]; if (f && !a.nextElementSibling?.classList.contains('drv-l')) a.insertAdjacentHTML('afterend', drvA(fileRef(f))); }); }

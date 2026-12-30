@@ -299,8 +299,12 @@ function pmJobs(el, p, stage, jobs, after) {
       ${pm && j.status === 'approved' && j.client_code === 'B' ? `<button class="btn green sm" data-jc="${i}:A">${L('وصل Code A', 'Code A received')}</button>` : ''}</td></tr>
     ${j.client_comments || j.review_comments ? `<tr><td></td><td></td>${stage === 'detailing' ? '<td></td>' : ''}<td colspan="6" class="muted" style="font-size:12px">${j.client_comments ? '💬 ' + L('العميل', 'Client') + ': ' + esc(j.client_comments) : ''} ${j.review_comments ? ' — ' + L('المراجعة', 'Review') + ': ' + esc(j.review_comments) : ''}</td></tr>` : ''}`).join('')}</tbody></table></div>`
     : `<div class="empty">${L('لسه مفيش شغل — ابدأ المرحلة عشان توصل لرئيس القسم', 'Nothing yet — start the stage so it reaches the department head')}</div>`;
-  $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = await jobFiles(j.id);
-    const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: filesHtml(fs) }); wireFiles(m.el, fs); });
+  $$('[data-jf]', el).forEach(b => b.onclick = async () => { const j = jobs[Number(b.dataset.jf)]; const fs = (await jobFiles(j.id)).filter(f => !isJunk(f) && !isInternal(f));
+    // the job's files as folders: "Download all" in one ZIP, and the job's own folder on the Drive
+    const m = modal({ title: `${p.project_no} — ${L(STAGES[stage].ar, STAGES[stage].en)} Rev${revS(j.rev)}`, body: '<div id="pm-fv"></div>' });
+    const box = $('#pm-fv', m.el); if (!fs.length) { box.innerHTML = filesHtml(fs); return; }
+    const onDrive = fs.some(f => !String(f.drive_id).startsWith('sb:'));
+    folderViewer(box, fs.map(f => ({ ...f })), { title: L('الملفات', 'Files'), zip: `${p.project_no}_${stage}_Rev${revS(j.rev)}`, drive: onDrive ? () => driveFolderUrl(p.project_no, stage, j.id) : null }); });
   $$('[data-js]', el).forEach(b => b.onclick = () => pmSendPackage(p, stage, jobs[Number(b.dataset.js)], after));
   $$('[data-je]', el).forEach(b => b.onclick = () => pmErecOk(p, jobs[Number(b.dataset.je)], after));
   $$('[data-jc]', el).forEach(b => b.onclick = () => { const [i, c] = b.dataset.jc.split(':'); clientCode(p, stage, jobs[Number(i)], c, after); });
