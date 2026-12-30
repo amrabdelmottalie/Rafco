@@ -21,7 +21,7 @@ async function deptLimitsCard(el, stage) {
   $$('[data-al]', el).forEach(b => b.onclick = () => allocHours(rows[Number(b.dataset.al)], stage, () => deptLimitsCard(el, stage)));
 }
 async function allocHours(r, stage, after) {
-  await loadRates(); const us = (S._users || await fetchAll(() => S.sb.from('v_users').select('*')).catch(() => [])).filter(u => u.active !== false && ['engineer', 'engineering', 'dept_head', 'admin'].includes(u.role) && (!u.dept || u.dept === stage));
+  await loadRates(); const us = (S._users || await fetchAll(() => S.sb.from('v_users').select('*')).catch(() => [])).filter(u => u.active !== false && ['engineer', 'engineering', 'dept_head', 'admin'].includes(u.role) && canTake(u, stage));
   const A = Object.fromEntries(r.alloc.map(a => [a.user_id, nz(a.hours)]));
   const m = modal({ wide: true, title: `${L('توزيع الساعات', 'Distribute hours')} — ${r.c} ${r.name} — ${stName(stage)}`, body: `
     <div class="kpis"><div class="kpi"><div class="v num">${fmt(r.limitH)}</div><div class="l">${L('ساعات المشروع (من الجدول الزمني)', 'Project hours (schedule)')}</div></div><div class="kpi"><div class="v num">${r.money ? money(r.money) : '—'}</div><div class="l">${L('بادجت القسم SAR', 'Department budget SAR')}</div></div></div>

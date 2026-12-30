@@ -126,9 +126,11 @@ PAGES.pmprojects.r = () => pagePmProjects();
 // ======================================================================
 //  Engineering: design & detailing work (notes 7, 8, 10, 11)
 // ======================================================================
+// the head of Estimation also heads Design and Detailing (see isHead), so they can be given that work
+const canTake = (u, stage) => !u.dept || u.dept === stage || u.role === 'admin' || (u.role === 'dept_head' && u.dept === 'estimation' && ['design', 'detailing'].includes(stage));
 function assignJob(j, stage) {
   if (!isHead(stage)) return openJob(j, stage);
-  const us = (S._users || []).filter(u => u.active !== false && (['engineer', 'engineering', 'dept_head', 'admin'].includes(u.role)) && (!u.dept || u.dept === stage || u.role === 'admin'));
+  const us = (S._users || []).filter(u => u.active !== false && (['engineer', 'engineering', 'dept_head', 'admin'].includes(u.role)) && canTake(u, stage));
   const m = modal({ title: `${L('توزيع', 'Assign')} — ${j.project_no} ${L(STAGES[stage].ar, STAGES[stage].en)} P${j.phase || 1} Rev${revS(j.rev)}`, body: `<div class="form-grid">
       <div class="field span2"><label>${L('المهندس', 'Engineer')}</label><select id="aj-u">${us.map(u => `<option value="${u.id}" ${u.id === j.assignee ? 'selected' : ''}>${esc(u.full_name || u.id)} — ${esc(ROLE_AR[u.role] || u.role)}</option>`).join('')}</select></div>
       <div class="field"><label>${L('الوقت المتوقع (ساعات شغل)', 'Estimated time (work hours)')}</label><input id="aj-h" type="number" min="0" step="0.5" value="${esc(j.est_hours || '')}"></div>
