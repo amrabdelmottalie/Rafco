@@ -979,3 +979,28 @@ tr.att-abs td{opacity:.6}
 .sp-it{position:relative;width:130px;display:flex;flex-direction:column;gap:2px;font-size:12px}
 .sp-it img{width:130px;height:98px;object-fit:cover;border-radius:6px;border:1px solid #d6dbe4;cursor:zoom-in;background:#f2f4f8}
 .sp-x{position:absolute;top:4px;inset-inline-end:4px;width:32px;height:32px;border:0;border-radius:50%;background:#0009;color:#fff;font-size:15px;cursor:pointer}
+
+/* ---------- the detailing station (tekla_station.js) ---------- */
+.tk-steps { display: flex; list-style: none; margin: 10px 0 12px; padding: 0; overflow-x: auto; }
+.tk-steps li { flex: 1; min-width: 74px; text-align: center; position: relative; font-size: 12px; color: var(--muted); }
+.tk-steps i { display: flex; margin: 0 auto 5px; width: 28px; height: 28px; border-radius: 50%; background: #e9ecf3; align-items: center; justify-content: center; font-style: normal; font-weight: 700; position: relative; z-index: 1; }
+.tk-steps li::before { content: ""; position: absolute; top: 13px; inset-inline-end: 50%; width: 100%; height: 3px; background: var(--line); }
+.tk-steps li:first-child::before { display: none; }
+.tk-steps li.ok i, .tk-steps li.ok::before, .tk-steps li.on::before { background: var(--green); }
+.tk-steps li.ok i { color: #fff; }
+.tk-steps li.on { color: var(--navy); font-weight: 700; }
+.tk-steps li.on i { background: var(--navy2); color: #fff; box-shadow: 0 0 0 4px #d8def0; }
+.tk-steps li.off { opacity: .4; }
+.tk-opts { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+.tk-opts .tk-opt { flex: 1 1 260px; display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; font-size: 13.5px; color: var(--text); margin: 0; }
+.tk-opts .tk-opt:has(input:checked) { border-color: var(--navy2); background: #eef1fa; }
+.tk-opts input { width: auto; min-width: 0; flex: none; margin: 3px 0 0; }
+.tk-opts .tk-opt span span { display: block; font-weight: 400; font-size: 12.5px; }
+.tk-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 8px 0; }
+.tk-kpi { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.tk-kpi b { display: block; font-size: 18px; color: var(--navy); }
+.tk-pack { margin: 10px 0; }
+.tk-tab { width: 100%; border-collapse: collapse; margin: 6px 0 10px; }
+.tk-tab th, .tk-tab td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: start; }
+.tk-tab th { color: var(--muted); font-size: 12px; }
+.tk-tab .num { text-align: start; }
