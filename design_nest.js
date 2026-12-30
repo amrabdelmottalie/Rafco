@@ -1,15 +1,12 @@
 /* RAFCO ERP — nesting straight from the design (Amro, 30 Dec 2026: "add it from Design, for everything: connections, stiffeners, all of it").
-   The parts come from RAFCO-Frame's drawing data file of the design (design_data). They are written as one DXF per plate and a part list,
+   The parts come from the data that the design drawings are drawn from (the last drawing job of the approved design, else RAFCO-Frame's
+   drawing data file). Nothing is typed (Amro, 30 Dec 2026): a plate that the drawings give no size for is listed, not entered by hand.
+   Plates that the drawings work out from other sizes (stiffeners, backing strips, knee web) follow the drawing tool's rules. They are written as one DXF per plate and a part list,
    and handed to the nesting of Engineering as if they had been uploaded, so remnants, stock, splicing rules, PDF and purchase request work as there.
-   Each part says where its size comes from: 'model' (in the file), 'calc' (worked out from sizes in the file), 'guess' (a count or cut that the file
-   does not give). A part with no size in the file is never invented: the engineer types it, or it is listed as not included.
+   Each part says where its size comes from: 'model' (written in the data), 'calc' (worked out as the drawings draw it), 'guess' (a count or cut
+   that the data does not give). A part with no size is never invented.
    Preliminary: for quantity and early buying, not for cutting. No SQL. Loaded after design_show.js. */
 'use strict';
-const DN_STD = [   // small parts that RAFCO-Frame gives no size for. qty = which count of the building it is filled with
-  ['cap', 'بليت راس العمود (Cap plate)', 'Column cap plate', 'knees'], ['back', 'بليت خلف فلانشة العمود', 'Backing plate behind the column flange', 'backs'],
-  ['washer', 'وردة الأنكر (Washer plate)', 'Anchor washer plate', 'anchors'], ['pcleat', 'كليت المدادة', 'Purlin cleat', 'pcleats'], ['gcleat', 'كليت الجيرت', 'Girt cleat', 'gcleats'],
-  ['gusset', 'جاسيت التربيط (الرود)', 'Bracing rod gusset', 'rodEnds'], ['clip', 'كليت الـ Flange brace', 'Flange brace clip', 'braces'], ['ewhead', 'بليت راس عمود الحائط النهائي', 'End wall column head plate', 'ewcs'],
-  ['other1', 'قطعة تانية 1', 'Other part 1', ''], ['other2', 'قطعة تانية 2', 'Other part 2', ''], ['other3', 'قطعة تانية 3', 'Other part 3', '']];
 const dnN = v => (Number.isFinite(Number(v)) ? Number(v) : 0), dnR = v => Math.round(v * 10) / 10;
 const dnBarKgm = p => { let m = p.match(/^ROD(\d+(?:\.\d+)?)$/); if (m) return Math.PI * m[1] * m[1] / 4 * 7.85e-3; m = p.match(/^L(\d+)X(\d+)(?:X(\d+))?$/);
   if (m) { const a = +m[1], b = m[3] ? +m[2] : +m[1], t = m[3] ? +m[3] : +m[2]; return (a + b - t) * t * 7.85e-3; }
@@ -17,7 +14,7 @@ const dnBarKgm = p => { let m = p.match(/^ROD(\d+(?:\.\d+)?)$/); if (m) return M
 
 /** every part of the design: { plates, bars, out (not in the nesting, and why), counts (for the small parts) }. data = the drawing data files; mult = identical buildings */
 function dnParts(data, mult = 1) {
-  const P = new Map(), B = new Map(), out = [], C = { knees: 0, backs: 0, backT: 0, anchors: 0, pcleats: 0, gcleats: 0, rodEnds: 0, braces: 0, ewcs: 0 };
+  const P = new Map(), B = new Map(), out = [], C = { knees: 0 };
   const skip = (what, why, kg) => { if (!out.some(o => o.what === what && o.why === why)) out.push({ what, why, kg: kg ? kg * mult : 0 }); };
   for (const d of data || []) {
     const G = d.materials || {}, built = G.built_up || 'A572 Gr.50', plateG = G.plates || built, hot = G.hot_rolled || 'A36', rodG = G.rods || hot;
@@ -37,54 +34,83 @@ function dnParts(data, mult = 1) {
       const a = dnR(Math.max(h0, h1)), b = dnR(Math.min(h0, h1)); len = dnR(len); if (!(a > 0 && b > 0)) return skip(what, 'size');
       plate(what, 'WEB', t, a, len, qty, from, a - b > 0.5 ? [[0, 0], [a, 0], [b, len], [0, len]] : null, built);
     };
-    const builtUp = (what, s, len, n, d0, d1, tw, from, cut = 0) => {
+    const builtUp = (what, s, len, n, d0, d1, tw, from, cut = 0, cutF = 0) => {
       const o = s.outer_flange || {}, i = s.inner_flange || {};
-      plate(what, 'FL', o.t, o.b, len, n, from, null, built); plate(what, 'FL', i.t, i.b, len, n, from, null, built);
+      plate(what, 'FL', o.t, o.b, len, n, from, null, built); plate(what, 'FL', i.t, i.b, len - cutF, n, cutF ? 'calc' : from, null, built);
       const h0 = d0 - dnN(o.t) - dnN(i.t), h1 = d1 - dnN(o.t) - dnN(i.t), L1 = len - cut;
       if (L1 > 1) web(what, tw, h0, h0 + (h1 - h0) * L1 / len, L1, n, cut ? 'calc' : from);
     };
     const frames = d.frames || [], F = new Map(frames.map(f => [f.id, f])), grids = f => (f?.grids || []).length, allFrames = frames.reduce((a, f) => a + grids(f), 0);
     const bases = new Map((d.bases || []).map(b => [b.id, b]));
-    const baseOf = (id, what, n) => { const b = bases.get(id); if (!b?.plate) return skip(`${what}: base`, 'size'); plate(`${b.id} base`, 'BP', b.plate.t, b.plate.b, b.plate.n, n, 'model', null, b.plate.grade || plateG); C.anchors += dnN(b.anchors?.n) * n * mult; };
-    // the knee panel replaces the top of the column web with a thicker plate of the height of the rafter
-    const panel = new Map();   // frame|column → height
-    for (const c of d.connections || []) if (c.type === 'knee' && dnN(c.web_panel_t) > dnN(c.drawn_for?.column?.tw)) for (const l of c.locations || []) {
-      const r = (F.get(l.frame)?.rafters || []).find(x => x.id === l.member); if (r && dnN(c.drawn_for?.beam?.d)) panel.set(`${l.frame}|${r.column}`, dnN(c.drawn_for.beam.d)); }
+    const baseOf = (id, what, n) => { const b = bases.get(id); if (!b?.plate) return skip(`${what}: base`, 'size'); plate(`${b.id} base`, 'BP', b.plate.t, b.plate.b, b.plate.n, n, 'model', null, b.plate.grade || plateG); const w = b.anchors?.bottom?.washer; if (w) plate(`${b.id} washer`, 'WP', w.t, w.side, w.side, dnN(b.anchors.n) * n, 'model'); else C.noWasher = true; };
+    /* the knee, as the drawing tool draws it: column top above the rafter's underside, the flange joint and, 200 below it, the web joint */
+    const knee = c => { const beam = c.drawn_for?.beam || {}, col = c.drawn_for?.column || {}, ep = c.end_plate || {}, cap = c.column_cap;
+      const top = dnN(beam.d) + (cap ? Math.max(0, dnN(ep.beyond_top)) : c.column_top_above_beam == null ? 150 : dnN(c.column_top_above_beam));
+      const flange = c.flange_replacement_h ? top - dnN(c.flange_replacement_h) : -dnN(ep.beyond_bottom) - 40, webJoint = flange - 200;
+      const repl = dnN(c.flange_replacement_t), back = repl ? 0 : dnN(c.backing_plate_t), inner = repl || dnN(col.tf), panel = dnN(c.web_panel_t) > dnN(col.tw);
+      return { beam, col, cap, top, repl, back, inner, panel, webH: panel ? top - webJoint - (cap ? dnN(cap.t) : 0) : 0, webW: dnN(col.d) - dnN(col.tf) - inner - back, flangeL: repl ? top - flange : 0 }; };
+    const cuts = new Map();   // frame|column → what the knee takes from the column's own plates
+    for (const c of d.connections || []) if (c.type === 'knee') for (const l of c.locations || []) {
+      const r = (F.get(l.frame)?.rafters || []).find(x => x.id === l.member), k = knee(c); if (r) cuts.set(`${l.frame}|${r.column}`, { web: k.webH, flange: k.flangeL }); }
     for (const f of frames) {
       const n = grids(f); if (!n) continue;
       for (const [kind, list] of [['col', f.columns || []], ['raf', f.rafters || []]]) for (const m of list) {
-        const segs = m.segments || []; let cut = kind === 'col' ? panel.get(`${f.id}|${m.id}`) || 0 : 0;
+        const segs = m.segments || [], taken = kind === 'col' && cuts.get(`${f.id}|${m.id}`); let cut = taken ? taken.web : 0, cutF = taken ? taken.flange : 0;
         for (let k = segs.length - 1; k >= 0; k--) {        // from the top, so that the panel is taken off the upper pieces
           const s = segs[k], len = dnN(s.to_mm) - dnN(s.from_mm), what = `${f.id} ${m.id}`;
           if (!(s.outer_flange && s.inner_flange && dnN(s.web_t) && len > 0)) { skip(`${what}: ${s.section || s.profile || 'hot rolled / other'}`, 'section'); continue; }
-          const here = Math.min(cut, len); cut -= here;
-          builtUp(what, s, len, n, dnN(s.depth_start), dnN(s.depth_end), s.web_t, 'model', here);
+          const here = Math.min(cut, len), hereF = Math.min(cutF, len); cut -= here; cutF -= hereF;
+          builtUp(what, s, len, n, dnN(s.depth_start), dnN(s.depth_end), s.web_t, 'model', here, hereF);
         }
         if (kind === 'col') baseOf(m.base, `${f.id} ${m.id}`, n);
       }
       for (const e of f.end_wall_columns || []) {
         const sc = e.section || {}, w = sc.web || [], what = `${e.id}`, prof = d.geometry?.roof_profile || [], x = dnN(e.x);
         let h = 0; for (let k = 1; k < prof.length; k++) if (x >= prof[k - 1][0] - 1 && x <= prof[k][0] + 1) { h = prof[k - 1][1] + (prof[k][1] - prof[k - 1][1]) * (x - prof[k - 1][0]) / (prof[k][0] - prof[k - 1][0] || 1); break; }
-        C.ewcs += n * mult;
         if (sc.outer_flange && w.length >= 2 && h > 0) builtUp(what, sc, h, n, dnN(w[0]), dnN(w.length > 2 ? w[1] : w[0]), w[w.length - 1], 'calc'); else skip(what, 'size');
         baseOf(e.base, what, n);
       }
     }
     for (const c of d.connections || []) {
-      const what = `${c.id} ${c.type || ''}`.trim(), ep = c.end_plate, per = c.type === 'splice' ? 2 : 1;
-      const n = (c.locations || []).reduce((a, l) => a + grids(F.get(l.frame)), 0);
-      if (!ep || !n) { skip(`${c.id} - ${c.title || c.type || ''}`, 'connection'); continue; }
-      plate(what, 'EP', ep.t, ep.b, ep.h, n * per, 'model', null, ep.grade || plateG);
+      const what = `${c.id} ${c.type || ''}`.trim(), locs = c.locations || [], title = `${c.id} - ${c.title || c.type || ''}`;
+      // a place on a frame counts once for each grid of that frame; a place in a floor plan counts once
+      const n = locs.reduce((a, l) => a + (F.has(l.frame) ? grids(F.get(l.frame)) : 1), 0); if (!n) { skip(title, 'connection'); continue; }
+      const P1 = (group, p, len, qty, from = 'model', label = what) => plate(label, group, p.t, p.b, len, qty, from, null, p.grade || plateG);
+      let any = false; const has = p => { if (p) any = true; return p; };
+      const ep = c.end_plate, per = c.type === 'splice' ? 2 : 1;
+      if (has(ep)) P1('EP', ep, ep.h, n * per);
+      if (has(c.other_side?.end_plate)) P1('EP', c.other_side.end_plate, c.other_side.end_plate.h, n);
       const r = c.rib; if (r && dnN(r.h) && dnN(r.l) && dnN(r.t)) plate(what, 'RIB', r.t, r.h, r.l, n * per * (r.side === 'both' ? 2 : 1), 'model', [[0, 0], [dnN(r.h), 0], [0, dnN(r.l)]]);
+      if (has(c.shear_plate)) { P1('SP', c.shear_plate, c.shear_plate.h, n);
+        const bm = c.drawn_for?.beam; if (bm && dnN(c.column_stiffener_t)) plate(what, 'ST', c.column_stiffener_t, (bm.bf - bm.tw) / 2, bm.d - dnN(bm.tfb ?? bm.tf) - dnN(bm.tft ?? bm.tf), n * 2, 'calc'); }
+      if (has(c.fin_plate)) P1('FP', c.fin_plate, c.fin_plate.h, n);
+      if (has(c.link_plate)) P1('FP', c.link_plate, c.link_plate.h, n);
+      if (has(c.column_top_plate)) P1('CP', c.column_top_plate, c.column_top_plate.n, n);
+      if (has(c.plate)) P1('CP', c.plate, c.plate.n, n);
+      const bs = c.beam_stiffeners, bm = c.drawn_for?.beam; if (bs && bm) plate(what, 'ST', bs.t, bs.b, bm.d - dnN(bm.tfb ?? bm.tf) - dnN(bm.tft ?? bm.tf), n * 2 * (bs.at || []).length, 'calc');
+      if (has(c.seat_plate)) { const l = locs[0], col = (F.get(l?.frame)?.columns || []).find(x => x.id === l.member), segs = col?.segments || [], step = segs.find((s, i) => i + 1 < segs.length && Math.abs(dnN(s.depth_end) - dnN(segs[i + 1].depth_start)) > 5);
+        if (step) plate(what, 'CP', c.seat_plate.t, c.seat_plate.b, step.depth_end, n, 'calc'); else skip(title, 'size'); }
+      if (c.gusset) skip(title, 'gusset');
+      else if (!any) skip(title, 'connection');
       if (c.type !== 'knee') continue;
       C.knees += n * mult;
-      const col = c.drawn_for?.column, beam = c.drawn_for?.beam;
-      if (col && beam && dnN(c.web_panel_t) > dnN(col.tw)) plate(what, 'KW', c.web_panel_t, col.d - 2 * col.tf, beam.d, n, 'calc');
-      if (col && dnN(c.column_stiffener_t)) plate(what, 'ST', c.column_stiffener_t, (col.bf - col.tw) / 2, col.d - 2 * col.tf, n * 2, 'guess');
-      if (dnN(c.backing_plate_t)) { C.backs += n * mult; C.backT = Math.max(C.backT, dnN(c.backing_plate_t)); }
+      const k = knee(c), { col, cap } = k;
+      if (!col.d) continue;
+      if (k.panel) plate(what, 'KW', c.web_panel_t, k.webW, k.webH, n, 'calc');
+      if (k.repl) plate(what, 'FL', k.repl, c.flange_replacement_b || ep?.b, k.flangeL, n, 'calc');
+      // both sides of the web, at the bottom flange of the rafter and, where no cap plate stands there, at its top flange
+      if (dnN(c.column_stiffener_t)) plate(what, 'ST', c.column_stiffener_t, (col.bf - col.tw) / 2, col.d - col.tf - k.inner, n * (cap ? 2 : 4), 'calc');
+      if (k.back && ep) plate(what, 'BK', k.back, (col.bf - col.tw) / 2 - 8, ep.h, n * 2, 'calc');
+      if (cap) { plate(what, 'CP', cap.t, cap.b || col.bf, col.d, n, 'model'); const rb = cap.rib; if (rb && ep) plate(what, 'RIB', rb.t, ep.beyond_top, rb.l, n, 'calc', [[0, 0], [dnN(ep.beyond_top), 0], [0, dnN(rb.l)]]); }
+      else C.noCap = true;
     }
     const sec = d.secondary || {};
-    C.pcleats += dnN(sec.purlins?.lines) * allFrames * mult; C.gcleats += dnN(sec.girts?.lines_per_side) * 2 * allFrames * mult;
+    const cl = sec.purlins?.lap_detail?.cleat?.plate;      // [thickness, width, height], as the drawings write it
+    if (cl?.length > 2) plate('purlins', 'CL', cl[0], cl[1], cl[2], dnN(sec.purlins.lines) * allFrames, 'calc'); else C.noPurlinCleat = true;
+    C.noGirtCleat = true;
+    const clip = sec.eave_purlin?.flange_brace?.column_end?.clip;
+    if (clip?.length === 3) { const [t, a, b] = [...clip].map(Number).sort((x, y) => x - y); plate('eave brace', 'CL', t, a, b, 2 * allFrames, 'calc'); }
+    for (const re of d.bracing?.rod_ends || []) { if (re.plate) skip(`${re.id || 'rod end'} (PL ${re.plate.t}x${re.plate.b}x${re.plate.h})`, 'count'); if (re.side_plates) skip(`${re.id || 'rod end'} side plates`, 'count'); }
     // what is only in the weights table: mezzanine and other built-up members, rods, angles, hot rolled
     for (const it of d.weights?.items || []) {
       const name = String(it.item || ''), s = String(it.section || '').toUpperCase().replace(/\s+/g, ''), q = String(it.qty || ''), kg = dnN(it.kg);
@@ -98,11 +124,10 @@ function dnParts(data, mult = 1) {
       }
       const prof = s.replace(/^ROD(\d+)MM$/, 'ROD$1'), kgm = dnBarKgm(prof);
       if (kgm) {
-        if (/^ROD/.test(prof) && nos && kg) { C.rodEnds += 2 * +nos[1] * mult; bar(name, prof, kg / (+nos[1] * kgm) * 1000, +nos[1], 'calc', rodG); continue; }
+        if (/^ROD/.test(prof) && nos && kg) { bar(name, prof, kg / (+nos[1] * kgm) * 1000, +nos[1], 'calc', rodG); continue; }
         const mm = each ? +each[1] * each[2] * 1000 : total ? total[1] * 1000 : kg / kgm * 1000;
         if (mm > 0) {
           const piece = /^flange brace/i.test(name) ? 1000 : /^sag rod/i.test(name) ? dnN(sec.purlins?.spacing) || 1500 : 6000, k = Math.max(1, Math.round(mm / piece));
-          if (/^flange brace/i.test(name)) C.braces += k * mult;
           bar(name, prof, mm / k, k, 'guess', /^ROD/.test(prof) ? rodG : hot); continue;
         }
       }
@@ -110,8 +135,12 @@ function dnParts(data, mult = 1) {
     }
     for (const x of d.missing || []) if (/^connections\//.test(x.path || '')) skip(x.path.replace('connections/', ''), 'connection');
   }
+  if (C.knees && C.noCap) skip('Column cap plate', 'undrawn');
+  if (C.noWasher) skip('Anchor washer plate', 'undrawn');
+  if (C.noPurlinCleat) skip('Purlin cleats', 'undrawn');
+  if (C.noGirtCleat) skip('Girt cleats', 'undrawn');
   const seen = {}, mark = g => `${g}-${String(seen[g] = (seen[g] || 0) + 1).padStart(2, '0')}`;
-  const order = ['FL', 'WEB', 'KW', 'EP', 'BP', 'RIB', 'ST', 'X'];
+  const order = ['FL', 'WEB', 'KW', 'EP', 'BP', 'RIB', 'ST', 'BK', 'CP', 'SP', 'FP', 'CL', 'WP'];
   const plates = [...P.values()].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.t - b.t || b.len - a.len).map(p => ({ ...p, mark: mark(p.group), what: [...p.what] }));
   const bars = [...B.values()].map(b => ({ ...b, mark: mark(b.profile.replace(/[^A-Z0-9]/gi, '')), what: [...b.what] }));
   return { plates, bars, out, counts: C };
@@ -133,35 +162,42 @@ async function dnZip(plates, bars) {
 }
 
 const DN_NAMES = { FL: ['فلانشات', 'Flanges'], WEB: ['ويبات', 'Webs'], KW: ['ويب الركبة (بانل)', 'Knee web panels'], EP: ['إند بليت', 'End plates'], BP: ['بيز بليت', 'Base plates'],
-  RIB: ['ستيفنر الإند بليت', 'End plate stiffeners'], ST: ['ستيفنر العمود', 'Column stiffeners'], X: ['قطع صغيرة (مقاساتك)', 'Small parts (your sizes)'] };
-const dnFrom = f => (f === 'model' ? `<span class="pill in">${L('من الموديل', 'From the model')}</span>` : f === 'calc' ? `<span class="pill gray">${L('محسوب', 'Worked out')}</span>` : f === 'typed' ? `<span class="pill gray">${L('مكتوب', 'Typed')}</span>` : `<span class="pill ret">${L('مفروض', 'Assumed')}</span>`);
-const DN_WHY = { size: ['مقاسه مش في ملف التصميم', 'its size is not in the design file'], section: ['قطاع هوت رولد أو مش ملحوم: مقاساته مش في الملف', 'hot rolled or not welded: no sizes in the file'],
-  connection: ['RAFCO-Frame صمّم الوصلة وما صدّرش مقاساتها: تترسم في الديتيلنج', 'designed by RAFCO-Frame but its sizes are not exported: from detailing'], coil: ['كولد فورمد من كويل: ملوش نيستنج', 'cold formed from coil: not nested'],
-  shape: ['شكله ومقاساته التفصيلية من الديتيلنج', 'its shape and sizes come from detailing'], other: ['مش من تقطيعنا', 'not cut by us'] };
-const dnStdRead = () => { try { return JSON.parse(localStorage.getItem('rafco_nest_std') || '{}') || {}; } catch (e) { return {}; } };
+  RIB: ['ستيفنر الإند بليت والـ cap', 'End plate and cap stiffeners'], ST: ['ستيفنرات', 'Stiffeners'], BK: ['بليت خلف الفلانشة', 'Backing plates'], CP: ['Cap / seat plate', 'Cap and seat plates'],
+  SP: ['شير بليت', 'Shear plates'], FP: ['Fin / link plate', 'Fin and link plates'], CL: ['كليتات', 'Cleats'], WP: ['ورد الأنكر', 'Anchor washer plates'] };
+const dnFrom = f => (f === 'model' ? `<span class="pill in">${L('مكتوب في اللوحات', 'Written on the drawings')}</span>` : f === 'calc' ? `<span class="pill gray">${L('زي ما اللوحة رسماه', 'As the drawings draw it')}</span>` : `<span class="pill ret">${L('مفروض', 'Assumed')}</span>`);
+const DN_WHY = { size: ['مقاسه مش في بيانات اللوحات', 'its size is not in the drawing data'], section: ['قطاع هوت رولد أو مش ملحوم: مقاساته مش مكتوبة', 'hot rolled or not welded: no sizes given'],
+  connection: ['الوصلة مش مرسوم لها بليتات بمقاس', 'no plate of this connection is drawn with a size'], gusset: ['الجاسيت مرسوم بتخانته بس', 'the gusset is drawn with its thickness only'], coil: ['كولد فورمد من كويل: ملوش نيستنج', 'cold formed from coil: not nested'],
+  shape: ['شكله ومقاساته التفصيلية من الديتيلنج', 'its shape and sizes come from detailing'], other: ['مش من تقطيعنا', 'not cut by us'], count: ['مقاسه مرسوم بس عدده مش مكتوب', 'drawn with a size, but no number of pieces'],
+  undrawn: ['مش مرسوم بمقاس في لوحات التصميم دي', 'not drawn with a size on these design drawings'] };
+
+/** the data the design drawings were last drawn from, else RAFCO-Frame's drawing data files */
+async function dnSource(ctx, j) {
+  try {
+    const { data: st } = await S.sb.from('st_jobs').select('id').eq('model_id', ctx.est().id).eq('decision', 'approved').order('id', { ascending: false }).limit(1);
+    if (st?.length) { const { data } = await S.sb.from('draw_jobs').select('design').eq('st_job', st[0].id).eq('options->>kind', 'design').eq('status', 'done').order('id', { ascending: false }).limit(1);
+      if (data?.[0]?.design?.frames?.length) return { data: [data[0].design], drawn: true }; }
+  } catch (e) { console.warn('drawing data', e); }
+  return { data: await vwData(j), drawn: false };
+}
 
 async function dnOpen(ctx, j, old) {
-  let data; try { data = await vwData(j); } catch (e) { return fail(e); }
+  let data, drawn; try { ({ data, drawn } = await dnSource(ctx, j)); } catch (e) { return fail(e); }
   if (!data.length) return toast(L('التصميم ده مفيهوش ملف رسم (design data) من RAFCO-Frame، فمفيش مقاسات تتاخد منه', 'This design has no drawing data file from RAFCO-Frame, so there are no sizes to take'), true);
-  const DED = 15, pno = ctx.r.pcode, typed = {}, std = dnStdRead(); let mult = typeof sbCount === 'function' ? sbCount(ctx.est().inputs?._rframe) : 1, parts;
+  const DED = 15, pno = ctx.r.pcode; let mult = typeof sbCount === 'function' ? sbCount(ctx.est().inputs?._rframe) : 1, parts;
   const m = modal({ wide: true, title: `${L('نيستنج من التصميم', 'Nesting from the design')} — ${pno || ''} ${ctx.est().building || ''}`, body: `
     <div class="msg wait">${L('نيستنج <b>مبدئي</b> لحساب الألواح والهالك والشرا بدري، مش للقص: أطوال الموديل ما اتخصمش منها تخانات ولا تجهيز لحام. القص من ملفات الديتيلنج.', 'A <b>preliminary</b> nesting for plate quantities, waste and early buying, not for cutting: model lengths are not reduced for thicknesses or weld preparation. Cut from the detailing files.')}</div>
-    ${old ? `<div class="msg err">${L('الوصلات في الملف ده على قطاعات ما قبل تصميم STAAD. احسب الوصلات والقواعد الأول عشان المقاسات تبقى النهائية.', 'This file is for the sections before STAAD’s design. Calculate connections and bases first to get the final sizes.')}</div>` : ''}
+    <p class="muted">${drawn ? L('المقاسات من آخر لوحات ديزاين اترسمت للمبنى ده.', 'Sizes from the design drawings last drawn for this building.') : L('لسه مفيش لوحات ديزاين مرسومة للمبنى ده، فالمقاسات من ملف رسم RAFCO-Frame اللي اللوحات بتترسم منه.', 'No design drawings yet for this building, so the sizes come from RAFCO-Frame’s drawing data, which the drawings are drawn from.')}</p>
+    ${old && !drawn ? `<div class="msg err">${L('الوصلات في الملف ده على قطاعات ما قبل تصميم STAAD. احسب الوصلات والقواعد الأول عشان المقاسات تبقى النهائية.', 'This file is for the sections before STAAD’s design. Calculate connections and bases first to get the final sizes.')}</div>` : ''}
     <div class="ef"><label for="dn-mult">${L('عدد المباني المتطابقة', 'Identical buildings')}</label><input type="number" id="dn-mult" min="1" max="500" value="${mult}" style="width:90px"></div>
     <div class="ef"><label for="dn-ded">${L('خصم من طول كل فلانشة وويب mm', 'Taken off each flange and web length, mm')}</label><input type="number" id="dn-ded" min="0" max="50" value="${DED}" style="width:90px"></div>
     <p class="muted">${L('من غير الخصم قطعتين 3000 مم مش بيطلعوا من لوح 6 متر (بسبب هامش الحرف ومسافة القطع)، فالهالك بيطلع أكبر من الحقيقة.', 'Without it two 3000 mm pieces do not come out of a 6 m sheet (edge margin and cutting gap), and the waste comes out higher than it is.')}</p>
     <div id="dn-list"></div>
-    <details class="card"><summary><b>✎ ${L('قطع صغيرة RAFCO-Frame ما بيديش مقاسها', 'Small parts that RAFCO-Frame gives no size for')}</b> — ${L('اكتب المقاس عشان تدخل (بيتحفظ على الجهاز ده)', 'type a size to include it (kept on this computer)')}</summary>
-      <table class="lines" id="dn-std"><thead><tr><th>${L('القطعة', 'Part')}</th><th>${L('التخانة', 'Thk')}</th><th>${L('العرض', 'Width')}</th><th>${L('الطول', 'Length')}</th><th>${L('العدد', 'Qty')}</th></tr></thead><tbody></tbody></table></details>
     <div id="dn-out"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button class="btn green" id="dn-go">▶ ${L('جهّز النستنج', 'Prepare the nesting')}</button><button class="btn ghost" id="dn-dl">⬇ DXF + ${L('البارت ليست', 'part list')}</button></div>
     <div id="dn-nest"></div>` });
   const el = m.el;
-  const extras = () => DN_STD.map(([id, ar, en, count]) => { const v = typed[id] || std[id] || {}, qty = typed[id]?.qty ?? (count ? parts.counts[count] : '') , t = v.t || (id === 'back' ? parts.counts.backT || '' : '');
-    return { id, ar, en, t, w: v.w || '', h: v.h || '', qty }; });
   let ded = DED; const cut = p => { if (!ded || !['FL', 'WEB'].includes(p.group) || p.len <= ded * 4) return p; const len = dnR(p.len - ded); return { ...p, len, pts: p.pts && p.pts.map(([x, y]) => [x, y > 0 ? len : 0]) }; };
-  const allPlates = () => parts.plates.map(cut).concat(extras().filter(x => dnN(x.t) > 0 && dnN(x.w) > 0 && dnN(x.h) > 0 && dnN(x.qty) > 0)
-    .map((x, i) => ({ mark: `X-${String(i + 1).padStart(2, '0')}`, group: 'X', t: dnN(x.t), w: dnN(x.w), len: dnN(x.h), qty: Math.round(dnN(x.qty)), from: 'typed', pts: null, grade: data[0].materials?.plates || 'A572 Gr.50', what: [L(x.ar, x.en)] })));
+  const allPlates = () => parts.plates.map(cut);
   const list = () => {
     const pl = allPlates(), groups = {}; pl.forEach(p => { (groups[p.group] = groups[p.group] || []).push(p); });
     const kg = pl.reduce((a, p) => a + dnKg(p), 0);
@@ -169,20 +205,15 @@ async function dnOpen(ctx, j, old) {
       ${Object.entries(groups).map(([g, list]) => `<details class="card"><summary><b>${L(...DN_NAMES[g])}</b> — <span class="num">${fmt(list.reduce((a, p) => a + p.qty, 0))}</span> ${L('قطعة', 'pcs')}, <span class="num">${fmt(list.reduce((a, p) => a + dnKg(p), 0))}</span> kg ${[...new Set(list.map(p => p.from))].map(dnFrom).join(' ')}</summary>
         <div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>t × ${L('عرض', 'W')} × ${L('طول', 'L')} mm</th><th>${L('العدد', 'Qty')}</th><th>${L('مكانها', 'Where')}</th><th></th></tr></thead><tbody>${list.map(p => `<tr><td class="ltr">${p.mark}</td><td class="ltr">${p.t} × ${p.pts && p.group === 'WEB' ? `${p.w}→${p.pts[2][0]}` : p.w} × ${p.len}${p.group === 'RIB' ? ' ◺' : ''}</td><td class="num">${p.qty}</td><td class="ltr">${esc(p.what.slice(0, 4).join(', '))}${p.what.length > 4 ? '…' : ''}</td><td>${dnFrom(p.from)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
       ${parts.bars.length ? `<details class="card"><summary><b>${L('قطاعات ورودز', 'Bars and rods')}</b></summary><div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')} mm</th><th>${L('العدد', 'Qty')}</th><th>${L('مكانها', 'Where')}</th><th></th></tr></thead><tbody>${parts.bars.map(b => `<tr><td class="ltr">${b.mark}</td><td class="ltr">${b.profile}</td><td class="num">${b.len}</td><td class="num">${b.qty}</td><td>${esc(b.what.join(', '))}</td><td>${dnFrom(b.from)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-      ${pl.some(p => p.group === 'ST') ? `<p class="muted">${L('ستيفنر العمود: التخانة من الموديل، والعدد مفروض قطعتين لكل ركبة.', 'Column stiffeners: the thickness is from the model; two pieces per knee are assumed.')}</p>` : ''}`;
+`;
     $('#dn-nest', el).innerHTML = '';
   };
-  const stdTable = () => {
-    $('#dn-std tbody', el).innerHTML = extras().map(x => `<tr><td>${L(x.ar, x.en)}</td>${['t', 'w', 'h', 'qty'].map(k => `<td><input data-x="${x.id}" data-k="${k}" value="${esc(x[k])}" class="ltr" style="width:75px" inputmode="decimal"></td>`).join('')}</tr>`).join('');
-    $$('[data-x]', el).forEach(i => i.onchange = () => { const id = i.dataset.x, v = typed[id] = typed[id] || { ...(std[id] || {}) }; v[i.dataset.k] = i.value.trim();
-      if (i.dataset.k !== 'qty') { std[id] = { ...(std[id] || {}), [i.dataset.k]: i.value.trim() }; try { localStorage.setItem('rafco_nest_std', JSON.stringify(std)); } catch (e) {} } list(); });
-  };
   const build = () => {
-    parts = dnParts(data, mult); stdTable(); list();
+    parts = dnParts(data, mult); list();
     $('#dn-out', el).innerHTML = parts.out.length ? `<details class="card" open><summary><b>⚠ ${L('مش داخل في النستنج', 'Not in the nesting')}</b> (${parts.out.length})</summary><ul>${parts.out.map(o => `<li><bdi>${esc(o.what)}</bdi>${o.kg ? ` <span class="num">${fmt(o.kg)} kg</span>` : ''}: ${L(...DN_WHY[o.why])}</li>`).join('')}</ul></details>` : '';
   };
   build();
-  $('#dn-mult', el).onchange = e => { mult = Math.min(500, Math.max(1, Math.round(dnN(e.target.value)) || 1)); e.target.value = mult; Object.values(typed).forEach(v => delete v.qty); build(); };
+  $('#dn-mult', el).onchange = e => { mult = Math.min(500, Math.max(1, Math.round(dnN(e.target.value)) || 1)); e.target.value = mult; build(); };
   $('#dn-ded', el).onchange = e => { ded = Math.min(50, Math.max(0, dnN(e.target.value))); e.target.value = ded; list(); };
   const name = () => `${pno || 'design'}_nesting_from_design.zip`;
   $('#dn-dl', el).onclick = async () => { try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await dnZip(allPlates(), parts.bars)], { type: 'application/zip' })); a.download = name(); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } catch (e) { fail(e); } };
