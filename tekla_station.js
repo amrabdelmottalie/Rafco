@@ -46,6 +46,29 @@ async function tkSave(f) { const a = document.createElement('a'); a.href = URL.c
 /** the station's page is shown without scripts and without access to the program */
 async function tkView(f) { const t = await (await tkGet(f)).text(), m = modal({ wide: true, title: L('اللي المحطة قرته', 'What the station read'), body: '<iframe id="tk-frame" sandbox="" style="width:100%;height:70vh;border:1px solid var(--line);background:#fff"></iframe>' }); $('#tk-frame', m.el).srcdoc = t; }
 
+// ---------- the steps from the approved design to the final package
+const TK_STEPS = [L('اعتماد الديزاين', 'Design approved'), L('بدء الطلب', 'Request'), L('قراية الرسومات', 'Reading'), L('الموديل', 'Model'), L('تشيك الموديل', 'Model check'), L('اللوحات', 'Drawings'), L('تشيك اللوحات', 'Drawing check'), L('الباكدج النهائي', 'Final package')];
+/** how many steps are behind the request; `end` is the last step that was asked for */
+function tkAt(j) {
+  const end = { reading: 3, model: 5 }[j.request?.deliver?.stop_after] || 8;
+  if (j.state === 'done') return { at: end, end };
+  if (j.state === 'uploading') return { at: 1, end };
+  const at = { reading_ready: 2, model_ready: 4, drawings_ready: 6 }[j.state] ?? (['drawings', 'numbering', 'lists', 'nc'].includes(j.stage) && j.state === 'running' || j.model_ok ? 5 : j.resume === 'compare' || j.stage === 'compare' && j.state === 'running' ? 4 : j.reading_ok ? 3 : 2);
+  return { at, end };
+}
+const tkSteps = (at, end = 8) => `<ol class="tk-steps">${TK_STEPS.map((t, i) => `<li class="${i < at ? 'ok' : i === at && i < end ? 'on' : ''}${i >= end ? ' off' : ''}"><i>${i < at ? '✓' : i + 1}</i>${t}</li>`).join('')}</ol>`;
+const tkTile = (t, v) => `<div class="tk-kpi">${t}<b>${v}</b></div>`;
+/** what the station made, by kind, for the newest package */
+function tkPackage(j, fs) {
+  if (!j.package || !['drawings_ready', 'done'].includes(j.state)) return '';
+  const g = {}; for (const f of fs) { const p = f.path.split('/'); if (!(p.includes(j.package.id) && ['drawing', 'list', 'nc', 'dxf'].includes(f.role)) && !(['model', 'corrected_model'].includes(f.role) && f.path.startsWith(`MODEL/${j.model?.id}/`))) continue;
+    const dir = ['model', 'corrected_model'].includes(f.role) ? '' : p.slice(p.indexOf(j.package.id) + 1, -1).join(' / '); (g[f.role + '|' + dir] = g[f.role + '|' + dir] || { role: f.role, dir, fs: [] }).fs.push(f); }
+  const rows = Object.values(g); if (!rows.length) return '';
+  return `<div class="tk-pack"><b>📦 ${j.state === 'done' ? L('الباكدج النهائي', 'The final package') : L('الباكدج، مستني التشيك', 'The package, waiting for the check')} <span class="ltr">${esc(j.package.id)}</span></b>
+    <table class="tk-tab"><thead><tr><th>${L('المحتوى', 'Content')}</th><th>${L('الملفات', 'Files')}</th><th>${L('الحجم', 'Size')}</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${TK_ROLE[r.role]}</b>${r.dir ? ` <span class="muted ltr">${esc(r.dir)}</span>` : ''}</td><td class="num">${fmt(r.fs.length, 0)}</td><td>${tkMb(r.fs.reduce((a, f) => a + Number(f.bytes), 0))}</td><td><button class="btn ghost sm" data-tkg="${r.fs.map(f => f.id).join(',')}">⬇ ${L('تنزيل', 'Download')}</button></td></tr>`).join('')}</tbody></table>
+    <button class="btn" data-tkg="${rows.flatMap(r => r.fs.map(f => f.id)).join(',')}">⬇ ${L('تنزيل الكل', 'Download all')}</button></div>`;
+}
+
 // ---------- the request form
 const tkSay = (sc, test) => { const s = sc.station, o = test ? sc.offer_test : sc.offer;      // why nothing can be sent
   if (!s) return L('محطة Tekla لسه ما اتوصلتش بالبرنامج، فمفيش حاجة تتبعت.', 'The Tekla station has never connected, so nothing can be sent.');
@@ -63,11 +86,11 @@ function tkForm(box, sc, ctx, jobs, refresh) {
   const test = !ctx.job, o = test ? sc.offer_test : sc.offer, src = ctx.sources || [], why = tkSay(sc, test), lv = tkLevels(sc, test), busy = b => jobs.find(j => j.building === b && !['done', 'cancelled', 'uploading'].includes(j.state));
   if (why) { box.innerHTML = `<div class="panel wide"><h4>${test ? L('شغلانة تجربة جديدة', 'New test job') : L('ابدأ موديل Tekla', 'Start the Tekla model')}</h4><div class="msg wait" id="tk-why">${why}</div></div>`; return; }
   const keep = !test && src.length, opt = k => `<label class="chk" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input style="width:auto;flex:none;margin:0" type="checkbox" data-tkd="${k}" ${o[k] ? 'checked' : 'disabled'}> ${TK_THING[k]}${o[k] ? tkTag(tkCap(sc, TK_CAP[k])) : ` <span class="muted">(${L('لسه مش متاح', 'not available yet')})</span>`}</label>`;
-  const folded = !test && jobs.some(j => !['done', 'cancelled', 'uploading'].includes(j.state));      // a request is running: it comes first, the form stays folded
+  const folded = !test && jobs.some(j => !['cancelled', 'uploading'].includes(j.state));      // there is a request: it comes first, the form stays folded
   box.innerHTML = `<details class="panel wide" id="tk-form" ${folded ? '' : 'open'}><summary style="cursor:pointer"><b>${test ? L('شغلانة تجربة جديدة', 'New test job') : folded ? L('ابدأ موديل لمبنى تاني، أو بأوتوكاد جديد', 'Start another building, or a new AutoCAD drawing') : L('ابدأ موديل Tekla', 'Start the Tekla model')}</b></summary>
     ${test ? `<div class="msg wait">${L('للتجربة بس، بعيد عن المشاريع. ارفع رسمة وموديل STAAD لمبنى تجريبي.', 'For tests only, apart from projects. Upload the drawing and the STAAD model of a trial building.')}</div>` : `<div class="field"><label><b>${L('هنلتزم بالديزاين 100% ولا في تعديل؟', 'Keep the design 100%, or change it?')}</b></label>
-      <label class="chk" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input style="width:auto;flex:none;margin:0" type="radio" name="tk-src" value="keep" ${keep ? 'checked' : 'disabled'}> ${L('هنلتزم 100% بالديزاين المعتمد', 'Keep the approved design 100%')}${keep ? '' : ` <span class="muted">(${L('مفيش مبنى ليه رسومات ديزاين معتمدة في المشروع ده', 'no building of this project has approved design drawings')})</span>`}</label>
-      <label class="chk" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input style="width:auto;flex:none;margin:0" type="radio" name="tk-src" value="change" ${keep ? '' : 'checked'}> ${L('في تعديل، هرفع أوتوكاد جديد', 'There are changes: I upload a new AutoCAD drawing')}</label></div>`}
+      <div class="tk-opts"><label class="tk-opt"><input type="radio" name="tk-src" value="keep" ${keep ? 'checked' : 'disabled'}><span><b>${L('هنلتزم 100% بالديزاين المعتمد', 'Keep the approved design 100%')}</b><span class="muted">${keep ? L('المحطة تاخد الأوتوكاد المعتمد وموديل STAAD النهائي لوحدها', 'The station takes the approved AutoCAD drawing and the final STAAD model') : L('مفيش مبنى ليه رسومات ديزاين معتمدة في المشروع ده', 'No building of this project has approved design drawings')}</span></span></label>
+      <label class="tk-opt"><input type="radio" name="tk-src" value="change" ${keep ? '' : 'checked'}><span><b>${L('في تعديل، هرفع أوتوكاد جديد', 'There are changes: I upload a new AutoCAD drawing')}</b><span class="muted">${L('الأوتوكاد الجديد هو اللي يتنفذ، ومفيش حاجة بترجع للتصميم', 'The new drawing is what gets built; nothing goes back to Design')}</span></span></label></div></div>`}
     <div class="form-grid"><div class="field" data-tkw="keep"><label>${L('المبنى', 'Building')}</label><select id="tk-b">${src.map((x, i) => `<option value="${i}">${esc(x.building)} — Rev ${esc(x.revision)}</option>`).join('')}</select><div class="muted" id="tk-ap"></div></div>
       <div class="field" data-tkw="change"><label>${L('اسم المبنى', 'Building name')}</label><input id="tk-bn" maxlength="100" list="tk-bl"><datalist id="tk-bl">${[...new Set(src.map(x => x.building).concat(jobs.map(j => j.building)))].map(b => `<option value="${esc(b)}">`).join('')}</datalist></div>
       <div class="field" data-tkw="change"><label>${L('ريفيجن الرسمة', 'Drawing revision')}</label><input id="tk-rv" class="ltr" maxlength="20"></div>
@@ -75,11 +98,12 @@ function tkForm(box, sc, ctx, jobs, refresh) {
       <div class="field" data-tkw="change"><label>${L('موديل STAAD النهائي (std)', 'Final STAAD model (.std)')}</label><input type="file" id="tk-sd" accept=".std"><div class="muted" id="tk-sdn"></div></div></div>
     <div class="form-grid"><div class="field"><label>${L('المطلوب', 'What to make')}</label><select id="tk-lv">${lv.map(l => `<option value="${l}" ${l === lv.at(-1) ? 'selected' : ''}>${TK_LV[l]}</option>`).join('')}</select></div>
       <div class="field" id="tk-things">${Object.keys(TK_THING).map(opt).join('')}</div></div>
-    <div id="tk-old"></div><button class="btn" id="tk-go">▶ ${test ? L('ابدأ التجربة', 'Start the test') : L('ابدأ موديل Tekla', 'Start the Tekla model')}</button> <span class="muted" id="tk-up" role="status"></span></details>`;
+    <div id="tk-in"></div><div id="tk-old"></div><button class="btn" id="tk-go">▶ ${test ? L('ابدأ التجربة', 'Start the test') : L('ابدأ موديل Tekla', 'Start the Tekla model')}</button> <span class="muted" id="tk-up" role="status"></span></details>`;
   const mode = () => (test ? 'change' : $('[name=tk-src]:checked', box).value), bld = () => (mode() === 'keep' ? src[Number($('#tk-b', box).value)]?.building : $('#tk-bn', box).value.trim());
   const paint = () => { const m = mode(), l = $('#tk-lv', box).value, x = m === 'keep' ? src[Number($('#tk-b', box).value)] : src.find(y => y.building === bld()), old = !test && busy(bld());
     $$('[data-tkw]', box).forEach(e => e.style.display = e.dataset.tkw === m ? '' : 'none'); $$('[data-tkd]', box).forEach(c => c.closest('label').style.display = l === 'package' || (l === 'model' && c.dataset.tkd === 'clash_check') ? 'flex' : 'none');
-    $('#tk-ap', box).innerHTML = x ? `${L('اعتمدها', 'Approved by')} ${esc(x.approved_by || '')} · <span class="ltr" style="white-space:nowrap">${esc(dtL(x.approved_at))}</span>` : ''; $('#tk-sdn', box).textContent = x?.std_path && m === 'change' ? L('لو سبته فاضي هناخد موديل STAAD المعتمد للمبنى ده.', 'Leave it empty to use the approved STAAD model of this building.') : '';
+    $('#tk-ap', box).innerHTML = x ? `${L('اعتمدها', 'Approved by')} ${esc(x.approved_by || '')} · <span class="ltr" style="white-space:nowrap">${esc(dtL(x.approved_at))}</span>` : '';
+    $('#tk-in', box).innerHTML = x && m === 'keep' ? `<table class="tk-tab"><thead><tr><th>${L('الملف الداخل', 'Input file')}</th><th>${L('ريفيجن', 'Revision')}</th><th></th></tr></thead><tbody>${[[L('رسومات الديزاين (DXF)', 'Design drawings (DXF)'), x.drawing], [L('موديل STAAD النهائي (.std)', 'Final STAAD model (.std)'), x.std_path]].map(([t, have]) => `<tr><td>${t}</td><td class="ltr">${esc(x.revision)}</td><td><span class="pill ${have ? 'in' : 'out'}">${have ? L('جاهز', 'Ready') : L('مش محفوظ', 'Not saved')}</span></td></tr>`).join('')}</tbody></table>` : ''; $('#tk-sdn', box).textContent = x?.std_path && m === 'change' ? L('لو سبته فاضي هناخد موديل STAAD المعتمد للمبنى ده.', 'Leave it empty to use the approved STAAD model of this building.') : '';
     $('#tk-old', box).innerHTML = old ? `<div class="msg wait">${L('المبنى ده عليه طلب شغال', 'This building has an open request')} <b class="ltr">#${old.id}</b>. ${L('لو بدأت الجديد، القديم هيتلغي ويفضل محفوظ.', 'If you start the new one, the old one is cancelled and stays on record.')}</div>` : ''; };
   $$('input,select', box).forEach(e => e.addEventListener('change', paint)); paint();
   $('#tk-go', box).onclick = async () => { const b = $('#tk-go', box), up = t => { $('#tk-up', box).textContent = t ? `⏫ ${t}` : ''; }, m = mode(), l = $('#tk-lv', box).value, on = k => $(`[data-tkd="${k}"]`, box).checked && o[k], x = m === 'keep' ? src[Number($('#tk-b', box).value)] : src.find(y => y.building === bld());
@@ -125,13 +149,14 @@ function tkCard(j, sc, D) {
     if (j.state === 'failed') go.push(b('retry', `↻ ${L('حاول تاني', 'Try again')}`)); go.push(b('cancel', `✕ ${L('إلغاء', 'Cancel')}`, 'ghost sm'));
   }
   return `<div class="panel wide" data-tkj="${j.id}" style="margin-top:12px"><h4>${esc(j.building || L('مبنى', 'Building'))} <span class="muted ltr">#${j.id}</span> <span class="pill ${st[0]}" data-tkst="${j.state}">${st[1]}</span></h4>
+    ${j.state === 'cancelled' ? '' : tkSteps(tkAt(j).at, tkAt(j).end)}
     <div class="muted">${TK_LV[j.request.deliver?.stop_after] || ''} · ${j.request.source?.kind === 'design' ? L('الديزاين المعتمد 100%', 'The approved design, 100%') : L('أوتوكاد مرفوع', 'Uploaded AutoCAD')} <span class="ltr">Rev ${esc(j.request.drawing?.revision || '—')}</span> · ${L('بعته', 'Sent by')} ${esc(j.created_by_name || '')} · <span class="ltr" style="white-space:nowrap">${esc(dtL(j.created_at))}</span></div>
     ${j.state === 'running' ? `<div class="msg in">⏳ ${j.stage ? `<b>${TK_STAGE[j.stage] || esc(j.stage)}</b> ${j.stage_total ? `<span class="ltr">${j.stage_done || 0} / ${j.stage_total}</span> ` : ''}${tkBar(j)}${j.stage_text ? `<div class="muted">${esc(j.stage_text)}</div>` : ''}` : L('المحطة استلمت الشغلانة', 'The station took the job')}<div class="muted">${L('آخر خبر من المحطة', 'Last heard from the station')}: <span class="ltr" style="white-space:nowrap">${esc(dtL(j.updated_at))}</span></div></div>` : ''}
     ${j.state === 'queued' ? `<div class="msg wait">${log[0]?.what === 'station_silent' ? L('المحطة ما ردتش، والشغلانة رجعت للطابور.', 'The station stopped answering, and the job is back in the queue.') : `${L('مستنية المحطة تاخدها. الخطوة الجاية', 'Waiting for the station. Next step')}: ${TK_NEXT[j.resume]}.`}</div>` : ''}
     ${j.state === 'failed' ? `<div class="msg err"><b>${L('الشغل وقف', 'The work stopped')}</b><div class="ltr">${esc(j.error?.message || j.error?.code || '')}</div></div>` : ''}
     ${items.length ? `<div><b>${L('أسئلة ونقط من المحطة', 'Questions and points from the station')}</b><ul style="padding-inline-start:18px;margin:4px 0">${[...items].sort((a, c) => (!!a.answered_at - !!c.answered_at) || (c.blocks - a.blocks) || a.id - c.id).slice(0, 200).map(i => tkItem(i, may && !end)).join('')}</ul></div>` : ''}
-    ${T ? `<div>${T.parts != null ? `${L('القطع', 'Parts')}: <b class="num">${fmt(T.parts)}</b> · ` : ''}${T.weight_kg != null ? `${L('الوزن', 'Weight')}: <b class="num">${fmt(T.weight_kg / 1000, 2)} t</b> · ` : ''}${T.bolt_groups != null ? `${L('مجموعات المسامير', 'Bolt groups')}: <b class="num">${fmt(T.bolt_groups)}</b>` : ''}</div>` : ''}
-    ${j.model ? `<div data-tkc>${L('التعارض', 'Clashes')}: <b>${C?.checked === true ? fmt(C.count || 0) : L('ما اتفحصش', 'not checked')}</b></div>` : ''}
+    ${T || j.model ? `<div class="tk-kpis">${T?.parts != null ? tkTile(L('القطع', 'Parts'), `<span class="num">${fmt(T.parts, 0)}</span>`) : ''}${T?.weight_kg != null ? tkTile(L('الوزن', 'Weight'), `<span class="num">${fmt(T.weight_kg / 1000, 2)} t</span>`) : ''}${T?.bolt_groups != null ? tkTile(L('مجموعات المسامير', 'Bolt groups'), `<span class="num">${fmt(T.bolt_groups, 0)}</span>`) : ''}${j.model ? `<div class="tk-kpi" data-tkc>${L('التعارض', 'Clashes')}: <b>${C?.checked === true ? fmt(C.count || 0, 0) : L('ما اتفحصش', 'not checked')}</b></div>` : ''}</div>` : ''}
+    ${tkPackage(j, fs)}
     ${tkOk(L('القراية اتأكدت', 'Reading confirmed'), j.reading_ok)}${tkOk(L('الموديل اتعتمد', 'Model approved'), j.model_ok)}${tkOk(L('اللوحات اتعتمدت', 'Drawings approved'), j.package_ok)}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">${rd ? `<button class="btn ghost" data-tkv="${rd.id}">🔎 ${L('افتح القراية', 'Open the reading')}</button>` : ''}${go.join('')}</div>
     ${fs.length ? `<details ${end ? 'open' : ''}><summary>${L('الملفات', 'Files')} (${fs.length})</summary>${tkFiles(fs)}</details>` : ''}
@@ -152,11 +177,12 @@ function tkCorrected(j, done) {
 }
 
 // ---------- the page: a detailing job, or the test area
-async function pageTekla(job, focus) {
+async function pageTekla(job, focus, host) {      // host: the panel inside the detailing page
   const my = ++TK.tick, live = () => my === TK.tick && $('#tk-page'), test = !job;
-  $('#page').innerHTML = `<div class="page-head" id="tk-page"><button class="btn ghost" id="tk-back">${L('رجوع للديتيلينج', 'Back to Detailing')}</button><h1>${test ? L('تجارب محطة Tekla', 'Tekla station tests') : `${L('موديل Tekla', 'Tekla model')} <span class="ltr">${esc(job.project_no)}</span>`}</h1></div>
+  if (host) host.innerHTML = '<div id="tk-page"></div><div id="tk-st"></div><div id="tk-new"></div><div id="tk-jobs"></div>';
+  else { $('#page').innerHTML = `<div class="page-head" id="tk-page"><button class="btn ghost" id="tk-back">${L('رجوع للديتيلينج', 'Back to Detailing')}</button><h1>${test ? L('تجارب محطة Tekla', 'Tekla station tests') : `${L('موديل Tekla', 'Tekla model')} <span class="ltr">${esc(job.project_no)}</span>`}</h1></div>
     ${test ? '' : `<div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(revS(job.rev))}</span> · ${esc(job.assignee_name || '')}</div>`}<div id="tk-st"></div><div id="tk-new"></div><div id="tk-jobs"></div>`;
-  $('#tk-back').onclick = () => go('detail_work');
+  $('#tk-back').onclick = () => go('detail_work'); }
   let key = '', states = '', sources = null, formKey = '';
   const read = async () => {
     const sc = await tkRpc('tk_screen', { p_eng_job: job?.id ?? null }); if (sc.works && job && !sources) sources = await tkRpc('tk_sources', { p_eng_job: job.id });
@@ -167,10 +193,14 @@ async function pageTekla(job, focus) {
   };
   const paint = (x, force) => {
     const { sc, jobs, D } = x, s = sc.station, T = Object.keys(s?.tested || {});
-    $('#tk-st').innerHTML = `<div class="panel wide" style="margin:10px 0"><b>${L('محطة Tekla', 'Tekla station')}</b>: ${T.length ? `<span class="pill in">${L('متصلة', 'Connected')}</span>` : `<span class="pill gray" id="tk-off">${L('لسه مش متصلة', 'Not connected')}</span>`}
-      ${s ? `<span class="muted">${esc(s.version || '')} · ${L('آخر خبر', 'last heard')}: <span class="ltr" style="white-space:nowrap">${esc(dtL(s.last_seen))}</span></span> ${s.awake ? '' : `<span class="pill out" id="tk-asleep">${L('مقفولة دلوقتي', 'Off now')}</span>`}${s.info?.waiting ? `<div class="muted">${esc(s.info.waiting)}</div>` : ''}` : `<span class="muted">${L('ما دخلتش على البرنامج ولا مرة.', 'It has never signed in.')}</span>`}
+    const busy = jobs.find(j => j.state === 'running');
+    $('#tk-st').innerHTML = `<div class="panel wide" style="margin:10px 0"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><b>🏗 ${L('محطة الديتيلنج (Tekla)', 'Detailing station (Tekla)')}</b>
+      ${T.length ? `<span class="pill in">${L('متصلة', 'Connected')}</span>` : `<span class="pill gray" id="tk-off">${L('لسه مش متصلة', 'Not connected')}</span>`}
+      ${s ? `${s.awake ? (busy ? `<span class="pill ret">${L('شغالة على طلب', 'Working on request')} <span class="ltr">#${busy.id}</span></span>` : '') : `<span class="pill out" id="tk-asleep">${L('مقفولة دلوقتي', 'Off now')}</span>`} <span class="muted">${esc(s.version || '')} · ${L('آخر خبر', 'last heard')}: <span class="ltr" style="white-space:nowrap">${esc(dtL(s.last_seen))}</span></span>` : `<span class="muted">${L('ما دخلتش على البرنامج ولا مرة.', 'It has never signed in.')}</span>`}</div>
+      ${s?.info?.waiting ? `<div class="muted">${esc(s.info.waiting)}</div>` : ''}
       ${s && !T.length ? `<div class="muted">${L('هتبقى متصلة بعد ما أول شغلانة تجربة تخلص بنجاح.', 'It counts as connected after the first test job succeeds.')}</div>` : ''}
       ${sc.admin ? `<div><label class="chk" style="display:flex;gap:8px;align-items:center;margin:4px 0"><input style="width:auto;flex:none;margin:0" type="checkbox" id="tk-on" ${sc.on ? 'checked' : ''}> ${L('افتح محطة Tekla لمشاريع الديتيلينج', 'Open the Tekla station for detailing projects')}</label></div>` : ''}</div>`;
+    if (!test && !jobs.some(j => j.state !== 'uploading')) $('#tk-st').insertAdjacentHTML('beforeend', tkSteps(sources?.length ? 1 : 0));      // nothing sent yet: where the job stands
     const c = $('#tk-on'); if (c) c.onchange = async () => { const { error } = await S.sb.from('app_settings').upsert({ key: 'tekla_station', value: c.checked, updated_at: new Date().toISOString() }); if (error) { c.checked = !c.checked; return fail(error); } refresh(true); };
     const fk = JSON.stringify([sc.offer, sc.offer_test, s?.tested, s?.capabilities, sc.on, sc.works, jobs.map(j => [j.id, j.state === 'done' || j.state === 'cancelled'])]), typing = [...($('#tk-new')?.querySelectorAll('input:not([type=checkbox]):not([type=radio])') || [])].some(i => i.value);
     if (force || (fk !== formKey && !typing)) { formKey = fk; if (sc.works) tkForm($('#tk-new'), sc, { job, sources }, jobs, refresh); else $('#tk-new').innerHTML = `<div class="msg wait">${L('للعرض بس. البدء للديتيلر المستلم الشغلانة أو رئيس القسم.', 'View only. The assigned detailer or the head of the department starts it.')}</div>`; }
@@ -178,6 +208,7 @@ async function pageTekla(job, focus) {
     const B = $('#tk-jobs'); B.innerHTML = (now.length ? now.map(j => tkCard(j, sc, D)).join('') : `<div class="muted">${L('لسه مفيش طلبات.', 'No requests yet.')}</div>`) + (old.length ? `<details style="margin-top:12px"><summary>${L('طلبات أقدم', 'Older requests')} (${old.length})</summary>${old.map(j => tkCard(j, { ...sc, works: false }, D)).join('')}</details>` : '');
     if (focus) { $(`[data-tkj="${focus}"]`, B)?.scrollIntoView({ block: 'start' }); focus = null; }
     const file = id => D.files.find(f => f.id === id), run = (el, fn) => async () => { el.disabled = true; try { await fn(); } catch (e) { fail(tkWords(e)); } finally { el.disabled = false; } };
+    $$('[data-tkg]', B).forEach(a => a.onclick = run(a, async () => { for (const id of a.dataset.tkg.split(',')) await tkSave(file(id)); }));
     $$('[data-tkf]', B).forEach(a => a.onclick = run(a, () => tkSave(file(a.dataset.tkf)))); $$('[data-tkv]', B).forEach(a => a.onclick = run(a, () => tkView(file(a.dataset.tkv))));
     const answer = async (i, o, t) => { await tkRpc('tk_answer', { p_item: Number(i), p_option: o, p_text: t }); await refresh(true); };
     $$('[data-tki]', B).forEach(w => { const t = $('[data-tkt]', w); $$('[data-tko]', w).forEach(b => b.onclick = run(b, () => answer(w.dataset.tki, b.dataset.tko, t?.value.trim() || null))); const s1 = $('[data-tks]', w); if (s1) s1.onclick = run(s1, async () => { if (!t.value.trim()) return toast(L('اكتب الإجابة', 'Write the answer'), true); await answer(w.dataset.tki, null, t.value.trim()); }); });
@@ -194,7 +225,8 @@ async function pageTekla(job, focus) {
 }
 PAGES.tekla = { t: L('موديل Tekla', 'Tekla model'), ico: '🏗', g: 'eng', sub: 'detail_work', permAs: 'detail_work', r: async () => { const { job, focus } = S._tk || {}; if (!job) return S._tk?.test ? pageTekla(null, focus) : go('detail_work');
   const { data, error } = await S.sb.from('eng_jobs').select('*').eq('id', job).maybeSingle(); if (error) return fail(error); if (!data) { toast(L('الشغلانة دي مش موجودة', 'This job no longer exists'), true); return go('detail_work'); } return pageTekla(data, focus); } };
-const tkGo = o => { S._tk = o; go('tekla'); };
+/** a request of a project opens inside the job's detailing page; the test area has its own page */
+const tkGo = o => { S._tk = o; if (o.job && PAGES.detail_job) { S._dn = o.job; S._tkFocus = o.focus; return go('detail_job'); } go('tekla'); };
 NOTICE_GO.tekla = n => { S.sb.from('tk_jobs').select('id,eng_job,test').eq('id', Number(n.ref)).maybeSingle().then(({ data }) => data && tkGo({ job: data.eng_job, test: data.test, focus: data.id })); return 'detail_work'; }; NOTICE_MOD.tekla = 'eng';
 /** the buttons stay away until the manager opens the station; the manager sees them at once, to test */
 async function tkFlag() { try { const { data } = await S.sb.from('app_settings').select('value').eq('key', 'tekla_station').maybeSingle(); return data?.value === true || data?.value === 'true'; } catch (e) { return false; } }
