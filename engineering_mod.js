@@ -507,7 +507,7 @@ paintLibrary = async function (el) {
     <h3 class="sec">🧪 Paint systems</h3><div id="ps-g"></div>`;
   const edit = r => { const X = { ...(r?.props || {}) };
     const m = modal({ wide: true, title: r ? r.name : L('دهان جديد', 'New paint'), body: `<div class="msg wait" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">📄 ${L('الداتا شيت (PDF)', 'Data sheet (PDF)')} <input type="file" id="p-ds" accept=".pdf,image/*">
-        ${r?.datasheet_path ? `<span class="link" id="p-dso">📎 ${L('الداتا شيت المحفوظ', 'saved data sheet')}</span>` : ''}<button class="btn green sm" type="button" id="p-ai">✨ ${L('اقرأ بـ RAFCO AI واملا', 'Read with RAFCO AI and fill')}</button><span class="muted" id="p-st"></span></div>
+        ${r?.datasheet_path ? `<span class="link" id="p-dso">📎 ${L('الداتا شيت المحفوظ', 'saved data sheet')}</span>${drvA(r.datasheet_path)}` : ''}<button class="btn green sm" type="button" id="p-ai">✨ ${L('اقرأ بـ RAFCO AI واملا', 'Read with RAFCO AI and fill')}</button><span class="muted" id="p-st"></span></div>
       <div class="form-grid"><div class="field span2"><label>${L('الاسم', 'Name')} *</label><input id="p-n" value="${esc(r?.name || '')}"></div>
       <div class="field"><label>${L('الطبقة', 'Coat')}</label><select id="p-c">${Object.entries(COATS).map(([k, v]) => `<option value="${k}" ${k === r?.coat ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label>DFT µm</label><input type="number" id="p-d" value="${esc(r?.dft_um || '')}"></div>
@@ -698,12 +698,14 @@ async function jobReview(el, j, fs) {
       const its = await fetchAll(() => S.sb.from('fab_items').select('mark,profile,description,qty,length_mm,weight_kg,area_m2').eq('job_id', j.id).eq('kind', kind)).catch(() => []);
       const ag = {}; its.forEach(i => { const x = ag[i.mark] = ag[i.mark] || { ...i, n: 0 }; x.n += kind === 'part' || kind === 'bolt' ? nz(i.qty) || 1 : 1; });
       const L2 = Object.values(ag), tw = L2.reduce((a, x) => a + nz(x.weight_kg) * x.n, 0);
-      B.innerHTML = `<div class="muted">${rows.map(r => `<span class="link" data-o="${rows.indexOf(r)}">📗 ${esc(r.name)}</span>`).join(' · ')}</div>
+      B.innerHTML = `<div class="muted">${rows.map(r => `<span class="link" data-o="${rows.indexOf(r)}">📗 ${esc(r.name)}</span>${drvA(fileRef(r))}`).join(' · ')}</div>
         <div class="tbl-wrap" style="max-height:340px"><table class="grid"><thead><tr><th>Mark</th><th>${kind === 'bolt' ? 'Description' : 'Profile'}</th><th>Qty</th>${kind === 'bolt' ? '' : '<th>Length</th><th>Wt/pc kg</th><th>Wt kg</th>'}</tr></thead><tbody>
         ${L2.map(x => `<tr><td class="ltr"><b>${esc(x.mark)}</b></td><td class="ltr">${esc(kind === 'bolt' ? x.description || '' : x.profile || '')}</td><td class="num">${fmt(x.n)}</td>${kind === 'bolt' ? '' : `<td class="num">${fmt(x.length_mm)}</td><td class="num">${fmt(x.weight_kg, 1)}</td><td class="num">${fmt(nz(x.weight_kg) * x.n, 1)}</td>`}</tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="2">${L('الإجمالي', 'Total')} (${L2.length})</td><td class="num">${fmt(L2.reduce((a, x) => a + x.n, 0))}</td>${kind === 'bolt' ? '' : `<td></td><td></td><td class="num"><b>${fmt(tw / 1000, 3)} t</b></td>`}</tr></tfoot></table></div>`;
       $$('[data-o]', B).forEach(a => a.onclick = () => downloadPath(fileRef(rows[Number(a.dataset.o)]), rows[Number(a.dataset.o)].name));
-    } else folderViewer(B, rows.map(r => ({ ...r })), { title: grp[k] || k, zip: `${j.project_no}_${k}` }); };
+    } else folderViewer(B, rows.map(r => ({ ...r })), { title: grp[k] || k, zip: `${j.project_no}_${k}`,
+      // the Drive folder of this phase and revision; only when a file here is on the Drive
+      drive: rows.some(x => String(fileRef(x)).startsWith('gdrive:')) && ['design', 'detailing'].includes(j.stage) ? () => driveFolderUrl(j.project_no, j.stage, j.id) : null }); };
   $$('[data-jr]', el).forEach(a => a.onclick = () => show(a.dataset.jr)); if (kinds.length) show(kinds[0]);
 }
 async function weightCheck(j, bg) {

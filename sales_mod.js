@@ -72,7 +72,7 @@ async function pageRfqs() {
   if (S._rfqSt != null) { $('#f-st').value = S._rfqSt; S._rfqSt = null; }   // round 10: from the dashboard "By status"
   // an approved order stays in the list, with its contract one click away
   const cols = rfqCols().map(c => c.key !== 'status' ? c : { ...c, f: r => { const k = r.status === 'won' && conOf[r.id];
-    return !k ? stPill(r.status) : `<span class="pill in">✔ ${L('تم اعتماد العقد', 'Contract approved')}</span>${k.file_path ? ` <span class="link" data-con="${r.id}">📑 ${L('افتح العقد', 'Open contract')}</span>` : ''}`; } });
+    return !k ? stPill(r.status) : `<span class="pill in">✔ ${L('تم اعتماد العقد', 'Contract approved')}</span>${k.file_path ? ` <span class="link" data-con="${r.id}">📑 ${L('افتح العقد', 'Open contract')}</span>${drvA(k.file_path)}` : ''}`; } });
   $('#r-grid').addEventListener('click', e => { const a = e.target.closest('[data-con]'); if (!a) return; e.stopPropagation();   // before the row opens the order
     downloadPath(conOf[a.dataset.con].file_path); }, true);
   const g = grid($('#r-grid'), { cols, rows: [], onRow: r => openRfq(r.id) });

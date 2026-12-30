@@ -76,7 +76,7 @@ async function sdnCancel(d) { const why = await prompt2(L('سبب الإلغاء
       <div class="sd-sign">${box('Store / المخازن', a, d.s1_name, d.s1_at)}${box('Site / الموقع', b, d.s2_name || '', d.s2_at, D.paper_path ? 'Signed on paper / موقّع على ورق' : '')}</div></div>`; }; }
 { const base = storeDocOpen; storeDocOpen = async function (x) { const d = typeof x === 'object' ? x : (await S.sb.from('store_docs').select('*').eq('id', x).maybeSingle()).data; await base(d || x); if (d?.kind !== 'sdn') return;
     const md = $$('.modal-bg').pop(), foot = $('.modal-f', md); if (!foot) return; const close = () => md.remove(), add = (id, cls, t, fn) => { foot.insertAdjacentHTML('beforeend', `<button class="btn ${cls}" id="${id}">${t}</button>`); $('#' + id, foot).onclick = () => { close(); fn(d); }; };
-    if (d.data?.paper_path) { foot.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="sn-vp">📎 ${L('المستند الموقّع', 'Signed paper')}</button>`); $('#sn-vp', foot).onclick = () => sdOpenPath(d.data.paper_path); }
+    if (d.data?.paper_path) { foot.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="sn-vp">📎 ${L('المستند الموقّع', 'Signed paper')}</button>${drvA(d.data.paper_path)}`); $('#sn-vp', foot).onclick = () => sdOpenPath(d.data.paper_path); }
     const ed = isStoreEd() && !posIs('viewer'); if (d.status === 'wait_site' && sdnCanRecv()) add('sn-rc', '', '✔ ' + L('سجّل الاستلام', 'Record the receipt'), sdnReceive);
     if (d.status === 'wait_site' && ed) add('sn-ap', 'ghost', '📎 ' + L('ارفع المستند الموقّع', 'Attach the signed paper'), sdnPaper);
     if (ed && (d.status === 'wait_site' || (d.status === 'done' && isCEO()))) add('sn-cx', 'red', L('إلغاء', 'Cancel'), sdnCancel); }; }

@@ -60,7 +60,7 @@ const procMgrOnly = () => headOf('procurement');
     if (box && (rc.length || p.delivery_status === 'partial')) box.insertAdjacentHTML('afterend', `<div class="card" style="margin:6px 0"><b>📥 ${L('الاستلامات', 'Receipts')}</b>
       ${p.delivery_status === 'partial' ? ` <span class="pill ret">${L('استلام جزئي — متبقي', 'Partly received — left')} ${fmt(left)}</span>` : p.received_at ? ` <span class="pill in">✔ ${L('اتستلم بالكامل', 'Fully received')}</span>` : ''}
       <table class="lines" style="margin-top:6px"><thead><tr><th>#</th><th>${L('التاريخ', 'Date')}</th><th>DN</th><th>${L('البنود', 'Lines')}</th><th>${L('استلمها', 'By')}</th><th></th></tr></thead><tbody>
-      ${rc.map((r, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(r.rcv_date || '')}</td><td class="ltr">${esc(r.dn_no || '')}</td><td class="ltr">${(r.lines || []).map(l => `${esc(l.code || l.descr || '')} × ${fmt(l.qty)}`).join('، ')}</td><td>${esc(r.by_name || '')}${r.site ? ' 🏗' : ''}</td><td>${r.dn_path ? `<span class="link" data-dnp="${esc(r.dn_path)}">🚚 DN</span>` : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">—</td></tr>`}</tbody></table></div>`);
+      ${rc.map((r, i) => `<tr><td>${i + 1}</td><td class="ltr">${esc(r.rcv_date || '')}</td><td class="ltr">${esc(r.dn_no || '')}</td><td class="ltr">${(r.lines || []).map(l => `${esc(l.code || l.descr || '')} × ${fmt(l.qty)}`).join('، ')}</td><td>${esc(r.by_name || '')}${r.site ? ' 🏗' : ''}</td><td>${r.dn_path ? `<span class="link" data-dnp="${esc(r.dn_path)}">🚚 DN</span>${drvA(r.dn_path)}` : ''}</td></tr>`).join('') || `<tr><td colspan="6" class="muted">—</td></tr>`}</tbody></table></div>`);
     $$('[data-dnp]').forEach(a => a.onclick = () => downloadPath(a.dataset.dnp));
     // substitutions on this PO (waiting / approved / rejected)
     const subs = await fetchAll(() => S.sb.from('po_lines').select('*').eq('po_id', id).not('sub_status', 'is', null)).catch(() => []);
@@ -129,7 +129,7 @@ reviewVendorInvoice = async function (poId, invId) {
       <div class="kpi"><div class="v num">${money(prevOk)}</div><div class="l">${L('فواتير اتعتمدت قبل كده', 'Approved before')}</div></div>
       <div class="kpi"><div class="v num">${money(recVal)}</div><div class="l">${L('قيمة اللي اتستلم فعلاً', 'Value actually received')}</div></div></div>
     <p>${t ? `${L('الدفعة', 'Instalment')}: <b>${fmt(t.pct, 2)}% — ${esc(t.text || '')}</b> (${money(nz(p.total) * nz(t.pct) / 100)}) — ` : ''}${L('تاريخ الفاتورة', 'Invoice date')}: <b class="num">${esc(v.inv_date || '')}</b> — ${L('رفعها', 'By')}: ${esc(v.by_name || '')} — ${L('الرقم الضريبي', 'VAT no.')}: ${esc(sup.vat_no || '—')}
-      ${v.path ? ` — <span class="link" id="vr-iv">🧾 ${L('ملف الفاتورة', 'Invoice file')}</span>` : ''} ${p.dn_path ? ` — <span class="link" id="vr-dn">🚚 ${L('إشعار التسليم', 'Delivery note')}</span>` : ''} — <span class="link" id="vr-po">📄 ${L('أمر الشراء', 'PO')}</span></p>
+      ${v.path ? ` — <span class="link" id="vr-iv">🧾 ${L('ملف الفاتورة', 'Invoice file')}</span>${drvA(v.path)}` : ''} ${p.dn_path ? ` — <span class="link" id="vr-dn">🚚 ${L('إشعار التسليم', 'Delivery note')}</span>${drvA(p.dn_path)}` : ''} — <span class="link" id="vr-po">📄 ${L('أمر الشراء', 'PO')}</span></p>
     ${prevOk + nz(v.amount) > nz(p.total) + 1 ? `<div class="msg err">⚠ ${L('مجموع الفواتير أكبر من أمر الشراء', 'Invoices exceed the PO value')}</div>` : ''}
     <div class="field" style="margin-top:8px"><label>${L('ملاحظات (لو هترفض اكتب السبب)', 'Notes (reason if rejecting)')}</label><textarea id="vr-n" rows="2"></textarea></div>`,
     foot: `<button class="btn red" id="vr-x">✖ ${L('رفض — يرجع للمشتريات', 'Reject — back to procurement')}</button><button class="btn green" id="vr-ok">✔ Approve — ${L('فاتورة مستحقة', 'payable invoice')}</button>` });
@@ -239,16 +239,16 @@ async function openFileRow(row) {   // view in the app when the browser can show
 // "folder" action in the server function drive-files; it answers with Drive's plain list of that one folder.
 const DRIVE_LINKS = true;
 const _drvFolder = {};
-function driveFolderUrl(pcode, folder) {   // asked once per folder; an error is not kept, so opening the folder again tries again
-  const k = pcode + '/' + folder; if (_drvFolder[k]) return _drvFolder[k];
-  return _drvFolder[k] = (async () => { const r = await fnFetch(`a=folder&pcode=${encodeURIComponent(pcode)}&folder=${encodeURIComponent(folder)}`); const j = await r.json().catch(() => ({}));
+function driveFolderUrl(pcode, folder, job) {   // asked once per folder; an error is not kept, so opening the folder again tries again
+  const k = pcode + '/' + folder + (job ? '/' + job : ''); if (_drvFolder[k]) return _drvFolder[k];
+  return _drvFolder[k] = (async () => { const r = await fnFetch(`a=folder&pcode=${encodeURIComponent(pcode)}&folder=${encodeURIComponent(folder)}${job ? '&job=' + job : ''}`); const j = await r.json().catch(() => ({}));
     if (!r.ok || !/^https:\/\/drive\.google\.com\//.test(j.url || '')) throw new Error(j.error || 'Drive ' + r.status); return j.url; })().catch(e => { delete _drvFolder[k]; throw e; });
 }
 function folderViewer(el, rows, opt = {}) {
   el._fv = opt;
   let cwd = opt.start || '', drv = typeof opt.drive === 'string' ? opt.drive : null, drvWhy = '';
-  const drvBtn = () => drv ? `<a class="btn ghost sm" data-fv="drive" href="${esc(drv)}" target="_blank" rel="noopener">🔗 Google Drive</a>`
-    : `<button class="btn ghost sm" data-fv="drive" disabled title="${esc(drvWhy || (opt.drive ? L('بيجيب لينك الفولدر…', 'Getting the folder link…') : L('مفيش لينك للفولدر ده في البرنامج', 'The program has no link for this folder')))}">🔗 Google Drive</button>`;
+  const drvBtn = () => !opt.drive ? '' : drv ? `<a class="btn ghost sm" data-fv="drive" href="${esc(drv)}" target="_blank" rel="noopener">🔗 Google Drive</a>`
+    : `<button class="btn ghost sm" data-fv="drive" disabled title="${esc(drvWhy || L('بيجيب لينك الفولدر…', 'Getting the folder link…'))}">🔗 Google Drive</button>`;
   const draw = () => {
     const pre = cwd ? cwd + '/' : '', inDir = rows.filter(r => r.name.startsWith(pre));
     const dirs = [...new Set(inDir.map(r => r.name.slice(pre.length)).filter(n => n.includes('/')).map(n => n.split('/')[0]))].sort();
@@ -261,7 +261,7 @@ function folderViewer(el, rows, opt = {}) {
       <div class="fv-list">${!dirs.length && !files.length ? `<div class="muted" style="padding:10px">${L('فاضي', 'Empty')}</div>` : ''}
         ${dirs.map(d => { const n = rows.filter(r => r.name.startsWith(pre + d + '/')); return `<div class="fv-i dir" data-dir="${esc(d)}">📁 <b>${esc(d)}</b> <span class="muted">${n.length}</span>${n.some(isNew) ? ' <span class="pill ret">New</span>' : ''}</div>`; }).join('')}
         ${files.map(r => `<div class="fv-i file" data-f="${rows.indexOf(r)}" title="${L('دبل كليك يفتح الملف', 'Double-click to open')}">${/\.pdf$/i.test(r.name) ? '📕' : /\.(xlsx?|csv)$/i.test(r.name) ? '📗' : /\.(docx?)$/i.test(r.name) ? '📘' : /\.(dwg|dxf|ifc|db1)$/i.test(r.name) ? '📐' : /\.(png|jpe?g|gif|webp)$/i.test(r.name) ? '🖼' : '📄'} <span class="ltr">${esc(r.name.slice(pre.length))}</span>
-          ${isNew(r) ? '<span class="pill ret">New</span>' : ''} <span class="muted">${esc(r.uploaded_by_name || r.by || '')} ${esc(String(r.created_at || r.at || '').slice(0, 10))}</span><span class="grow"></span>${opt.fileLinks && driveUrl(r.path || fileRef(r)) ? `<a class="link" data-drv href="${esc(driveUrl(r.path || fileRef(r)))}" target="_blank" rel="noopener" title="${L('افتح الملف في Google Drive من غير تنزيل', 'Open the file in Google Drive without downloading')}">🔗 Drive</a> &nbsp; ` : ''}<span class="link" data-dl="${rows.indexOf(r)}">⬇</span></div>`).join('')}</div></div>`;
+          ${isNew(r) ? '<span class="pill ret">New</span>' : ''} <span class="muted">${esc(r.uploaded_by_name || r.by || '')} ${esc(String(r.created_at || r.at || '').slice(0, 10))}</span><span class="grow"></span>${opt.fileLinks !== false && DRIVE_LINKS && driveUrl(r.path || fileRef(r)) ? `<a class="link drv-l" data-drv href="${esc(driveUrl(r.path || fileRef(r)))}" target="_blank" rel="noopener" title="${L('افتح الملف في Google Drive من غير تنزيل', 'Open the file in Google Drive without downloading')}">🔗 Drive</a> &nbsp; ` : ''}<span class="link" data-dl="${rows.indexOf(r)}">⬇</span></div>`).join('')}</div></div>`;
     $$('[data-cd]', el).forEach(a => a.onclick = () => { cwd = a.dataset.cd; draw(); });
     $$('[data-dir]', el).forEach(a => { a.ondblclick = a.onclick = () => { cwd = pre + a.dataset.dir; draw(); }; });
     $$('[data-f]', el).forEach(a => a.ondblclick = () => openFileRow(rows[Number(a.dataset.f)]));
@@ -760,7 +760,7 @@ async function subconTab(el, pno) {
         <div class="muted">${esc(r.scope || '')}${r.duration ? ' — ' + L('المدة', 'Duration') + ': ' + esc(r.duration) : ''}${r.location ? ' — ' + esc(r.location) : ''}</div>
         ${po && po.status !== 'draft' ? `<div style="margin-top:6px"><b>${L('نسبة الإنجاز', 'Progress')}:</b> ${pbar(nz(r.progress), 160)} ${pm ? `<button class="btn ghost sm" data-scp="${r.id}">✎ ${L('تحديث', 'Update')}</button>` : ''}
           <span style="margin-inline-start:12px">${L('اتصرف/مستحق', 'Approved')}: <b class="num">${money(paid)}</b> / ${money(po.total)}</span> ${pm ? `<button class="btn green sm" data-scpay="${r.id}">💰 ${L('طلب دفعة', 'Payment request')}</button>` : ''}</div>
-          ${ps.length ? `<table class="lines" style="margin-top:6px"><thead><tr><th>#</th><th>${L('الدفعة', 'Instalment')}</th><th>${L('المبلغ', 'Amount')}</th><th>${L('المستخلص', 'Statement')}</th><th>${L('الحالة', 'Status')}</th></tr></thead><tbody>${ps.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.term_text || '')}</td><td class="num">${money(x.amount)}</td><td>${x.file_path ? `<span class="link" data-spf="${esc(x.file_path)}">📎</span>` : ''}</td><td><span class="pill ${SP_ST[x.status]?.[1]}">${esc(SP_ST[x.status]?.[0])}</span>${x.note ? ' — ' + esc(x.note) : ''}</td></tr>`).join('')}</tbody></table>` : ''}` : ''}</div>`; }).join('') || `<div class="empty">${L('مفيش مقاولين باطن على المشروع', 'No sub-contractors on this project')}</div>`}`;
+          ${ps.length ? `<table class="lines" style="margin-top:6px"><thead><tr><th>#</th><th>${L('الدفعة', 'Instalment')}</th><th>${L('المبلغ', 'Amount')}</th><th>${L('المستخلص', 'Statement')}</th><th>${L('الحالة', 'Status')}</th></tr></thead><tbody>${ps.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.term_text || '')}</td><td class="num">${money(x.amount)}</td><td>${x.file_path ? `<span class="link" data-spf="${esc(x.file_path)}">📎</span>${drvA(x.file_path)}` : ''}</td><td><span class="pill ${SP_ST[x.status]?.[1]}">${esc(SP_ST[x.status]?.[0])}</span>${x.note ? ' — ' + esc(x.note) : ''}</td></tr>`).join('')}</tbody></table>` : ''}` : ''}</div>`; }).join('') || `<div class="empty">${L('مفيش مقاولين باطن على المشروع', 'No sub-contractors on this project')}</div>`}`;
   $('#sc-new', el)?.addEventListener('click', () => subconRequest(pno, () => subconTab(el, pno)));
   $$('[data-po]', el).forEach(a => a.onclick = () => openPo(Number(a.dataset.po)));
   $$('[data-spf]', el).forEach(a => a.onclick = () => downloadPath(a.dataset.spf));

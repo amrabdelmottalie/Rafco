@@ -427,7 +427,7 @@ async function poInvoicesBox(p) {
     <div style="margin-top:10px"><b>🧾 ${L('فواتير المورد', 'Supplier invoices')}</b> (${invs.length}) ${proc && open && p.status !== 'draft' ? `<button class="btn green sm" id="pi-add">+ ${L('إضافة فاتورة', 'Add invoice')}</button>` : ''}</div>
     ${invs.length ? `<table class="lines" style="margin-top:6px"><thead><tr><th>${L('رقم', 'No.')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('المبلغ', 'Amount')}</th><th>${L('الدفعة', 'Instalment')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
       ${invs.map(v => `<tr><td class="ltr"><b>${esc(v.inv_no)}</b></td><td class="ltr">${esc(v.inv_date || '')}</td><td class="num">${money(v.amount)}</td><td>${v.term_idx != null && T[v.term_idx] ? `${Number(v.term_idx) + 1}. ${esc(T[v.term_idx].text || '')}` : '—'}</td>
-        <td><span class="pill ${PI_ST[v.status]?.[1] || 'gray'}">${esc(PI_ST[v.status]?.[0] || v.status)}</span>${v.note ? ' — ' + esc(v.note) : ''}</td><td>${v.path ? `<span class="link" data-piv="${esc(v.path)}">📎</span>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
+        <td><span class="pill ${PI_ST[v.status]?.[1] || 'gray'}">${esc(PI_ST[v.status]?.[0] || v.status)}</span>${v.note ? ' — ' + esc(v.note) : ''}</td><td>${v.path ? `<span class="link" data-piv="${esc(v.path)}">📎</span>${drvA(v.path)}` : ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
   box.after(card);
   $$('[data-piv]', card).forEach(a => a.onclick = () => downloadPath(a.dataset.piv));
   $('#pw-inv')?.remove();   // the old single-invoice button

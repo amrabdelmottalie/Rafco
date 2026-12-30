@@ -229,6 +229,7 @@ async function ddDelete(draft) {
 }
 /** the links of a set: PDF, ZIP, and the reactions as Excel */
 function ddWire(el, rows) {
+  drvDrawings($$('[data-ddf]', el), 'ddf').catch(() => {});
   $$('[data-ddf]', el).forEach(a => a.onclick = async () => { const [id, kind] = a.dataset.ddf.split('|'), d = rows.find(q => String(q.id) === id), f = d.result.files.find(q => q.kind === kind);
     try { const { data: fs } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', d.id), r = (fs || []).find(q => q.name.endsWith('.' + kind)); await downloadPath(r ? fileRef(r) : f.path, r ? r.name : f.name); } catch (e) { fail(e); } });
   $$('[data-ddx]', el).forEach(a => a.onclick = async () => { try { const f = await ddRxFile(rows.find(q => String(q.id) === a.dataset.ddx)), u = URL.createObjectURL(f), x = document.createElement('a'); x.href = u; x.download = f.name; x.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); } catch (e) { fail(e); } });

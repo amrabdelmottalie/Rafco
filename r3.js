@@ -302,8 +302,8 @@ const INV_ST = { none: [L('مفيش فاتورة', 'No invoice'), 'gray'], pendi
     const is = INV_ST[p.invoice_status || 'none'];
     $('#page .kpis')?.insertAdjacentHTML('afterend', `<div class="po-docs">${site ? `<span class="pill ret">🏗 ${L('التسليم على الموقع', 'Delivered to site')}${p.rent ? ' — ' + L('إيجار', 'rent') + ' ' + (p.rent_days || '') + ' ' + L('يوم', 'days') : ''}</span>` : ''}
       ${p.received_at ? `<span class="pill in">✔ ${L('وصلت', 'Received')} ${esc(String(p.received_at).slice(0, 10))} — ${esc(p.received_by_name || '')}</span>` : `<span class="pill gray">${L('لسه موصلتش', 'Not received yet')}</span>`}
-      ${p.dn_path ? `<span class="link" id="pw-dn">🚚 ${L('إشعار تسليم المورد', 'Supplier delivery note')}</span>` : ''}
-      ${p.invoice_path ? `<span class="link" id="pw-iv">🧾 ${L('الفاتورة', 'Invoice')} ${esc(p.invoice_no || '')} — ${money(p.invoice_amount)}</span>` : ''}
+      ${p.dn_path ? `<span class="link" id="pw-dn">🚚 ${L('إشعار تسليم المورد', 'Supplier delivery note')}</span>${drvA(p.dn_path)}` : ''}
+      ${p.invoice_path ? `<span class="link" id="pw-iv">🧾 ${L('الفاتورة', 'Invoice')} ${esc(p.invoice_no || '')} — ${money(p.invoice_amount)}</span>${drvA(p.invoice_path)}` : ''}
       <span class="pill ${is[1]}">${esc(is[0])}</span>${p.invoice_status === 'rejected' && p.invoice_note ? ` <span class="muted">— ${esc(p.invoice_note)}</span>` : ''}</div>`);
     if ($('#pw-dn')) $('#pw-dn').onclick = () => downloadPath(p.dn_path); if ($('#pw-iv')) $('#pw-iv').onclick = () => downloadPath(p.invoice_path); }; }
 function poInvoice(p) {

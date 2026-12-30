@@ -41,7 +41,7 @@ async function storeDocOpen(idOrDoc) {
   const html = await storeDocHtml(d);
   const m = modal({ wide: true, title: `📄 ${d.doc_no} — ${SD_KIND[d.kind]?.[0] || d.kind}`, body: html,
     foot: `<button class="btn green" id="sd-pdf">🖨 ${L('PDF / طباعة', 'PDF / print')}</button>${d.kind === 'grn' && d.status === 'wait_qc' && canQC() ? `<button class="btn" id="sd-qc">🔍 ${L('افحص واعتمد', 'Inspect and approve')}</button>` : ''}
-      ${d.kind === 'miv' && d.status === 'wait_prod' && isProdMgr() ? `<button class="btn" id="sd-rcv">✔ ${L('استلمت — وقّع', 'Received — sign')}</button>` : ''}${d.file_path ? `<button class="btn ghost" id="sd-f">📁 ${L('النسخة المحفوظة', 'Archived copy')}</button>` : ''}` });
+      ${d.kind === 'miv' && d.status === 'wait_prod' && isProdMgr() ? `<button class="btn" id="sd-rcv">✔ ${L('استلمت — وقّع', 'Received — sign')}</button>` : ''}${d.file_path ? `<button class="btn ghost" id="sd-f">📁 ${L('النسخة المحفوظة', 'Archived copy')}</button>${drvA(d.file_path)}` : ''}` });
   $('#sd-pdf', m.el).onclick = () => printDoc(html, `${d.doc_no}.pdf`);
   if ($('#sd-qc', m.el)) $('#sd-qc', m.el).onclick = () => { m.close(); grnQc(d); };
   if ($('#sd-rcv', m.el)) $('#sd-rcv', m.el).onclick = async () => { m.close(); await mivReceive(d); };
@@ -229,7 +229,7 @@ async function newConsReq() {
 async function grnQc(d) {
   if (!d || d.status !== 'wait_qc') return; const D = d.data || {}; await qcTeamLoad();
   const m = modal({ wide: true, title: `🔍 ${d.doc_no} — ${D.po_no} — ${L('فحص استلام', 'Receipt inspection')}`, body: `<p>${esc(D.supplier || '')} — <span class="ltr">${esc(d.project_no || '')}</span> ${esc(pname(d.project_no) || '')} — DN ${esc(D.dn || '')} — ${L('استلمه', 'Received by')} ${esc(d.s1_name || '')}</p>
-      <div class="mq-bar">${D.dn_path ? `<button class="btn ghost sm" data-of="${esc(D.dn_path)}">📄 ${L('إشعار التسليم', 'Delivery note')}</button>` : ''}${D.mtc_path ? `<button class="btn ghost sm" data-of="${esc(D.mtc_path)}">📜 MTC</button>` : `<span class="pill out">${L('مفيش شهادة مطحنة MTC', 'No MTC')}</span>`}
+      <div class="mq-bar">${D.dn_path ? `<button class="btn ghost sm" data-of="${esc(D.dn_path)}">📄 ${L('إشعار التسليم', 'Delivery note')}</button>${drvA(D.dn_path)}` : ''}${D.mtc_path ? `<button class="btn ghost sm" data-of="${esc(D.mtc_path)}">📜 MTC</button>${drvA(D.mtc_path)}` : `<span class="pill out">${L('مفيش شهادة مطحنة MTC', 'No MTC')}</span>`}
         <button class="btn ghost sm" id="gq-allok">✔ ${L('قبول الكل', 'Accept all')}</button></div>
       ${qcNameField('gq-by', L('مين من الجودة استلم (للكل)', 'Who in Quality received (all lines)'))}
       <table class="lines"><thead><tr><th>${L('الصنف', 'Item')}</th><th>${L('اتسلم', 'Delivered')}</th><th>Heat No.</th><th style="width:100px">${L('مقبول', 'Accepted')}</th><th style="width:100px">${L('مرفوض', 'Rejected')}</th><th>QC Name</th><th>${L('ملاحظة', 'Note')}</th></tr></thead><tbody>

@@ -193,7 +193,7 @@ cadView = async function (row, ctx = {}) {
     V.bg._dispose = () => { F.call('dispose').catch(() => {}); F.close(); };
     V.tools.innerHTML = `<input type="search" class="vw-q" placeholder="${L('دوّر في الكلام… RF5 أو C-3', 'Find text… RF5 or C-3')}"><button class="btn ghost sm vw-prev">‹</button><span class="vw-n muted"></span><button class="btn ghost sm vw-next">›</button>
       <button class="btn ghost sm vw-fit">⤢ ${L('الكل', 'Fit')}</button><button class="btn ghost sm vw-ms">📏 ${L('قياس', 'Measure')}</button><button class="btn ghost sm vw-ly">☰ ${L('الليرات', 'Layers')}</button>
-      ${(info.layouts || []).length > 1 ? `<select class="vw-lo">${info.layouts.map(n => `<option>${esc(n)}</option>`).join('')}</select>` : ''}<button class="btn ghost sm vw-pdf">🖨 PDF</button><button class="btn ghost sm vw-dl">⬇ ${L('الأصلي', 'Original')}</button>`;
+      ${(info.layouts || []).length > 1 ? `<select class="vw-lo">${info.layouts.map(n => `<option>${esc(n)}</option>`).join('')}</select>` : ''}<button class="btn ghost sm vw-pdf">🖨 PDF</button><button class="btn ghost sm vw-dl">⬇ ${L('الأصلي', 'Original')}</button>${drvA(row.path || fileRef(row))}`;
     $('.vw-fit', V.tools).onclick = () => F.call('fit'); $('.vw-dl', V.tools).onclick = () => downloadPath(row.path, row.name);
     $('.vw-pdf', V.tools).onclick = async () => { const url = await F.call('snapshot'); printPages(`<div style="text-align:center"><img src="${url}" style="max-width:100%;max-height:250mm"></div>`, row.name.replace(/\.\w+$/, '') + '.pdf', { lh: false }); };
     $('.vw-lo', V.tools)?.addEventListener('change', e => F.call('layout', { name: e.target.value }));
@@ -205,7 +205,7 @@ cadView = async function (row, ctx = {}) {
     $('.vw-ly', V.tools).onclick = async () => { const ls = await F.call('layers'); V.card.innerHTML = `<div class="vw-ch"><b>☰ ${L('الليرات', 'Layers')}</b><span class="grow"></span><span class="vw-cx">✕</span></div><div class="vw-ls">${ls.map((l, i) => `<label class="chk"><input type="checkbox" data-ly="${i}" ${l.on !== false ? 'checked' : ''}> ${esc(l.name)}</label>`).join('')}</div>`;
       V.card.classList.remove('hidden'); $('.vw-cx', V.card).onclick = () => V.card.classList.add('hidden'); $$('[data-ly]', V.card).forEach(c => c.onchange = () => F.call('layer', { name: ls[Number(c.dataset.ly)].name, on: c.checked })); };
   } catch (e) { V.msg('⚠ ' + (e.message || e) + ' — ' + L('تقدر تنزّل الملف الأصلي وتفتحه في أوتوكاد', 'you can download the original and open it in AutoCAD')); console.error(e);
-    V.tools.innerHTML = `<button class="btn ghost sm">⬇ ${L('الأصلي', 'Original')}</button>`; $('button', V.tools).onclick = () => downloadPath(row.path, row.name); }
+    V.tools.innerHTML = `<button class="btn ghost sm">⬇ ${L('الأصلي', 'Original')}</button>${drvA(row.path || fileRef(row))}`; $('button', V.tools).onclick = () => downloadPath(row.path, row.name); }
 };
 // the engine's light 3D view (.glb) of a 3D model .dxf / .ifc
 async function glbView(row, ctx = {}) {

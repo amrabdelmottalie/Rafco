@@ -66,7 +66,7 @@ const custPill = c => { const age = Math.floor((Date.now() - new Date(c.last_set
 const custCols = R => [{ key: 'exp_date', label: L('التاريخ', 'Date'), f: l => `<span class="num">${esc(l.exp_date)}</span>` }, { key: 'exp_type', label: L('النوع', 'Type'), f: l => esc(custType(l.exp_type)) },
   { key: 'target', label: L('على', 'Charged to'), f: l => custTarget(l, R) }, { key: 'descr', label: L('البيان', 'Description'), f: l => esc([l.vendor, l.descr].filter(Boolean).join(' — ')) },
   { key: 'amount', label: 'SAR', num: true, sum: true }, { key: 'vat', label: L('ضريبة', 'VAT'), num: true, sum: true },
-  { key: 'photo_path', label: '📷', f: l => l.photo_path ? '📷' : `<span class="neg">${L('مفيش', 'none')}</span>` },
+  { key: 'photo_path', label: '📷', f: l => l.photo_path ? '📷' + drvA(l.photo_path) : `<span class="neg">${L('مفيش', 'none')}</span>` },
   { key: 'status', label: L('الحالة', 'Status'), f: l => `<span class="pill ${CL_ST[l.status]?.[2] || ''}">${esc(L(CL_ST[l.status]?.[0] || l.status, CL_ST[l.status]?.[1] || l.status))}</span>${l.acc_note ? `<div class="muted">${esc(l.acc_note)}</div>` : ''}` }];
 function custLineView(l) { if (l.photo_path) openFileRow({ path: l.photo_path, name: l.photo_path.split('/').pop() }); }
 async function custLineForm(c, l, done) {

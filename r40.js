@@ -36,8 +36,8 @@ async function openReleasedQuote(d, r) {
     <div id="ro-msg"></div><div id="ro-view"></div>` });
   const el = m.el;
   const draw = () => {
-    $('#ro-btns', el).innerHTML = `${d.pdf_path ? `<button class="btn green" id="ro-pv">👁 ${L('افتح الـ PDF', 'Open the PDF')}</button><button class="btn ghost" id="ro-p">⬇ PDF</button>` : ''}
-      ${d.docx_path ? `<button class="btn ghost" id="ro-w">⬇ Word</button>` : ''}
+    $('#ro-btns', el).innerHTML = `${d.pdf_path ? `<button class="btn green" id="ro-pv">👁 ${L('افتح الـ PDF', 'Open the PDF')}</button><button class="btn ghost" id="ro-p">⬇ PDF</button>${drvA(d.pdf_path)}` : ''}
+      ${d.docx_path ? `<button class="btn ghost" id="ro-w">⬇ Word</button>${drvA(d.docx_path)}` : ''}
       ${!d.pdf_path && d.docx_path ? `<button class="btn" id="ro-mk">📄 ${L('اعمل PDF', 'Make PDF')}</button>` : ''}`;
     $('#ro-msg', el).innerHTML = !d.pdf_path && d.pdf_error ? `<div class="pill ret" style="white-space:normal;display:block;padding:8px">PDF ${L('ما اتعملش', 'not made')} — ${esc(pdfErrAr(d.pdf_error))}</div>` : '';
     $('#ro-p', el)?.addEventListener('click', () => downloadPath(d.pdf_path));

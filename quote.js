@@ -167,7 +167,7 @@ async function tabWordQuotes(B, r, blds, legacy) {
       { key: 'attn', label: 'Attn', f: d => esc(d.data?.attn || '') }, { key: 'total', label: 'قبل الضريبة', num: true },
       { key: 'status', label: 'الحالة', f: d => `<span class="pill ${d.status === 'accepted' ? 'in' : d.status === 'rejected' ? 'out' : 'gray'}">${esc(Q_ST[d.status] || d.status)}</span>` },
       { key: 'released_at', label: 'الإصدار', f: d => d.released_at ? `<span class="pill in">صدر ${esc(String(d.released_at).slice(0, 10))}</span>` : '<span class="pill ret">مسودة</span>' },
-      { key: 'pdf_path', label: 'الملف', f: d => d.pdf_path || d.docx_path ? `<span class="link" data-qf="${d.id}">${d.pdf_path ? 'PDF' : 'Word'}</span>` : '' }] });
+      { key: 'pdf_path', label: 'الملف', f: d => d.pdf_path || d.docx_path ? `<span class="link" data-qf="${d.id}">${d.pdf_path ? 'PDF' : 'Word'}</span>${drvA(d.pdf_path || d.docx_path)}` : '' }] });
   $$('[data-qf]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); const d = docs.find(x => String(x.id) === a.dataset.qf); downloadPath(d.pdf_path || d.docx_path); });
   if (legacy.length) grid($('#wq-legacy', B), { footer: false, rows: legacy, onRow: q => quoteActions(r, q),
     cols: [{ key: 'rev', label: 'Rev', f: q => `<span class="ltr">Rev${revS(q.rev)}</span>` }, { key: 'quote_date', label: 'التاريخ' }, { key: 'total', label: 'الإجمالي شامل الضريبة', num: true }] });
@@ -193,7 +193,7 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     B.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
         <span class="link" id="qe-back">→ عروض الأسعار</span><h3 style="margin:0" class="ltr">RAFCO_Quotation_${esc((r.pcode || r.job_no))} — Rev${esc(D.rev)}</h3><div class="grow"></div>
         <button class="btn ghost" id="qe-prev">👁 Preview</button>${ed ? '<button class="btn ai" id="qe-chk" title="RAFCO AI يقارن مواصفاتك بملفات العميل">✨ Check specs by RAFCO AI</button><button class="btn ghost" id="qe-save">حفظ مسودة</button><button class="btn ghost" id="qe-word">تحميل Word</button>' : '<button class="btn ghost" id="qe-word">تحميل Word</button>'}
-        ${rel ? `<button class="btn green" id="qe-rel">📄 ${window.desktop?.docxToPdf ? 'إصدار الكوتيشن PDF وإرساله للسيلز' : 'إصدار الكوتيشن (Word) وإرساله للسيلز'}</button>` : ''}${doc?.pdf_path ? '<button class="btn ghost" id="qe-pdf">PDF</button>' : ''}
+        ${rel ? `<button class="btn green" id="qe-rel">📄 ${window.desktop?.docxToPdf ? 'إصدار الكوتيشن PDF وإرساله للسيلز' : 'إصدار الكوتيشن (Word) وإرساله للسيلز'}</button>` : ''}${doc?.pdf_path ? '<button class="btn ghost" id="qe-pdf">PDF</button>' + drvA(doc?.pdf_path) : ''}
         ${doc && ed ? `<select id="qe-st" class="btn ghost" style="padding:6px">${['draft', 'sent', 'accepted', 'rejected', 'superseded'].map(s => `<option value="${s}" ${doc.status === s ? 'selected' : ''}>${Q_ST[s]}</option>`).join('')}</select>` : ''}
       </div>
       ${D._sq ? sqPointsHtml(D, ed) : ''}<div class="card" dir="ltr"><h3 class="sec" style="margin-top:0">بيانات العرض</h3><div class="form-grid">${H.map(([k, l]) => `<div class="field ${['supply_period', 'erection_period', 'validity', 'scope_title'].includes(k) ? 'span2' : ''}"><label>${l}</label>${inp(k, D[k])}</div>`).join('')}</div></div>
@@ -439,7 +439,7 @@ async function tabReleasedQuotes(B, r) {
   grid($('#rq-grid', B), { footer: false, rows: docs, onRow: d => openReleasedQuote(d, r),   // N113: click a quotation → open / PDF / Word
     cols: [{ key: 'rev', label: 'Rev', f: d => `<b class="ltr">Rev${revS(d.rev)}</b>` }, { key: 'released_at', label: L('تاريخ الإصدار', 'Released'), f: d => `<span class="num">${esc(String(d.released_at).slice(0, 10))}</span>` },
       { key: 'total', label: L('قبل الضريبة', 'Before VAT'), num: true }, { key: 'status', label: L('الحالة', 'Status'), f: d => `<span class="pill ${d.status === 'sent' ? 'in' : 'gray'}">${esc(Q_ST[d.status] || d.status)}</span>` },
-      { key: 'f', label: L('الملف', 'File'), f: d => `${d.pdf_path ? `<span class="link" data-rqp="${d.id}">PDF</span>` : ''} ${d.docx_path ? `<span class="link" data-rqw="${d.id}">Word</span>` : ''}` }] });
+      { key: 'f', label: L('الملف', 'File'), f: d => `${d.pdf_path ? `<span class="link" data-rqp="${d.id}">PDF</span>${drvA(d.pdf_path)}` : ''} ${d.docx_path ? `<span class="link" data-rqw="${d.id}">Word</span>${drvA(d.docx_path)}` : ''}` }] });
   $$('[data-rqp]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); downloadPath(docs.find(x => String(x.id) === a.dataset.rqp).pdf_path); });
   $$('[data-rqw]', B).forEach(a => a.onclick = ev => { ev.stopPropagation(); downloadPath(docs.find(x => String(x.id) === a.dataset.rqw).docx_path); });
 }

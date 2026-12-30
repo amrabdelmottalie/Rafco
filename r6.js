@@ -58,7 +58,7 @@ async function chatLoad(poll) {
   const B = $('#cp-b'); if (!B || (poll && !ms.length)) return;
   ms.forEach(m => { CHAT.files[m.id] = m.files || []; });
   const html = ms.map(m => `<div class="cm ${m.sys ? 'sys' : m.by === S.user?.id ? 'me' : ''}">${m.sys ? '' : `<div class="cm-h"><b>${esc(m.by_name || '')}</b> <span class="muted">${esc(dtL(m.created_at))}</span></div>`}
-    ${m.body ? `<div class="cm-t">${esc(m.body)}</div>` : ''}${(m.files || []).map((f, i) => `<span class="link" data-cf="${m.id}|${i}">📎 ${esc(f.name || 'file')}</span>`).join(' ')}${m.sys ? ` <span class="muted">${esc(dtL(m.created_at))}</span>` : ''}</div>`).join('');
+    ${m.body ? `<div class="cm-t">${esc(m.body)}</div>` : ''}${(m.files || []).map((f, i) => `<span class="link" data-cf="${m.id}|${i}">📎 ${esc(f.name || 'file')}</span>${drvA(f.path)}`).join(' ')}${m.sys ? ` <span class="muted">${esc(dtL(m.created_at))}</span>` : ''}</div>`).join('');
   if (!poll) B.innerHTML = html || `<div class="empty">${L('لسه مفيش رسايل — ابدأ المحادثة', 'No messages yet — start the chat')}</div>`;
   else { const e = $('.empty', B); if (e) e.remove(); B.insertAdjacentHTML('beforeend', html); }
   $$('[data-cf]', B).forEach(a => a.onclick = () => { const [mid, i] = a.dataset.cf.split('|'), f = (CHAT.files[mid] || [])[Number(i)]; if (f) downloadPath(f.path, f.name); });
@@ -260,7 +260,7 @@ workerDays = async function (from, to, pno) {
       if (d.hr_by_name) body.insertAdjacentHTML('afterbegin', `<div class="msg in">✔ ${L('راجعه HR', 'Reviewed by HR')}: <b>${esc(d.hr_by_name)}</b> — ${esc(dtL(d.hr_at))}${d.hr_note ? ' — ' + esc(d.hr_note) : ''} <span class="link" id="dd-hrv">${L('تفاصيل المراجعة', 'Review details')}</span></div>`);
       if ($('#dd-hrv', body)) $('#dd-hrv', body).onclick = () => duesReview(d);
       if (d.status === 'paid') { const ls = await fetchAll(() => S.sb.from('payment_sheet_lines').select('paid_amount,slip_path,slip_ref,slip_date').eq('labour_dues_id', id)).catch(() => []), paid = ls.reduce((a, l) => a + nz(l.paid_amount), 0);
-        body.insertAdjacentHTML('beforeend', `<h3 class="sec">🧾 ${L('مطابقة المصروف مع الإيصال', 'Paid vs slip')}</h3><div>${L('المطلوب', 'Requested')}: <b class="num">${money(d.total)}</b> — ${L('اتحوّل', 'Transferred')}: <b class="num ${Math.abs(paid - nz(d.total)) > 0.5 ? 'neg' : ''}">${money(paid)}</b> ${ls.filter(l => l.slip_path).map((l, i) => `<span class="link" data-ls="${i}">🧾 ${esc(l.slip_ref || '')}</span>`).join(' ')}</div>
+        body.insertAdjacentHTML('beforeend', `<h3 class="sec">🧾 ${L('مطابقة المصروف مع الإيصال', 'Paid vs slip')}</h3><div>${L('المطلوب', 'Requested')}: <b class="num">${money(d.total)}</b> — ${L('اتحوّل', 'Transferred')}: <b class="num ${Math.abs(paid - nz(d.total)) > 0.5 ? 'neg' : ''}">${money(paid)}</b> ${ls.filter(l => l.slip_path).map((l, i) => `<span class="link" data-ls="${i}">🧾 ${esc(l.slip_ref || '')}</span>${drvA(l.slip_path)}`).join(' ')}</div>
           ${d.paid_checked_by ? `<div class="msg in">✔ ${L('HR طابق', 'HR checked')}: ${esc(d.paid_checked_by)}${d.paid_check_note ? ' — ' + esc(d.paid_check_note) : ''}</div>` : hrRole() ? `<button class="btn green sm" id="dd-chk">✔ ${L('مطابق للإيصال', 'Matches the slip')}</button> <button class="btn red sm" id="dd-nchk">✖ ${L('مش مطابق', 'Does not match')}</button>` : ''}`);
         $$('[data-ls]', body).forEach(a => a.onclick = () => downloadPath(ls.filter(l => l.slip_path)[Number(a.dataset.ls)].slip_path));
         const chk = async ok => { const n = ok ? '' : await prompt2(L('إيه الفرق؟', 'What is the difference?'), ''); if (!ok && !n) return;
@@ -331,7 +331,7 @@ function sparePR(mc) {
       after: async pr => { if (ph.length) await putRefFiles('purchase_requests', pr.id, 'photo', ph, 'MNT', 'procurement'); } }, [{ unit: 'PCS' }]); };
 }
 { const base = openPR; openPR = async function (id) { await base(id); try { const fs = await refFiles('purchase_requests', id); if (!fs.length) return; const body = lastModal().body;
-    body.insertAdjacentHTML('beforeend', `<div class="po-docs">📷 ${fs.map((f, i) => `<span class="link" data-pph="${i}">${esc(f.name)}</span>`).join(' ')}</div>`); $$('[data-pph]', body).forEach(a => a.onclick = () => downloadPath(String(fs[Number(a.dataset.pph)].drive_id).replace(/^sb:/, ''), fs[Number(a.dataset.pph)].name)); } catch (e) { /* */ } }; }
+    body.insertAdjacentHTML('beforeend', `<div class="po-docs">📷 ${fs.map((f, i) => `<span class="link" data-pph="${i}">${esc(f.name)}</span>${drvA(fileRef(f))}`).join(' ')}</div>`); $$('[data-pph]', body).forEach(a => a.onclick = () => downloadPath(String(fs[Number(a.dataset.pph)].drive_id).replace(/^sb:/, ''), fs[Number(a.dataset.pph)].name)); } catch (e) { /* */ } }; }
 // store: spare parts per machine (manual entries + received purchase lines − issued)
 
 // ======================================================================

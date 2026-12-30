@@ -60,7 +60,8 @@ function filesHtml(rows, key = 'pf') {
   if (!rows.length) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
   return `<ul class="flist">${rows.map((f, i) => `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span> <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
 }
-function wireFiles(el, rows, key = 'pf') { $$(`[data-${key}]`, el).forEach(a => a.onclick = () => { const f = rows[Number(a.dataset[key])]; downloadPath(fileRef(f), f.name); }); }
+function wireFiles(el, rows, key = 'pf') { $$(`[data-${key}]`, el).forEach(a => a.onclick = () => { const f = rows[Number(a.dataset[key])]; downloadPath(fileRef(f), f.name); });
+  $$(`[data-${key}]`, el).forEach(a => { const f = rows[Number(a.dataset[key])]; if (f && !a.nextElementSibling?.classList.contains('drv-l')) a.insertAdjacentHTML('afterend', drvA(fileRef(f))); }); }
 
 // ---------------- progress per stage (weights) ----------------
 const FAB_ST = [['st_fab', 'Fabrication', 'تجميع'], ['st_weld', 'Welding', 'لحام'], ['st_blast', 'Sand Blasting', 'سانڤ بلاست'], ['st_paint', 'Painting', 'دهان'], ['st_deliv', 'Delivery', 'توريد']];
@@ -93,9 +94,9 @@ openProject = async function (code, tab) {
       <div class="kpi"><div class="v num">${esc(p.start_date || '')}</div><div class="l">${L('تاريخ البدء', 'Start date')}</div></div></div>
     <div class="pj-docs">
       <div class="card"><h3 class="sec" style="margin-top:0">📑 ${L('العقد المعتمد', 'Approved contract')}</h3>${contract ? `<div>${L('القيمة', 'Value')}: <b class="num">${money(contract.value)}</b> — ${L('اعتمد في', 'approved')} <span class="num">${esc(String(contract.decided_at || contract.submitted_at || '').slice(0, 10))}</span>
-        ${contract.notes ? `<div class="muted">${esc(contract.notes)}</div>` : ''}</div>${contract.file_path ? `<button class="btn ghost sm" id="pj-cf" style="margin-top:6px">${L('فتح / تحميل العقد', 'Open / download contract')}</button>` : `<div class="muted">${L('بدون ملف', 'no file')}</div>`}` : `<div class="muted">${L('لا يوجد عقد مرفوع', 'No contract file')}</div>`}</div>
+        ${contract.notes ? `<div class="muted">${esc(contract.notes)}</div>` : ''}</div>${contract.file_path ? `<button class="btn ghost sm" id="pj-cf" style="margin-top:6px">${L('فتح / تحميل العقد', 'Open / download contract')}</button>${drvA(contract.file_path)}` : `<div class="muted">${L('بدون ملف', 'no file')}</div>`}` : `<div class="muted">${L('لا يوجد عقد مرفوع', 'No contract file')}</div>`}</div>
       <div class="card"><h3 class="sec" style="margin-top:0">📄 ${L('آخر كوتيشن صادر', 'Latest released quotation')}</h3>${quote ? `<div class="ltr">Rev${revS(quote.rev)} — ${money(quote.total)} SAR <span class="muted">(${esc(String(quote.released_at).slice(0, 10))})</span></div>
-        ${quote.pdf_path || quote.docx_path ? `<button class="btn ghost sm" id="pj-qf" style="margin-top:6px">${quote.pdf_path ? 'PDF' : 'Word'}</button>` : ''}` : `<div class="muted">${L('لا يوجد', 'None')}</div>`}</div></div>
+        ${quote.pdf_path || quote.docx_path ? `<button class="btn ghost sm" id="pj-qf" style="margin-top:6px">${quote.pdf_path ? 'PDF' : 'Word'}</button>${drvA(quote.pdf_path || quote.docx_path)}` : ''}` : `<div class="muted">${L('لا يوجد', 'None')}</div>`}</div></div>
     <div class="stage-tabs">${Object.entries(STAGES).map(([k, s]) => { const o = ordOf(k); return `<a data-st="${k}" class="${k === tab ? 'active' : ''}"><div class="t">${esc(L(s.ar, s.en))}</div>
         <div>${o ? `<span class="pill ${OCLS[o.status]}">${esc(OST[o.status])}</span>` : `<span class="pill gray">${L('لم تبدأ', 'Not started')}</span>`}</div><div>${pbar(prog[k], 90)}</div></a>`; }).join('')}
       <a data-st="ch" class="${tab === 'ch' ? 'active' : ''}"><div class="t">Project Charter</div></a><a data-st="files" class="${tab === 'files' ? 'active' : ''}"><div class="t">${L('الملفات', 'Files')}</div></a><a data-st="tl" class="${tab === 'tl' ? 'active' : ''}"><div class="t">${L('السجل', 'Timeline')}</div></a></div>
@@ -307,7 +308,7 @@ function dnTable(dns) {
   return dns.length ? `<div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('الرقم', 'No.')}</th><th>${L('التاريخ', 'Date')}</th><th>${L('المشروع', 'Project')}</th><th>${L('السواق / التريلا', 'Driver / truck')}</th><th>${L('الحالة', 'Status')}</th><th></th></tr></thead><tbody>
     ${dns.map((d, i) => `<tr><td class="ltr"><b>${esc(d.dn_no)}</b></td><td class="num">${esc(d.dn_date)}</td><td class="ltr">${esc(d.project_no)}</td><td>${esc(d.driver_name || '')} — ${esc(d.truck_no || '')}</td>
       <td><span class="pill ${d.status === 'received' ? 'in' : 'ret'}">${esc(DN_ST[d.status])}</span></td><td style="white-space:nowrap"><button class="btn ghost sm" data-dnp="${i}">🖨 PDF</button>
-      <button class="btn ghost sm" data-dns="${i}">${d.signed_path ? L('الموقّع ✔', 'Signed ✔') : L('رفع النسخة الموقّعة', 'Attach signed copy')}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${L('لا يوجد', 'None')}</div>`;
+      <button class="btn ghost sm" data-dns="${i}">${d.signed_path ? L('الموقّع ✔', 'Signed ✔') : L('رفع النسخة الموقّعة', 'Attach signed copy')}</button>${drvA(d.signed_path)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="muted">${L('لا يوجد', 'None')}</div>`;
 }
 function wireDn(el, dns) {
   $$('[data-dnp]', el).forEach(b => b.onclick = () => printDN(dns[Number(b.dataset.dnp)]));
@@ -366,8 +367,8 @@ function poDocs(p) {
       <div class="field"><label>${L('ميعاد التوريد المتوقع', 'Expected delivery')}</label><input type="date" id="pd-eta" value="${esc(p.eta || '')}"></div>
       <div class="field"><label>${L('رقم الفاتورة', 'Invoice no.')}</label><input id="pd-in" value="${esc(p.invoice_no || '')}"></div>
       <div class="field"><label>${L('قيمة الفاتورة (شامل الضريبة)', 'Invoice amount (incl. VAT)')}</label><input id="pd-ia" type="number" value="${esc(p.invoice_amount || '')}"></div>
-      <div class="field"><label>${L('ملف الفاتورة', 'Invoice file')} ${p.invoice_path ? '<span class="link" id="pd-iv">✔ ' + L('فتح', 'open') + '</span>' : ''}</label><input type="file" id="pd-if"></div>
-      <div class="field"><label>${L('إشعار التسليم من المورد', 'Supplier delivery note')} ${p.dn_path ? '<span class="link" id="pd-dv">✔ ' + L('فتح', 'open') + '</span>' : ''}</label><input type="file" id="pd-df"></div></div>
+      <div class="field"><label>${L('ملف الفاتورة', 'Invoice file')} ${p.invoice_path ? '<span class="link" id="pd-iv">✔ ' + L('فتح', 'open') + '</span>' + drvA(p.invoice_path) : ''}</label><input type="file" id="pd-if"></div>
+      <div class="field"><label>${L('إشعار التسليم من المورد', 'Supplier delivery note')} ${p.dn_path ? '<span class="link" id="pd-dv">✔ ' + L('فتح', 'open') + '</span>' + drvA(p.dn_path) : ''}</label><input type="file" id="pd-df"></div></div>
       <p class="muted">${L('الفاتورة وإشعار التسليم بيتسجلوا كمان في مركز تكلفة المشروع عند الحسابات.', 'Invoice and DN also show in the project cost centre in Accounting.')}</p>`, foot: `<button class="btn green" id="pd-ok">${L('حفظ', 'Save')}</button>` });
   if (p.invoice_path) $('#pd-iv', m.el).onclick = () => downloadPath(p.invoice_path); if (p.dn_path) $('#pd-dv', m.el).onclick = () => downloadPath(p.dn_path);
   $('#pd-ok', m.el).onclick = async () => {

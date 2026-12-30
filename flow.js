@@ -113,6 +113,22 @@ function dlBox(title) {
   const mb = x => (x / 1048576).toFixed(1); const set = (got, total, more) => { el.textContent = `⬇ ${title}${more ? ' ' + more : ''}${total ? ` — ${mb(got)} / ${mb(total)} MB` : ''}`; };
   set(0, 0); return { set, close: () => el.remove() };
 }
+// "Drive" beside a file the program lists: it opens the file in Google Drive, nothing is downloaded. Nothing for a file that is not on the Drive.
+// It is shown only where the file itself is already listed, so it opens nothing the person couldn't download there
+function drvA(path) {
+  const u = String(path || '').startsWith('gdrive:') && DRIVE_LINKS ? driveUrl(path) : null;
+  return u ? ` <a class="link drv-l" href="${esc(u)}" target="_blank" rel="noopener" title="${L('افتح الملف في Google Drive من غير تنزيل', 'Open the file in Google Drive without downloading')}">🔗 Drive</a>` : '';
+}
+// the link lies inside rows that open something on a click: a click on the link is for the link only
+['click', 'dblclick'].forEach(t => window.addEventListener(t, e => { if (e.target.closest?.('a.drv-l')) e.stopPropagation(); }, true));
+// drawings: the list knows the file by its storage path, the Drive address is on the record in the project folder
+async function drvDrawings(els, key) {
+  const list = [...els]; if (!list.length) return;
+  const ids = [...new Set(list.map(a => a.dataset[key].split('|')[0]))];
+  const { data } = await S.sb.from('project_files').select('ref_id,name,drive_id').eq('ref_table', 'draw_jobs').in('ref_id', ids.map(Number));
+  list.forEach(a => { const [id, kind] = a.dataset[key].split('|'), r = (data || []).find(q => String(q.ref_id) === id && q.name.endsWith('.' + kind));
+    if (r && a.isConnected && !a.nextElementSibling?.classList.contains('drv-l')) a.insertAdjacentHTML('afterend', drvA(fileRef(r))); });
+}
 async function downloadPath(path, name) {
   let blob;
   if (String(path).startsWith('gdrive:')) {
@@ -134,7 +150,7 @@ async function filesPanel(el, pcode, { folder = 'rfq', canUpload = true } = {}) 
       <input type="file" id="fp-in" multiple><button class="btn green sm" id="fp-up">رفع</button></div>` : ''}
     <div class="tbl-wrap"><table class="grid"><thead><tr><th>${L('القسم', 'Folder')}</th><th>${L('الملف', 'File')}</th><th>${L('الحجم', 'Size')}</th><th>${L('التاريخ', 'Date')}</th><th></th></tr></thead><tbody>
     ${fs.length ? fs.map((f, i) => `<tr><td>${esc(FOLDER_AR[f.folder])}</td><td class="ltr">${f.drive ? '<span title="Google Drive">🟢</span> ' : ''}${esc(f.name)}${f.by ? ` <span class="muted">— ${esc(f.by)}</span>` : ''}</td><td class="num">${f.size ? fmt(f.size / 1048576, 2) + ' MB' : ''}</td><td class="num">${esc(String(f.at || '').slice(0, 10))}</td>
-      <td><span class="link" data-dl="${i}">${L('تحميل', 'Download')}</span></td></tr>`).join('') : `<tr><td colspan="5" class="empty">${L('لا توجد ملفات', 'No files')}</td></tr>`}</tbody></table></div>`;
+      <td><span class="link" data-dl="${i}">${L('تحميل', 'Download')}</span>${drvA(fs[i].path)}</td></tr>`).join('') : `<tr><td colspan="5" class="empty">${L('لا توجد ملفات', 'No files')}</td></tr>`}</tbody></table></div>`;
   $$('[data-dl]', el).forEach(a => a.onclick = () => downloadPath(fs[Number(a.dataset.dl)].path));
   if (canUpload) $('#fp-up', el).onclick = async () => {
     const files = [...$('#fp-in', el).files]; if (!files.length) return toast('اختار ملف', true);

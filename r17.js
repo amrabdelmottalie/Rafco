@@ -164,7 +164,7 @@ async function docPreview(el, path, { maxPages = 3 } = {}) {
     } else if (/^image\//.test(type)) { const url = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
       el.innerHTML = `<img src="${url}" alt="" style="width:100%;border-radius:6px">`; }
     else el.innerHTML = `<div class="muted">${esc(name)} — ${L('مش PDF ولا صورة', 'not a PDF or image')}</div>`;
-    el.insertAdjacentHTML('beforeend', `<div style="margin-top:4px"><span class="link" data-dpdl>⬇ ${L('تحميل', 'Download')} ${esc(name)}</span></div>`);
+    el.insertAdjacentHTML('beforeend', `<div style="margin-top:4px"><span class="link" data-dpdl>⬇ ${L('تحميل', 'Download')} ${esc(name)}</span>${drvA(path)}</div>`);
     $('[data-dpdl]', el).onclick = () => downloadPath(path, name);
   } catch (e) { el.innerHTML = `<div class="msg err">${L('الملف ما فتحش', 'The file did not open')}: ${esc(e.message || e)}</div>`; }
 }
@@ -240,7 +240,7 @@ async function payableFile(poId, invId) {
         <h3 class="sec">📦 ${L('الاستلام', 'Receipts')} (${rcs.length})</h3>
         ${rcs.length ? `<table class="grid"><thead><tr><th>GRN</th><th>${L('التاريخ', 'Date')}</th><th>${L('مين استلم', 'Received by')}</th><th>${L('فين', 'Where')}</th><th>${L('إشعار المورد', 'Supplier DN')}</th><th></th></tr></thead><tbody>
           ${rcs.map((r, i) => `<tr><td class="ltr"><b>${esc(r.grn_no || '#' + r.id)}</b></td><td class="num">${esc(r.rcv_date || String(r.created_at).slice(0, 10))}</td><td>${esc(r.by_name || '')}</td><td>${r.site ? L('الموقع', 'Site') : L('المخزن', 'Store')}${r.full ? '' : ` <span class="pill ret">${L('جزئي', 'partial')}</span>`}</td>
-            <td class="ltr">${esc(r.dn_no || '')}</td><td style="white-space:nowrap"><button class="btn ghost sm" data-grn="${i}">🖨 GRN</button>${r.dn_path || p.dn_path ? ` <button class="btn ghost sm" data-dnv="${i}">🚚 DN</button>` : ''}${r.mtc_path ? ` <button class="btn ghost sm" data-mtc="${i}">📜 MTC</button>` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+            <td class="ltr">${esc(r.dn_no || '')}</td><td style="white-space:nowrap"><button class="btn ghost sm" data-grn="${i}">🖨 GRN</button>${r.dn_path || p.dn_path ? ` <button class="btn ghost sm" data-dnv="${i}">🚚 DN</button>` : ''}${r.mtc_path ? ` <button class="btn ghost sm" data-mtc="${i}">📜 MTC</button>${drvA(r.mtc_path)}` : ''}</td></tr>`).join('')}</tbody></table>` : ''}
         <h3 class="sec">🧾 ${L('فواتير المورد', 'Supplier invoices')} (${invs.length})</h3>
         ${invs.length ? `<table class="grid"><thead><tr><th>${L('رقم', 'No.')}</th><th>${L('المبلغ', 'Amount')}</th><th>${L('رفعها', 'Uploaded')}</th><th>${L('مراجعة المحاسب', 'Accountant review')}</th><th>${L('الاعتماد النهائي', 'Final approval')}</th><th>${L('القيد', 'Entry')}</th></tr></thead><tbody>
           ${invs.map(x => { const mv = mvs.find(y => y.id === x.move_id); return `<tr class="${v && x.id === v.id ? 'sel' : ''}"><td class="ltr"><span class="link" data-inv="${x.id}"><b>${esc(x.inv_no)}</b></span> <span class="pill ${PI2[x.status]?.[1] || 'gray'}">${esc(PI2[x.status]?.[0] || x.status)}</span>${x.note ? `<div class="muted" style="font-size:11px">${esc(x.note)}</div>` : ''}</td><td class="num">${money(x.amount)}</td>
@@ -324,7 +324,7 @@ poInvSync = async function (poId) { const iv = await fetchAll(() => S.sb.from('p
     box.insertAdjacentHTML('afterend', `<div class="card" id="po-grn" style="margin:6px 0"><b>📦 ${L('أذون الاستلام', 'Goods receipt notes')} (GRN)</b>
       <table class="lines" style="margin-top:6px"><thead><tr><th>GRN</th><th>${L('التاريخ', 'Date')}</th><th>${L('استلمها', 'Received by')}</th><th>${L('فين', 'Where')}</th><th>${L('إشعار المورد', 'Supplier DN')}</th><th></th></tr></thead><tbody>
       ${rcs.map((r, i) => `<tr><td class="ltr"><b>${esc(r.grn_no || '#' + r.id)}</b></td><td class="num">${esc(r.rcv_date || '')}</td><td>${esc(r.by_name || '')}</td><td>${r.site ? L('الموقع', 'Site') : L('المخزن', 'Store')}</td><td class="ltr">${esc(r.dn_no || '')}</td>
-        <td><button class="btn ghost sm" data-pgrn="${i}">🖨 GRN</button>${r.dn_path ? ` <span class="link" data-pdn="${i}">🚚 DN</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`);
+        <td><button class="btn ghost sm" data-pgrn="${i}">🖨 GRN</button>${r.dn_path ? ` <span class="link" data-pdn="${i}">🚚 DN</span>${drvA(r.dn_path)}` : ''}</td></tr>`).join('')}</tbody></table></div>`);
     $$('[data-pgrn]').forEach(b => b.onclick = () => printGRN(rcs[Number(b.dataset.pgrn)]));
     $$('[data-pdn]').forEach(b => b.onclick = () => downloadPath(rcs[Number(b.dataset.pdn)].dn_path)); }; }
 

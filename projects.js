@@ -198,7 +198,7 @@ async function decideContract(r) {
   const m = modal({ title: L('اعتماد العقد — ', 'Contract approval — ') + r.pcode, body: `<div class="form-grid ro">
       <div><label>${L('العميل', 'Client')}</label>${esc(r.client_name || '')}</div><div><label>${L('المشروع', 'Project')}</label>${esc(r.project_name || '')}</div>
       <div><label>${L('القيمة', 'Value')}</label><b class="num">${money(c.value)} SAR</b></div><div><label>PO</label>${esc(c.po_no || '—')} ${esc(c.po_date || '')}</div></div>
-      ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}<p><span class="link" id="dc-f">${L('فتح ملف العقد', 'Open contract file')}</span></p>
+      ${c.notes ? `<p>${esc(c.notes)}</p>` : ''}<p><span class="link" id="dc-f">${L('فتح ملف العقد', 'Open contract file')}</span>${drvA(c.file_path)}</p>
       <div class="field"><label>${L('ملاحظة القرار', 'Decision note')}</label><input id="dc-n"></div>
       <p class="muted">${L('عند الاعتماد: الأوردر يتحول لمشروع بنفس الرقم ويظهر في إدارة المشاريع أوتوماتيك.', 'On approval the order becomes a project with the same number and appears in Project Management.')}</p>`,
     foot: `<button class="btn green" id="dc-ok">${L('✔ اعتماد', '✔ Approve')}</button><button class="btn red" id="dc-no">${L('✖ رفض', '✖ Reject')}</button>` });
@@ -585,7 +585,7 @@ function miscCardHtml(C, ed) {
     ${M.map((x, i) => `<tr><td>${i + 1}</td><td><input data-mi="${i}.type" list="dl-mt" value="${esc(x.type || '')}" style="width:130px"></td><td><input data-mi="${i}.material" list="dl-mm" value="${esc(x.material || '')}" style="width:160px"></td>
       <td><input data-mi="${i}.dims" value="${esc(x.dims || '')}" placeholder="H 1100 × L …"></td><td><input type="number" data-mi="${i}.qty" value="${esc(x.qty ?? '')}" style="width:70px"></td>
       <td><select data-mi="${i}.unit">${MISC_UNITS.map(u => `<option ${u === x.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></td>
-      <td><label class="chk"><input type="checkbox" data-mi="${i}.as_drawing" ${x.as_drawing ? 'checked' : ''}> As per drawing</label>${ed ? `<input type="file" data-mf="${i}" accept=".pdf,image/*" style="width:150px">` : ''}${(x.files || []).map(f => ` <span class="link" data-mdl="${esc(f.path)}">📎 ${esc(f.name)}</span>`).join('')}</td>
+      <td><label class="chk"><input type="checkbox" data-mi="${i}.as_drawing" ${x.as_drawing ? 'checked' : ''}> As per drawing</label>${ed ? `<input type="file" data-mf="${i}" accept=".pdf,image/*" style="width:150px">` : ''}${(x.files || []).map(f => ` <span class="link" data-mdl="${esc(f.path)}">📎 ${esc(f.name)}</span>${drvA(f.path)}`).join('')}</td>
       <td><input data-mi="${i}.notes" value="${esc(x.notes || '')}"></td>${ed ? `<td><span class="del-line" data-mdel="${i}">✕</span></td>` : ''}</tr>`).join('')}</tbody></table></div>` : `<div class="muted">${L('مفيش أعمال متنوعة — دوس + لو الطلب فيه هاندريل أو سلالم…', 'No miscellaneous works — press + if the order has handrails, ladders…')}</div>`}
     ${ed ? `<button class="btn ghost sm" id="misc-add" style="margin-top:6px">+ Item</button>` : ''}
     <datalist id="dl-mt">${mlk('misc_type').map(v => `<option value="${esc(v)}">`).join('')}</datalist><datalist id="dl-mm">${mlk('misc_material').map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>`;
@@ -611,7 +611,7 @@ async function miscAfterSave(row, C) {   // uploads the item drawings and saves 
 function miscView(C) {
   if (!(C.misc || []).length) return '';
   return `<h3 class="sec">E- Miscellaneous works</h3><table class="grid"><thead><tr><th>#</th><th>Type</th><th>Material</th><th>Dimensions</th><th>Qty</th><th>Drawing</th><th>Notes</th></tr></thead><tbody>
-    ${C.misc.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.type)}</td><td>${esc(x.material)}</td><td>${esc(x.dims)}</td><td class="num">${fmt(x.qty)} ${esc(x.unit || '')}</td><td>${x.as_drawing ? 'As per drawing' : ''}${(x.files || []).map(f => ` <span class="link" data-mdl="${esc(f.path)}">📎 ${esc(f.name)}</span>`).join('')}</td><td>${esc(x.notes || '')}</td></tr>`).join('')}</tbody></table>`;
+    ${C.misc.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.type)}</td><td>${esc(x.material)}</td><td>${esc(x.dims)}</td><td class="num">${fmt(x.qty)} ${esc(x.unit || '')}</td><td>${x.as_drawing ? 'As per drawing' : ''}${(x.files || []).map(f => ` <span class="link" data-mdl="${esc(f.path)}">📎 ${esc(f.name)}</span>${drvA(f.path)}`).join('')}</td><td>${esc(x.notes || '')}</td></tr>`).join('')}</tbody></table>`;
 }
 { const base = charterView; charterView = function (r) { const h = base(r); const C = r.charter || {}; if (!(C.misc || []).length) return h; return h.replace(/<\/div>$/, miscView(C) + '</div>'); }; }
 { const base = editCharter; editCharter = async function (r) { await miscLookups(); return base(r); }; }
@@ -1019,7 +1019,7 @@ async function projGate(pno) { if (!pno) return null; const os = await fetchAll(
           m.close(); refreshInbox(); openRfq(r.id); } catch (e) { fail(e); $('#rv-ok', m.el).disabled = false; } }; }; }; }
 { const base = wireFlow; wireFlow = function (r) { base(r); const b = $('[data-fa="q_view"]'); if (!b) return;
     b.onclick = async () => { const { data: d } = await S.sb.from('quote_docs').select('*').eq('rfq_id', r.id).order('rev', { ascending: false }).limit(1).maybeSingle(); if (!d?.data) return toast(L('مفيش عرض', 'No quotation'), true);
-      quotePreview(d.data, r); const { foot } = lastModal(); if (foot && (d.docx_path || d.pdf_path)) { foot.innerHTML = `${d.docx_path ? '<button class="btn ghost" id="qv-w">Word</button>' : ''}${d.pdf_path ? '<button class="btn ghost" id="qv-p">PDF</button>' : ''}`;
+      quotePreview(d.data, r); const { foot } = lastModal(); if (foot && (d.docx_path || d.pdf_path)) { foot.innerHTML = `${d.docx_path ? '<button class="btn ghost" id="qv-w">Word</button>' + drvA(d.docx_path) : ''}${d.pdf_path ? '<button class="btn ghost" id="qv-p">PDF</button>' + drvA(d.pdf_path) : ''}`;
         $('#qv-w', foot)?.addEventListener('click', () => downloadPath(d.docx_path)); $('#qv-p', foot)?.addEventListener('click', () => downloadPath(d.pdf_path)); } }; }; }
 { const base = paySchedTab; paySchedTab = async function (el, pno) { await base(el, pno);
     // simpler: a list of the project invoices under the schedule
