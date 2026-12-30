@@ -27,7 +27,7 @@ async function dnOpen(from) {
     const bar = $('#page .ew-tabs'); if (!bar || $('#dn-tab', bar)) return; bar.insertAdjacentHTML('beforeend', `<a id="dn-tab">▤ ${L('الديتيلنج', 'Detailing')}</a>`); $('#dn-tab', bar).onclick = () => go('detail_work'); }; }
 { const base = pageStaadDesign; pageStaadDesign = async function (job, ...a) { const r = await base(job, ...a); const head = $('#sd-back')?.parentElement; if (!head || !dnSees() || $('#sd-dn')) return r;
     head.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="sd-dn">▤ ${L('الديتيلنج', 'Detailing')}</button>`); $('#sd-dn').onclick = () => dnOpen(job); return r; }; }
-{ const base = pageTekla; pageTekla = async function (job, ...a) { const p = base(job, ...a); const head = $('#tk-page'); if (head && job) { head.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="tk-dn">📝 ${L('ملاحظات الديتيلنج', 'Detailing notes')}</button>`); $('#tk-dn').onclick = () => dnGo(job.id); } return p; }; }
+{ const base = pageTekla; pageTekla = async function (job, ...a) { const p = base(job, ...a); const head = $('#tk-page'); if (head && job && !a[1]) { head.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="tk-dn">📝 ${L('ملاحظات الديتيلنج', 'Detailing notes')}</button>`); $('#tk-dn').onclick = () => dnGo(job.id); } return p; }; }
 
 // ---------- the notes
 const dnList = job => fetchAll(() => S.sb.from('detail_notes').select('*').eq('eng_job', job).order('id'));
@@ -144,10 +144,11 @@ async function pageDetailJob() {
   const { data: may } = await S.sb.rpc('detail_note_can');
   if (S.page !== 'detail_job' || S._dn !== job.id) return;
   $('#page').innerHTML = `<div class="page-head"><button class="btn ghost" id="dn-back">${L('رجوع للديتيلنج', 'Back to Detailing')}</button><h1>${L('الديتيلنج', 'Detailing')} <span class="ltr">${esc(job.project_no)}</span></h1><div class="grow"></div>
-      <button class="btn ghost" id="dn-job">📁 ${L('الشغلانة والملفات', 'The job and its files')}</button>${tk ? `<button class="btn ghost" id="dn-tk">🏗 ${L('موديل Tekla', 'Tekla model')}</button>` : ''}${design ? `<button class="btn ghost" id="dn-design">📐 ${L('التصميم', 'Design')}</button>` : ''}</div>
-    <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(revS(job.rev))}</span> ${esc(jobPartTxt(job.part))} · ${esc(job.assignee_name || '')}</div><div id="dn-notes"></div>`;
+      <button class="btn ghost" id="dn-job">📁 ${L('الشغلانة والملفات', 'The job and its files')}</button>${design ? `<button class="btn ghost" id="dn-design">📐 ${L('التصميم', 'Design')}</button>` : ''}</div>
+    <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(revS(job.rev))}</span> ${esc(jobPartTxt(job.part))} · ${esc(job.assignee_name || '')}</div><div id="dn-station"></div><div id="dn-notes"></div>`;
   $('#dn-back').onclick = () => go('detail_work'); $('#dn-job').onclick = () => openJob(job, 'detailing');
-  if (tk) $('#dn-tk').onclick = () => tkGo({ job: job.id }); if (design) $('#dn-design').onclick = () => openJob(design, 'design');
+  if (tk) { const focus = S._tkFocus; S._tkFocus = null; pageTekla(job, focus, $('#dn-station')).catch(fail); }      // not awaited: the notes do not wait for the station
+  if (design) $('#dn-design').onclick = () => openJob(design, 'design');
   await dnBox($('#dn-notes'), job, may === true);
 }
 PAGES.detail_job = { t: L('ديتيلنج المشروع', 'Project detailing'), ico: '▤', g: 'eng', sub: 'detail_work', permAs: 'detail_work', r: () => pageDetailJob() };

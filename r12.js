@@ -241,8 +241,8 @@ const DRIVE_LINKS = true;
 const _drvFolder = {};
 function driveFolderUrl(pcode, folder, job) {   // asked once per folder; an error is not kept, so opening the folder again tries again
   const k = pcode + '/' + folder + (job ? '/' + job : ''); if (_drvFolder[k]) return _drvFolder[k];
-  return _drvFolder[k] = (async () => { const r = await fnFetch(`a=folder&pcode=${encodeURIComponent(pcode)}&folder=${encodeURIComponent(folder)}${job ? '&job=' + job : ''}`); const j = await r.json().catch(() => ({}));
-    if (!r.ok || !/^https:\/\/drive\.google\.com\//.test(j.url || '')) throw new Error(j.error || 'Drive ' + r.status); return j.url; })().catch(e => { delete _drvFolder[k]; throw e; });
+  return _drvFolder[k] = (async () => { const r = await fnFetch(`a=folder&pcode=${encodeURIComponent(pcode)}&folder=${encodeURIComponent(folder)}${job ? '&job=' + job : ''}${drvOnPc() ? '&names=1' : ''}`); const j = await r.json().catch(() => ({}));
+    if (!r.ok || !/^https:\/\/drive\.google\.com\//.test(j.url || '')) throw new Error(j.error || 'Drive ' + r.status); if (Array.isArray(j.names)) drvNames[j.url] = j.names; return j.url; })().catch(e => { delete _drvFolder[k]; throw e; });
 }
 function folderViewer(el, rows, opt = {}) {
   el._fv = opt;

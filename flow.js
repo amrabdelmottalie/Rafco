@@ -129,6 +129,53 @@ async function drvDrawings(els, key) {
   list.forEach(a => { const [id, kind] = a.dataset[key].split('|'), r = (data || []).find(q => String(q.ref_id) === id && q.name.endsWith('.' + kind));
     if (r && a.isConnected && !a.nextElementSibling?.classList.contains('drv-l')) a.insertAdjacentHTML('afterend', drvA(fileRef(r))); });
 }
+// ---- In the program on a computer, the Drive links open the file from the Google Drive folder ON THAT COMPUTER (Google Drive for desktop),
+// not on the website. The web version and phones can't open a computer's folders, so they keep the website link.
+function drvOnPc() { return !!window.desktop && location.protocol === 'file:'; }
+const drvRootKey = 'rafco.driveRoot';   // where the "Rafco" folder is on this computer, e.g. G:\My Drive\Rafco
+const drvRootOk = r => /^[A-Za-z]:\\[^<>:"|?*]*$/.test(r);
+const drvNames = {};   // folder address -> its names under "Rafco", filled by driveFolderUrl
+// only these are opened as files; anything else (a program, a script, a shortcut) opens its folder, never the file itself
+const DRV_OPEN = /\.(pdf|png|jpe?g|gif|webp|bmp|tiff?|txt|csv|docx?|xlsx?|pptx?|dwg|dxf|ifc|std|db1|zip|rar|7z|msg|eml|mp4|mov)$/i;
+function drvFileUrl(root, names, isFolder) {
+  if (!names.length || names.some(n => !n || n === '.' || n === '..' || /[\\/]/.test(n))) return null;
+  const parts = isFolder || DRV_OPEN.test(names[names.length - 1]) ? names : names.slice(0, -1);
+  return 'file:///' + root.replace(/\\+$/, '').split('\\').concat(parts).map((x, i) => i ? encodeURIComponent(x) : x).join('/');
+}
+function drvAskRoot(web, then) {
+  const m = modal({ title: '📁 ' + L('فولدر Google Drive على الجهاز ده', 'The Google Drive folder on this computer'),
+    body: `<p>${L('اكتب مكان فولدر <b>Rafco</b> على الجهاز ده، زي ما هو باين في File Explorer. محتاج برنامج Google Drive على الكمبيوتر.', 'Type where the <b>Rafco</b> folder is on this computer, as File Explorer shows it. Google Drive for desktop must be installed.')}</p>
+      <input class="ltr" id="drv-root" style="width:100%" value="${esc(localStorage.getItem(drvRootKey) || 'G:\\My Drive\\Rafco')}">`,
+    foot: `<button class="btn ghost" id="drv-web">${L('افتح على الموقع', 'Open on the website')}</button><button class="btn green" id="drv-ok">${L('احفظ وافتح', 'Save and open')}</button>` });
+  $('#drv-web', m.el).onclick = () => { m.close(); window.open(web, '_blank'); };
+  $('#drv-ok', m.el).onclick = () => { const r = $('#drv-root', m.el).value.trim().replace(/^"|"$/g, '');
+    if (!drvRootOk(r)) return toast(L('اكتب المكان من أول حرف الدرايف، زي G:\\My Drive\\Rafco', 'Start with the drive letter, like G:\\My Drive\\Rafco'), true);
+    localStorage.setItem(drvRootKey, r); m.close(); then(); };
+}
+// the computer says nothing when a path isn't there, so a way out stays on the screen for a few seconds
+function drvBar(web, again) {
+  $('#drv-bar')?.remove();
+  const d = document.createElement('div'); d.id = 'drv-bar'; d.className = 'up-prog';
+  d.innerHTML = `${L('بيفتح من الجهاز… ما فتحش؟', 'Opening from this computer… nothing opened?')} <a class="link" data-a="set">${L('غيّر مكان الفولدر', 'Change the folder')}</a> · <a class="link" data-a="web">${L('افتح على الموقع', 'Open on the website')}</a>`;
+  document.body.appendChild(d); setTimeout(() => d.remove(), 12000);
+  d.onclick = e => { const a = e.target.dataset?.a; if (!a) return; d.remove(); if (a === 'set') drvAskRoot(web, again); else window.open(web, '_blank'); };
+}
+async function drvOpenLocal(web) {
+  const root = localStorage.getItem(drvRootKey) || '';
+  if (!drvRootOk(root)) return drvAskRoot(web, () => drvOpenLocal(web));
+  try {
+    let names = drvNames[web], folder = !!names;
+    if (!names) { const id = (web.match(/\/file\/d\/([^/]+)/) || [])[1]; if (!id) throw new Error('?');
+      const r = await fnFetch(`a=where&id=${encodeURIComponent(id)}`), j = await r.json().catch(() => ({}));
+      if (!r.ok || !Array.isArray(j.names)) throw new Error(j.error || 'Drive ' + r.status); names = j.names; }
+    const u = drvFileUrl(root, names, folder); if (!u) throw new Error(L('اسم الملف ما ينفعش يتفتح من الجهاز', 'This name can\'t be opened from the computer'));
+    window.open(u, '_blank'); drvBar(web, () => drvOpenLocal(web));
+  } catch (e) { fail(e); window.open(web, '_blank'); }
+}
+window.addEventListener('click', e => {
+  const a = drvOnPc() && e.target.closest?.('a[href^="https://drive.google.com/file/d/"], a[href^="https://drive.google.com/embeddedfolderview"]');
+  if (a) { e.preventDefault(); drvOpenLocal(a.getAttribute('href')); }
+}, true);
 async function downloadPath(path, name) {
   let blob;
   if (String(path).startsWith('gdrive:')) {
