@@ -649,7 +649,7 @@ async function fileBlob(row, onProg) { const ref = row.path || fileRef(row);
 // different files under one name all go in, as "name (2).pdf" — inside a ZIP the last one would silently replace the others
 function zipList(rows) {
   const at = r => String(r.created_at || r.at || ''), one = new Map(), keep = [];
-  rows.forEach(r => { const k = r.size ? r.name + '|' + r.size : null, i = k ? one.get(k) : undefined;
+  rows.filter(r => !isJunk(r)).forEach(r => { const k = r.size ? r.name + '|' + r.size : null, i = k ? one.get(k) : undefined;
     if (i === undefined) { if (k) one.set(k, keep.length); keep.push(r); } else if (at(r) > at(keep[i])) keep[i] = r; });
   const used = new Set(); return keep.map(r => { let n = r.name; for (let i = 2; used.has(n.toLowerCase()); i++) n = r.name.replace(/(\.[^./]*)?$/, (m, e) => ` (${i})${e || ''}`); used.add(n.toLowerCase()); return { ...r, name: n }; });
 }
