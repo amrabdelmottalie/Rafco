@@ -164,24 +164,51 @@ async function dnZip(plates, bars) {
 const DN_NAMES = { FL: ['فلانشات', 'Flanges'], WEB: ['ويبات', 'Webs'], KW: ['ويب الركبة (بانل)', 'Knee web panels'], EP: ['إند بليت', 'End plates'], BP: ['بيز بليت', 'Base plates'],
   RIB: ['ستيفنر الإند بليت والـ cap', 'End plate and cap stiffeners'], ST: ['ستيفنرات', 'Stiffeners'], BK: ['بليت خلف الفلانشة', 'Backing plates'], CP: ['Cap / seat plate', 'Cap and seat plates'],
   SP: ['شير بليت', 'Shear plates'], FP: ['Fin / link plate', 'Fin and link plates'], CL: ['كليتات', 'Cleats'], WP: ['ورد الأنكر', 'Anchor washer plates'] };
-const dnFrom = f => (f === 'model' ? `<span class="pill in">${L('مكتوب في اللوحات', 'Written on the drawings')}</span>` : f === 'calc' ? `<span class="pill gray">${L('زي ما اللوحة رسماه', 'As the drawings draw it')}</span>` : `<span class="pill ret">${L('مفروض', 'Assumed')}</span>`);
+const dnFrom = f => (f === 'cad' ? `<span class="pill in">${L('من الكاد', 'From CAD')}</span>` : f === 'rule' ? `<span class="pill ret">${L('الكاد حاسبها بقاعدة', 'CAD, by a drawing rule')}</span>` : f === 'model' ? `<span class="pill in">${L('مكتوب في اللوحات', 'Written on the drawings')}</span>` : f === 'calc' ? `<span class="pill gray">${L('زي ما اللوحة رسماه', 'As the drawings draw it')}</span>` : `<span class="pill ret">${L('مفروض', 'Assumed')}</span>`);
 const DN_WHY = { size: ['مقاسه مش في بيانات اللوحات', 'its size is not in the drawing data'], section: ['قطاع هوت رولد أو مش ملحوم: مقاساته مش مكتوبة', 'hot rolled or not welded: no sizes given'],
   connection: ['الوصلة مش مرسوم لها بليتات بمقاس', 'no plate of this connection is drawn with a size'], gusset: ['الجاسيت مرسوم بتخانته بس', 'the gusset is drawn with its thickness only'], coil: ['كولد فورمد من كويل: ملوش نيستنج', 'cold formed from coil: not nested'],
   shape: ['شكله ومقاساته التفصيلية من الديتيلنج', 'its shape and sizes come from detailing'], other: ['مش من تقطيعنا', 'not cut by us'], count: ['مقاسه مرسوم بس عدده مش مكتوب', 'drawn with a size, but no number of pieces'],
   undrawn: ['مش مرسوم بمقاس في لوحات التصميم دي', 'not drawn with a size on these design drawings'] };
 
-/** the data the design drawings were last drawn from, else RAFCO-Frame's drawing data files */
+/** CAD's own parts file (schema rafco-nesting-parts, from the drawing tool): when the drawings wrote one, the connection plates and their sizes are its,
+    not worked out here. It has no built-up flanges and webs, bars or rods: those stay from the design data. Quantities are for one building. */
+function dnCad(p, cad, mult = 1) {
+  const MINE = ['FL', 'WEB'], plates = p.plates.filter(x => MINE.includes(x.group)), out = p.out.filter(o => ['coil', 'section', 'shape', 'other'].includes(o.why));
+  const used = new Set(plates.map(x => x.mark));
+  for (const c of cad.parts || []) {
+    const name = String(c.name || c.mark || 'part'), raw = (c.outline?.length > 2 ? c.outline : c.box?.length === 2 ? [[0, 0], [c.box[0], 0], c.box, [0, c.box[1]]] : []).map(([x, y]) => [dnN(x), dnN(y)]);
+    const x0 = Math.min(...raw.map(q => q[0])), y0 = Math.min(...raw.map(q => q[1])), pts = raw.map(([x, y]) => [dnR(x - x0), dnR(y - y0)]);
+    if (pts.length > 3 && String(pts[0]) === String(pts[pts.length - 1])) pts.pop();
+    const w = dnR(Math.max(...pts.map(q => q[0]))), len = dnR(Math.max(...pts.map(q => q[1]))), t = dnN(c.t), qty = Math.round(dnN(c.qty)) * mult;
+    if (!(t > 0 && w > 0 && len > 0 && qty > 0)) { out.push({ what: `${c.mark || ''} ${name}`, why: 'size', kg: 0 }); continue; }
+    const base = String(c.mark || 'CAD').replace(/[^\w.-]+/g, '-'); let mark = base; for (let k = 2; used.has(mark); k++) mark = `${base}-${k}`; used.add(mark);
+    plates.push({ group: `CAD:${name}`, mark, t, w, len, pts, qty, grade: c.grade || plates[0]?.grade || 'A572 Gr.50', from: c.basis === 'given' ? 'cad' : 'rule', rule: c.rule,
+      what: (c.locations || []).map(l => [l.frame, l.member].filter(Boolean).join(' ')) });
+  }
+  for (const m of cad.missing || []) out.push({ what: [m.ref, m.part].filter(Boolean).join(' '), why: 'cad', note: [m.why, m.who].filter(Boolean).join(' · '), kg: 0 });
+  const own = p.plates.filter(x => !MINE.includes(x.group)).reduce((a, x) => a + x.qty, 0);
+  return { ...p, plates, out, own };
+}
+
+/** the data the design drawings were last drawn from (with CAD's parts file, when they wrote one), else RAFCO-Frame's drawing data files */
+async function dnCadFile(job) {
+  const f = (job.result?.files || []).find(q => q.kind === 'parts'); if (!f) return null;
+  const { data: fs } = await S.sb.from('project_files').select('name,drive_id').eq('ref_table', 'draw_jobs').eq('ref_id', job.id);
+  const r = (fs || []).find(q => /parts\.json$/i.test(q.name)), cad = JSON.parse(await (await getBlob(r ? fileRef(r) : f.path)).blob.text());
+  if (cad.schema !== 'rafco-nesting-parts') throw new Error(L('ملف قطع الكاد شكله مش معروف', 'CAD’s parts file has an unknown form'));
+  return cad;
+}
 async function dnSource(ctx, j) {
   try {
     const { data: st } = await S.sb.from('st_jobs').select('id').eq('model_id', ctx.est().id).eq('decision', 'approved').order('id', { ascending: false }).limit(1);
-    if (st?.length) { const { data } = await S.sb.from('draw_jobs').select('design').eq('st_job', st[0].id).eq('options->>kind', 'design').eq('status', 'done').order('id', { ascending: false }).limit(1);
-      if (data?.[0]?.design?.frames?.length) return { data: [data[0].design], drawn: true }; }
-  } catch (e) { console.warn('drawing data', e); }
+    if (st?.length) { const { data } = await S.sb.from('draw_jobs').select('id,design,result').eq('st_job', st[0].id).eq('options->>kind', 'design').eq('status', 'done').order('id', { ascending: false }).limit(1);
+      const d = data?.[0]; if (d?.design?.frames?.length) return { data: [d.design], drawn: true, cad: await dnCadFile(d) }; }
+  } catch (e) { console.warn('drawing data', e); toast(L('ما قدرتش أقرا بيانات الرسومات، فالمقاسات من ملف RAFCO-Frame: ', 'The drawings’ data could not be read, so the sizes are from RAFCO-Frame’s file: ') + (e.message || e), true); }
   return { data: await vwData(j), drawn: false };
 }
 
 async function dnOpen(ctx, j, old) {
-  let data, drawn; try { ({ data, drawn } = await dnSource(ctx, j)); } catch (e) { return fail(e); }
+  let data, drawn, cad; try { ({ data, drawn, cad } = await dnSource(ctx, j)); } catch (e) { return fail(e); }
   if (!data.length) return toast(L('التصميم ده مفيهوش ملف رسم (design data) من RAFCO-Frame، فمفيش مقاسات تتاخد منه', 'This design has no drawing data file from RAFCO-Frame, so there are no sizes to take'), true);
   const DED = 15, pno = ctx.r.pcode; let mult = typeof sbCount === 'function' ? sbCount(ctx.est().inputs?._rframe) : 1, parts;
   const m = modal({ wide: true, title: `${L('نيستنج من التصميم', 'Nesting from the design')} — ${pno || ''} ${ctx.est().building || ''}`, body: `
@@ -191,26 +218,32 @@ async function dnOpen(ctx, j, old) {
     <div class="ef"><label for="dn-mult">${L('عدد المباني المتطابقة', 'Identical buildings')}</label><input type="number" id="dn-mult" min="1" max="500" value="${mult}" style="width:90px"></div>
     <div class="ef"><label for="dn-ded">${L('خصم من طول كل فلانشة وويب mm', 'Taken off each flange and web length, mm')}</label><input type="number" id="dn-ded" min="0" max="50" value="${DED}" style="width:90px"></div>
     <p class="muted">${L('من غير الخصم قطعتين 3000 مم مش بيطلعوا من لوح 6 متر (بسبب هامش الحرف ومسافة القطع)، فالهالك بيطلع أكبر من الحقيقة.', 'Without it two 3000 mm pieces do not come out of a 6 m sheet (edge margin and cutting gap), and the waste comes out higher than it is.')}</p>
+    ${cad ? `<div class="msg ok">${L('مقاسات بليتات الوصلات من ملف القطع اللي الكاد طلعه مع اللوحات. الفلانشات والويبات والرودز من بيانات التصميم.', 'Connection plate sizes come from the parts file CAD wrote with the drawings. Flanges, webs and rods come from the design data.')}</div>` : `<div class="msg wait">${L('الكاد لسه ما طلعش ملف قطع للمبنى ده، فمقاسات بليتات الوصلات من بيانات اللوحات.', 'CAD has not written a parts file for this building yet, so connection plate sizes come from the drawing data.')}</div>`}
+    <div id="dn-rule"></div>
     <div id="dn-list"></div>
     <div id="dn-out"></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><button class="btn green" id="dn-go">▶ ${L('جهّز النستنج', 'Prepare the nesting')}</button><button class="btn ghost" id="dn-dl">⬇ DXF + ${L('البارت ليست', 'part list')}</button></div>
     <div id="dn-nest"></div>` });
   const el = m.el;
   let ded = DED; const cut = p => { if (!ded || !['FL', 'WEB'].includes(p.group) || p.len <= ded * 4) return p; const len = dnR(p.len - ded); return { ...p, len, pts: p.pts && p.pts.map(([x, y]) => [x, y > 0 ? len : 0]) }; };
-  const allPlates = () => parts.plates.map(cut);
+  let accept = false; const allPlates = () => parts.plates.filter(p => p.from !== 'rule' || accept).map(cut);
+  const gname = g => (g.startsWith('CAD:') ? esc(g.slice(4)) : L(...DN_NAMES[g]));
   const list = () => {
-    const pl = allPlates(), groups = {}; pl.forEach(p => { (groups[p.group] = groups[p.group] || []).push(p); });
-    const kg = pl.reduce((a, p) => a + dnKg(p), 0);
-    $('#dn-list', el).innerHTML = `<p><b>${L('البلتات', 'Plates')}: <span class="num">${fmt(pl.reduce((a, p) => a + p.qty, 0))}</span> ${L('قطعة', 'pcs')}, <span class="num">${fmt(kg / 1000, 2)}</span> t</b>${parts.bars.length ? ` · ${L('قطاعات ورودز', 'Bars and rods')}: <span class="num">${fmt(parts.bars.reduce((a, b) => a + b.qty, 0))}</span> ${L('قطعة', 'pcs')}` : ''}</p>
-      ${Object.entries(groups).map(([g, list]) => `<details class="card"><summary><b>${L(...DN_NAMES[g])}</b> — <span class="num">${fmt(list.reduce((a, p) => a + p.qty, 0))}</span> ${L('قطعة', 'pcs')}, <span class="num">${fmt(list.reduce((a, p) => a + dnKg(p), 0))}</span> kg ${[...new Set(list.map(p => p.from))].map(dnFrom).join(' ')}</summary>
+    const pl = parts.plates.map(cut), groups = {}; pl.forEach(p => { (groups[p.group] = groups[p.group] || []).push(p); });
+    const inNest = allPlates(), kg = inNest.reduce((a, p) => a + dnKg(p), 0);
+    $('#dn-list', el).innerHTML = `<p><b>${L('البلتات', 'Plates')}: <span class="num">${fmt(inNest.reduce((a, p) => a + p.qty, 0))}</span> ${L('قطعة', 'pcs')}, <span class="num">${fmt(kg / 1000, 2)}</span> t</b>${parts.bars.length ? ` · ${L('قطاعات ورودز', 'Bars and rods')}: <span class="num">${fmt(parts.bars.reduce((a, b) => a + b.qty, 0))}</span> ${L('قطعة', 'pcs')}` : ''}</p>
+      ${Object.entries(groups).map(([g, list]) => `<details class="card"><summary><b>${gname(g)}</b> — <span class="num">${fmt(list.reduce((a, p) => a + p.qty, 0))}</span> ${L('قطعة', 'pcs')}, <span class="num">${fmt(list.reduce((a, p) => a + dnKg(p), 0))}</span> kg ${[...new Set(list.map(p => p.from))].map(dnFrom).join(' ')}</summary>
         <div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>t × ${L('عرض', 'W')} × ${L('طول', 'L')} mm</th><th>${L('العدد', 'Qty')}</th><th>${L('مكانها', 'Where')}</th><th></th></tr></thead><tbody>${list.map(p => `<tr><td class="ltr">${p.mark}</td><td class="ltr">${p.t} × ${p.pts && p.group === 'WEB' ? `${p.w}→${p.pts[2][0]}` : p.w} × ${p.len}${p.group === 'RIB' ? ' ◺' : ''}</td><td class="num">${p.qty}</td><td class="ltr">${esc(p.what.slice(0, 4).join(', '))}${p.what.length > 4 ? '…' : ''}</td><td>${dnFrom(p.from)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
       ${parts.bars.length ? `<details class="card"><summary><b>${L('قطاعات ورودز', 'Bars and rods')}</b></summary><div class="tbl-wrap"><table class="grid"><thead><tr><th>Mark</th><th>${L('القطاع', 'Profile')}</th><th>${L('الطول', 'Length')} mm</th><th>${L('العدد', 'Qty')}</th><th>${L('مكانها', 'Where')}</th><th></th></tr></thead><tbody>${parts.bars.map(b => `<tr><td class="ltr">${b.mark}</td><td class="ltr">${b.profile}</td><td class="num">${b.len}</td><td class="num">${b.qty}</td><td>${esc(b.what.join(', '))}</td><td>${dnFrom(b.from)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
 `;
+    const held = pl.filter(p => p.from === 'rule'), n = held.reduce((a, p) => a + p.qty, 0);
+    $('#dn-rule', el).innerHTML = n ? `<div class="msg ${accept ? 'ok' : 'err'}"><label><input type="checkbox" id="dn-acc" ${accept ? 'checked' : ''}> ${L(`المهندس راجع وقبل <b>${n}</b> قطعة الكاد حاسبها بقاعدة الرسم (مش مكتوبة في التصميم). من غير القبول مش داخلة في النستنج.`, `An engineer has checked and accepts the <b>${n}</b> pieces CAD worked out by a drawing rule (not written in the design). Without this they are not nested.`)}</label></div>` : '';
+    if (n) $('#dn-acc', el).onchange = e => { accept = e.target.checked; list(); };
     $('#dn-nest', el).innerHTML = '';
   };
   const build = () => {
-    parts = dnParts(data, mult); list();
-    $('#dn-out', el).innerHTML = parts.out.length ? `<details class="card" open><summary><b>⚠ ${L('مش داخل في النستنج', 'Not in the nesting')}</b> (${parts.out.length})</summary><ul>${parts.out.map(o => `<li><bdi>${esc(o.what)}</bdi>${o.kg ? ` <span class="num">${fmt(o.kg)} kg</span>` : ''}: ${L(...DN_WHY[o.why])}</li>`).join('')}</ul></details>` : '';
+    parts = dnParts(data, mult); if (cad) parts = dnCad(parts, cad, mult); accept = false; list();
+    $('#dn-out', el).innerHTML = parts.out.length ? `<details class="card" open><summary><b>⚠ ${L('مش داخل في النستنج', 'Not in the nesting')}</b> (${parts.out.length})</summary><ul>${parts.out.map(o => `<li><bdi>${esc(o.what)}</bdi>${o.kg ? ` <span class="num">${fmt(o.kg)} kg</span>` : ''}: ${o.why === 'cad' ? esc(o.note) : L(...DN_WHY[o.why])}</li>`).join('')}</ul></details>` : '';
   };
   build();
   $('#dn-mult', el).onchange = e => { mult = Math.min(500, Math.max(1, Math.round(dnN(e.target.value)) || 1)); e.target.value = mult; build(); };
