@@ -24,7 +24,7 @@ function callChCheck(force) {
   for (const [uid, ch] of Object.entries(CALL_CH)) if (ch.state !== 'joined' && ch.state !== 'joining') { try { S.sb.removeChannel(ch); } catch (e) { /* */ } delete CALL_CH[uid]; }
 }
 const callAlive = async () => { const ch = CALL.ch; if (ch?.state !== 'joined') return false;
-  return await Promise.race([ch.send({ type: 'broadcast', event: 'sig', payload: { t: 'probe' } }).catch(() => 'error'), new Promise(r => setTimeout(r, 2500, 'late'))]) === 'ok'; };
+  return await Promise.race([ch.send({ type: 'broadcast', event: 'sig', payload: { t: 'probe' } }).catch(() => 'error'), new Promise(r => setTimeout(r, 2000, 'late'))]) === 'ok'; };
 async function callWake() {
   if (!S.user?.id || !CALL.ch || ME()?.role === 'pending' || CALL.waking) return; CALL.waking = true;
   try { if (await callAlive()) return;
@@ -33,7 +33,7 @@ async function callWake() {
     await Promise.race([Promise.resolve(rt.disconnect()).catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
     for (const c of rest) if (c.state === 'joined') try { c.channelAdapter.getChannel().trigger('phx_error'); } catch (e) { /* the notices come back by themselves with the next heartbeat */ }
     for (const uid of Object.keys(CALL_CH)) { try { S.sb.removeChannel(CALL_CH[uid]); } catch (e) { /* */ } delete CALL_CH[uid]; }
-    rt.connect(); callChOpen();
+    rt.connect(); callChOpen(); return true;
   } finally { CALL.waking = false; } }
 setInterval(() => callChCheck(false), 30000);
 window.addEventListener('online', () => setTimeout(callWake, 1000));
@@ -58,20 +58,27 @@ const callPush = (uid, id, what) => { S.sb.rpc('call_push', { p_to: uid, p_call:
 { const base = callEnd; callEnd = function (...a) { if (CALL.id) { CALL.over = [CALL.id, ...(CALL.over || [])].slice(0, 20); callNoticeOff(); } return base(...a); }; }
 { const base = callSig; callSig = async function (m) {
     if (m && m.t === 'ring' && CALL.over?.includes(m.callId)) return;   // a late ring of a call that ended here
+    // two people call each other in the same moment: the call of the smaller id stands and the other side joins it, instead of "busy" on both
+    if (m && m.to === S.user?.id && m.t === 'ring' && CALL.state === 'calling' && m.callId !== CALL.id) {
+      if (!CALL.local) return;   // the microphone is still opening: the ring comes again
+      if (CALL.peers[m.from]?.state === 'ringing' && Object.keys(CALL.peers).length === 1) {
+        if (String(S.user.id) < String(m.from)) return;
+        ringTone(false); CALL.id = m.callId; CALL.state = 'in'; CALL.peers[m.from].state = 'connecting'; peerPC(m.from); callDraw(); return callSend(m.from, { t: 'join' }).catch(() => {}); } }
     if (m && m.to === S.user?.id && m.t === 'ring' && (CALL.state === 'idle' || m.callId === CALL.id)) callSend(m.from, { t: 'ringack', callId: m.callId }).catch(() => {});
     if (m && m.to === S.user?.id && m.t === 'ringack') { const P = CALL.peers[m.from]; if (P && m.callId === CALL.id && !P.acked) { P.acked = true; callDraw(); } return; }
     return base(m); }; }
 // 3.2.1: the ring is sent for as long as it rings, even after one device answered "ringing": a phone that is opened in the middle of the call rings too
 { const base = callInvite; callInvite = async function (uid, name) {
+    const back = callWake();   // the caller's own connection may be the dead one
     await base(uid, name);
-    const id = CALL.id;
+    const id = CALL.id; back.then(on => { const P = CALL.peers[uid]; if (on && P?.state === 'ringing' && !P.acked && CALL.id === id) callSend(uid, { t: 'ring', v: 2, video: CALL.video, members: callMembers() }).catch(() => {}); }, () => {});
     for (let i = 0; ; i++) {
       const P = CALL.peers[uid]; if (!P || P.state !== 'ringing' || CALL.id !== id) return;
-      if (i % 3 === 0) callPush(uid, id, 'ring');   // the phone notice, every 9 seconds
-      await new Promise(r => setTimeout(r, 3000));
+      if (i % 5 === 0) callPush(uid, id, 'ring');   // the phone notice, every 10 seconds
+      await new Promise(r => setTimeout(r, 2000));
       if (CALL.peers[uid] !== P || P.state !== 'ringing' || CALL.id !== id) return;
       if (i % 4 === 1 && !P.acked) { CALL_CH[uid] && (() => { try { S.sb.removeChannel(CALL_CH[uid]); } catch (e) { /* */ } delete CALL_CH[uid]; })(); }   // a stale channel: open a new one
-      await callSend(uid, { t: 'ring', video: CALL.video, members: callMembers() }).catch(() => {});
+      await callSend(uid, { t: 'ring', v: 2, video: CALL.video, members: callMembers() }).catch(() => {});
     }
   }; }
 { const base = callAccept; callAccept = async function (video) {
@@ -82,9 +89,12 @@ const callPush = (uid, id, what) => { S.sb.rpc('call_push', { p_to: uid, p_call:
       if (CALL.id !== id || CALL.state === 'idle') return;
       const wait = Object.entries(CALL.peers).filter(([, p]) => p.state !== 'connected' && !(p.pc && ['connected', 'connecting'].includes(p.pc.connectionState)) && !p.pc?.remoteDescription);
       if (!wait.length) return;
-      for (const [uid] of wait) await callSend(uid, { t: 'join' }).catch(() => {});
+      for (const [uid, p] of wait) { await callSend(uid, { t: 'join' }).catch(() => {}); if (p.pc?.localDescription) await callSend(uid, { t: 'sdp', d: p.pc.localDescription.toJSON() }).catch(() => {}); }
     }
   }; }
+
+// pressing "call" while that same person is ringing here is an answer
+{ const base = callStart; callStart = async function (uid, name, video) { return CALL.state === 'ringing' && CALL.from === uid ? callAccept(video) : base(uid, name, video); }; }
 
 // ---------- 3. notification + bring the program up ----------
 document.addEventListener('pointerdown', () => { try { if (window.Notification && Notification.permission === 'default' && S.user?.id) Notification.requestPermission().catch?.(() => {}); } catch (e) { /* */ } }, { once: true, capture: true });

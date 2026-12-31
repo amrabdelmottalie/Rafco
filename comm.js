@@ -192,12 +192,14 @@ async function getMedia(video) {
 }
 // ---------- one peer connection per member (perfect negotiation; the smaller user id is the "polite" side) ----------
 function peerAdd(uid, name, state = 'connecting') { if (!CALL.peers[uid]) CALL.peers[uid] = { name, state, pc: null, iceQ: [], making: false, ignore: false, polite: String(S.user.id) < String(uid), stream: null }; else if (name) CALL.peers[uid].name = name; return CALL.peers[uid]; }
+// this side answers the other's first offer; if none comes in time, it makes its own
+function peerWait(uid, ms) { const P = CALL.peers[uid]; P.wait = true; setTimeout(() => { if (CALL.peers[uid] === P && P.wait && P.pc && !P.pc.remoteDescription) { P.wait = false; P.pc.onnegotiationneeded(); } }, ms); }
 function peerPC(uid) {
   const P = CALL.peers[uid]; if (!P) return null; if (P.pc) return P.pc;
   const pc = new RTCPeerConnection(ICE); P.pc = pc;
   pc.onicecandidate = e => { if (e.candidate) callSend(uid, { t: 'ice', c: e.candidate.toJSON() }).catch(() => {}); };
   pc.ontrack = e => { P.stream = e.streams[0] || new MediaStream([e.track]); e.track.onunmute = () => callDraw(); e.track.onended = () => callDraw(); callDraw(); };
-  pc.onnegotiationneeded = async () => { try { P.making = true; await pc.setLocalDescription(); await callSend(uid, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { P.making = false; } };
+  pc.onnegotiationneeded = async () => { if (P.wait && !pc.remoteDescription) return; try { P.making = true; await pc.setLocalDescription(); await callSend(uid, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { P.making = false; } };
   pc.onconnectionstatechange = () => { const s = pc.connectionState;
     if (s === 'connected') { P.state = 'connected'; ringTone(false); if (CALL.state !== 'in') CALL.state = 'in';
       if (!CALL.t0) { CALL.t0 = Date.now(); const st = $('#co-st'); if (st) st.textContent = ''; CALL.tick = setInterval(() => { const x = Math.floor((Date.now() - CALL.t0) / 1000), el = $('#co-tm'); if (el) el.textContent = `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; }, 1000); } }
@@ -223,7 +225,7 @@ async function callInvite(uid, name) {
   if (Object.keys(CALL.peers).length >= CALL_MAX - 1) return toast(L('أقصى عدد في المكالمة', 'Maximum members') + ' ' + CALL_MAX, true);
   if (CALL.peers[uid]) return toast(L('موجود في المكالمة بالفعل', 'Already in the call'), true);
   peerAdd(uid, name, 'ringing'); CALL.invited[uid] = name; callDraw(); if (CALL.state === 'calling') ringTone(true, 'back');
-  try { await callSend(uid, { t: 'ring', video: CALL.video, members: callMembers() }); } catch (e) { toast(e.message, true); peerDrop(uid); return; }
+  try { await callSend(uid, { t: 'ring', v: 2, video: CALL.video, members: callMembers() }); } catch (e) { toast(e.message, true); peerDrop(uid); return; }
   setTimeout(() => { const P = CALL.peers[uid]; if (!P || P.state !== 'ringing') return; callSend(uid, { t: 'cancel' }).catch(() => {});
     notify('user:' + uid, `📞 ${L('مكالمة فايتة من', 'Missed call from')} ${myName()}`, { kind: 'call_missed', ref: S.user.id }); toast(`${name || ''}: ${P.acked ? L('مردّش', 'No answer') : L('ما وصلتش لجهازه — البرنامج مش مفتوح عنده', 'The call did not reach a device — the program is not open there')}`, true); peerDrop(uid, 'no_answer'); }, 60000);
 }
@@ -241,7 +243,7 @@ async function callAccept(video) {
   try { CALL.local = await getMedia(video); } catch (e) { toast(e.message, true); callSend(CALL.from, { t: 'decline' }).catch(() => {}); return callEnd('declined', false); }
   CALL.state = 'in'; CALL.video = video; callUI('connected');
   // connect to everyone already in the call (the inviter included); each side starts its own connection
-  for (const mb of CALL.members || []) { if (mb.id === S.user.id) continue; peerAdd(mb.id, mb.name, 'connecting'); peerPC(mb.id); await callSend(mb.id, { t: 'join' }).catch(() => {}); }
+  for (const mb of CALL.members || []) { if (mb.id === S.user.id) continue; peerAdd(mb.id, mb.name, 'connecting'); await callSend(mb.id, { t: 'join' }).catch(() => {}); if (!CALL.first) peerWait(mb.id, 4000); peerPC(mb.id); }   // "I joined" goes first: the offer that follows needs a place there
   callDraw();
 }
 function callHangup() { Object.keys(CALL.peers).forEach(uid => callSend(uid, { t: CALL.peers[uid].state === 'ringing' ? 'cancel' : 'leave' }).catch(() => {})); callEnd(CALL.t0 ? 'answered' : 'cancelled', true); }
@@ -252,6 +254,7 @@ async function callSig(m) {
   if (m.t === 'ring') {
     if (CALL.state !== 'idle') { if (m.callId !== CALL.id) callSend(m.from, { t: 'busy', callId: m.callId }).catch(() => {}); return; }
     Object.assign(CALL, { id: m.callId, from: m.from, fromName: m.fromName || '', video: !!m.video, state: 'ringing', t0: 0, peers: {}, members: m.members || [{ id: m.from, name: m.fromName }], invited: Object.fromEntries((m.members || []).map(x => [x.id, x.name])) });
+    CALL.first = m.v === 2;   // a caller on an older version always offers first: let it
     callUI('incoming'); ringTone(true, 'ring');
     // 2.37 (N108): the notification is shown by callUI('incoming') in r39.js
     CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 65000); return; }
@@ -264,7 +267,11 @@ async function callSig(m) {
   if (m.t === 'join') {   // someone answered (my invitation or another member's) — connect to him
     if (CALL.state === 'idle' || CALL.state === 'ringing') return;
     const P = peerAdd(m.from, m.fromName, 'connecting'); if (P.state === 'ringing') P.state = 'connecting';
-    if (CALL.state === 'calling') CALL.state = 'in'; ringTone(false); const st = $('#co-st'); if (st && !CALL.t0) st.textContent = L('بيوصل…', 'Connecting…'); peerPC(m.from); callDraw(); return; }
+    if (CALL.state === 'calling') CALL.state = 'in'; ringTone(false); const st = $('#co-st'); if (st && !CALL.t0) st.textContent = L('بيوصل…', 'Connecting…'); const had = P.pc;
+    // 3.2.1: the one who joined makes the first offer and this side answers. When both offered at once the link sometimes stayed silent (seen in group calls)
+    if (!had) peerWait(m.from, 6000);
+    const pc = peerPC(m.from); if (had && pc.localDescription && !pc.remoteDescription) callSend(m.from, { t: 'sdp', d: pc.localDescription.toJSON() }).catch(() => {}); callDraw(); return; }   // asked again: the offer was lost on the way
+  if (m.t === 'sdp' && CALL.state === 'in' && !CALL.peers[m.from]) peerAdd(m.from, m.fromName, 'connecting');   // 3.2.1: a third person's offer that came before their "I joined" was thrown away, and the two never heard each other
   const P = CALL.peers[m.from]; const pc = P && peerPC(m.from); if (!pc) return;
   if (m.t === 'sdp') { const d = m.d, collision = d.type === 'offer' && (P.making || pc.signalingState !== 'stable'); P.ignore = !P.polite && collision; if (P.ignore) return;
     await pc.setRemoteDescription(d); for (const c of P.iceQ.splice(0)) await pc.addIceCandidate(c).catch(() => {});
