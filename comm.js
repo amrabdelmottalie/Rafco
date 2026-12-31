@@ -68,7 +68,7 @@ const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.
 async function callInit() {
   if (!S.user?.id || CALL.ch || ME().role === 'pending') return;
   try { const t = (await S.sb.from('app_settings').select('value').eq('key', 'turn').maybeSingle()).data?.value; if (t) ICE.iceServers.push(...[].concat(typeof t === 'string' ? JSON.parse(t) : t)); } catch (e) { /* no TURN set */ }
-  CALL.ch = S.sb.channel('call-' + S.user.id, { config: { broadcast: { self: false } } }).on('broadcast', { event: 'sig' }, ({ payload }) => callSig(payload).catch(e => console.warn('call', e))).subscribe();
+  CALL.ch = S.sb.channel('call-' + S.user.id, { config: { broadcast: { self: false, ack: true } } }).on('broadcast', { event: 'sig' }, ({ payload }) => callSig(payload).catch(e => console.warn('call', e))).subscribe();
   const beat = () => S.sb.rpc('touch_seen').then(() => {}, () => {}); beat(); setInterval(beat, 60000);
 }
 const CALL_CH = {};
@@ -80,22 +80,33 @@ async function peerCh(uid) {
 }
 // 2.34.1 (N76): a signal to my OTHER devices signed in with the same account (broadcast self:false → not back to this one)
 function callSelf(msg) { try { return CALL.ch?.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: S.user.id, from: S.user.id, fromName: myName(), callId: msg.callId || CALL.id } }); } catch (e) { /* */ } }
-async function callSend(uid, msg) { const ch = await peerCh(uid); return ch.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: uid, from: S.user.id, fromName: myName(), callId: msg.callId || CALL.id } }); }
+// the call id is read before waiting for the channel: "declined", "cancelled" and "left" are sent while this side is closing the call, and went out without it
+async function callSend(uid, msg) { const callId = msg.callId || CALL.id, ch = await peerCh(uid); return ch.send({ type: 'broadcast', event: 'sig', payload: { ...msg, to: uid, from: S.user.id, fromName: myName(), callId } }); }
 
 // ---------- sound: one AudioContext, unlocked by the first touch / click ----------
 let CALL_AC = null;
-const callAC = () => { try { if (!CALL_AC) CALL_AC = new (window.AudioContext || window.webkitAudioContext)(); if (CALL_AC.state === 'suspended') CALL_AC.resume().catch(() => {}); } catch (e) { CALL_AC = null; } return CALL_AC; };
-['pointerdown', 'keydown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => callAC(), { capture: true, passive: true }));
+const callAC = () => { try { if (!CALL_AC) CALL_AC = new (window.AudioContext || window.webkitAudioContext)(); if (CALL_AC.state === 'closed') { CALL_AC = null; return callAC(); }
+  if (CALL_AC.state !== 'running') CALL_AC.resume().catch(() => {}); }   // an iPhone says 'interrupted' after a lock or a phone call, not 'suspended'
+  catch (e) { CALL_AC = null; } return CALL_AC; };
+['pointerdown', 'keydown', 'touchstart', 'touchend', 'click'].forEach(ev => document.addEventListener(ev, () => { callAC(); if (CALL.tone) CALL_AC?.resume().then(() => CALL.tone?.beep(), () => {}); }, { capture: true, passive: true }));
 // kind: 'ring' (incoming — loud, two tones, vibration) | 'back' (ring-back for the caller — soft 425 Hz)
+// iPhone: 'playback' rings even with the silent switch on; it must go back to 'auto' before the microphone opens
+const callLoud = on => { try { if (navigator.audioSession) navigator.audioSession.type = on ? 'playback' : 'auto'; } catch (e) { /* */ } };
 function ringTone(on, kind = 'ring') {
-  if (!on) { if (CALL.tone) { clearInterval(CALL.tone.iv); try { navigator.vibrate?.(0); } catch (e) { /* */ } CALL.tone = null; } return; }
-  if (CALL.tone) return; const ctx = callAC(); if (!ctx) return;
+  if (!on) { if (CALL.tone) { clearInterval(CALL.tone.iv); try { navigator.vibrate?.(0); } catch (e) { /* */ } CALL.tone = null; } callLoud(false); return; }
+  if (CALL.tone) return; if (kind === 'ring') callLoud(true); const ctx = callAC(); if (!ctx) return;
+  let last = 0;
   const beep = () => { if (!['ringing', 'calling'].includes(CALL.state)) return ringTone(false);   // 2.34.1 (N76): never ring inside a call
-    try { ctx.resume?.(); const t0 = ctx.currentTime;
+    if (kind === 'ring') try { navigator.vibrate?.([400, 200, 400]); } catch (e) { /* */ }
+    // 3.2.1: a phone nobody touched since the program opened keeps the sound shut: say so, and ring from the first touch on
+    const shut = ctx.state !== 'running'; if (kind === 'ring') $('#call-ov .co-hush')?.classList.toggle('hidden', !shut);
+    if (shut) { ctx.resume?.().catch(() => {}); return; }
+    if (Date.now() - last < 900) return; last = Date.now();
+    try { const t0 = ctx.currentTime;
       (kind === 'ring' ? [[440, 0], [480, 0], [440, .45], [480, .45]] : [[425, 0]]).forEach(([f, d]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f;
-        g.gain.setValueAtTime(kind === 'ring' ? 0.35 : 0.12, t0 + d); g.gain.setValueAtTime(0, t0 + d + (kind === 'ring' ? .4 : 1)); o.connect(g).connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + (kind === 'ring' ? .42 : 1.02)); });
-      if (kind === 'ring') try { navigator.vibrate?.([400, 200, 400]); } catch (e) { /* */ } } catch (e) { /* */ } };
-  beep(); CALL.tone = { iv: setInterval(beep, kind === 'ring' ? 2000 : 4000) };
+        g.gain.setValueAtTime(kind === 'ring' ? 0.35 : 0.12, t0 + d); g.gain.setValueAtTime(0, t0 + d + (kind === 'ring' ? .4 : 1)); o.connect(g).connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + (kind === 'ring' ? .42 : 1.02)); }); } catch (e) { /* */ } };
+  CALL.tone = { beep, iv: setInterval(beep, kind === 'ring' ? 2000 : 4000) }; beep();
+  ctx.onstatechange = () => { if (ctx.state === 'running') CALL.tone?.beep(); };
 }
 
 // ---------- the call screen ----------
@@ -104,11 +115,11 @@ function callUI(mode) {
   let ov = $('#call-ov'); if (!ov) { ov = document.createElement('div'); ov.id = 'call-ov'; document.body.appendChild(ov); }
   if (mode === 'incoming') { const others = Object.values(CALL.invited || {}).filter(n => n && n !== CALL.fromName);
     ov.innerHTML = `<div class="co-card"><div class="co-av">${esc(callIni(CALL.fromName))}</div><b>${esc(CALL.fromName)}</b><div class="muted">${CALL.video ? L('مكالمة فيديو', 'Video call') : L('مكالمة صوت', 'Voice call')} — ${L('بيتصل بيك', 'is calling you')}${others.length ? ` <br>${L('مع', 'with')} ${esc(others.join('، '))}` : ''}</div>
-      <div class="co-btns"><button class="btn green" id="co-acc">📞 ${L('رد', 'Answer')}</button>${CALL.video ? `<button class="btn ghost" id="co-acc-a">🎙 ${L('رد صوت بس', 'Voice only')}</button>` : ''}<button class="btn red" id="co-dec">✖ ${L('رفض', 'Decline')}</button></div></div>`;
+      <div class="co-hush hidden">🔇 ${L('المس الشاشة علشان تسمع الرنة', 'Touch the screen to hear the ring')}</div><div class="co-btns"><button class="btn green" id="co-acc">📞 ${L('رد', 'Answer')}</button>${CALL.video ? `<button class="btn ghost" id="co-acc-a">🎙 ${L('رد صوت بس', 'Voice only')}</button>` : ''}<button class="btn red" id="co-dec">✖ ${L('رفض', 'Decline')}</button></div></div>`;
     $('#co-acc', ov).onclick = () => callAccept(CALL.video); if ($('#co-acc-a', ov)) $('#co-acc-a', ov).onclick = () => callAccept(false);
     $('#co-dec', ov).onclick = () => { callSend(CALL.from, { t: 'decline' }).catch(() => {}); callSelf({ t: 'taken', how: 'declined' }); callEnd('declined', true); }; return; }
   ov.innerHTML = `<div class="co-call"><div class="co-grid" id="co-g"></div><video id="co-lv" autoplay playsinline muted></video>
-      <div class="co-top"><b id="co-names"></b> <span id="co-st" class="muted">${mode === 'calling' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…')}</span> <span id="co-tm" class="num"></span></div>
+      <div class="co-top"><b id="co-names"></b> <span id="co-st" class="muted">${mode === 'calling' ? L('بيتصل…', 'Calling…') : L('بيوصل…', 'Connecting…')}</span> <span id="co-tm" class="num"></span></div>
       <div class="co-bar"><button class="btn ghost" id="co-mic" title="${L('الميكروفون', 'Microphone')}">🎙</button><button class="btn ghost" id="co-cam" title="${L('الكاميرا', 'Camera')}">📷</button><button class="btn ghost" id="co-flip" style="display:none" title="${L('اقلب الكاميرا (أمامية / خلفية)', 'Flip camera (front / back)')}">🔄</button>
         <button class="btn ghost" id="co-scr" title="${L('مشاركة الشاشة', 'Share screen')}">🖥</button><button class="btn ghost" id="co-spk" title="${L('السماعة', 'Speaker / earpiece')}">🔊</button>
         <button class="btn ghost" id="co-add" title="${L('ضيف حد للمكالمة', 'Add a person')}">➕</button><button class="btn red" id="co-end">☎ ${L('إنهاء', 'End')}</button></div></div>`;
@@ -139,7 +150,7 @@ function callDraw() {
       if (CALL.sink) { const v = $('video', t); v.setSinkId?.(CALL.sink).catch(() => {}); } }
     const v = $('video', t); if (p.stream && v.srcObject !== p.stream) v.srcObject = p.stream;
     const hasV = !!p.stream?.getVideoTracks().some(x => x.readyState === 'live' && !x.muted); $('.co-av', t).classList.toggle('hide', hasV);
-    $('.co-ps', t).textContent = p.state === 'connected' ? '' : p.state === 'ringing' ? L('بيرن…', 'Ringing…') : L('بيوصل…', 'Connecting…'); });
+    $('.co-ps', t).textContent = p.state === 'connected' ? '' : p.state === 'ringing' ? (p.acked ? L('بيرن عنده…', 'Ringing…') : L('بيحاول يوصل لجهازه…', 'Reaching the device…')) : L('بيوصل…', 'Connecting…'); });
   [...g.children].forEach(t => { if (!CALL.peers[t.dataset.u]) t.remove(); });
   const nm = $('#co-names'); if (nm) nm.textContent = ps.map(([, p]) => p.name).filter(Boolean).join('، ');
 }
@@ -181,12 +192,14 @@ async function getMedia(video) {
 }
 // ---------- one peer connection per member (perfect negotiation; the smaller user id is the "polite" side) ----------
 function peerAdd(uid, name, state = 'connecting') { if (!CALL.peers[uid]) CALL.peers[uid] = { name, state, pc: null, iceQ: [], making: false, ignore: false, polite: String(S.user.id) < String(uid), stream: null }; else if (name) CALL.peers[uid].name = name; return CALL.peers[uid]; }
+// this side answers the other's first offer; if none comes in time, it makes its own
+function peerWait(uid, ms) { const P = CALL.peers[uid]; P.wait = true; setTimeout(() => { if (CALL.peers[uid] === P && P.wait && P.pc && !P.pc.remoteDescription) { P.wait = false; P.pc.onnegotiationneeded(); } }, ms); }
 function peerPC(uid) {
   const P = CALL.peers[uid]; if (!P) return null; if (P.pc) return P.pc;
   const pc = new RTCPeerConnection(ICE); P.pc = pc;
   pc.onicecandidate = e => { if (e.candidate) callSend(uid, { t: 'ice', c: e.candidate.toJSON() }).catch(() => {}); };
   pc.ontrack = e => { P.stream = e.streams[0] || new MediaStream([e.track]); e.track.onunmute = () => callDraw(); e.track.onended = () => callDraw(); callDraw(); };
-  pc.onnegotiationneeded = async () => { try { P.making = true; await pc.setLocalDescription(); await callSend(uid, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { P.making = false; } };
+  pc.onnegotiationneeded = async () => { if (P.wait && !pc.remoteDescription) return; try { P.making = true; await pc.setLocalDescription(); await callSend(uid, { t: 'sdp', d: pc.localDescription.toJSON() }); } catch (e) { console.warn(e); } finally { P.making = false; } };
   pc.onconnectionstatechange = () => { const s = pc.connectionState;
     if (s === 'connected') { P.state = 'connected'; ringTone(false); if (CALL.state !== 'in') CALL.state = 'in';
       if (!CALL.t0) { CALL.t0 = Date.now(); const st = $('#co-st'); if (st) st.textContent = ''; CALL.tick = setInterval(() => { const x = Math.floor((Date.now() - CALL.t0) / 1000), el = $('#co-tm'); if (el) el.textContent = `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`; }, 1000); } }
@@ -212,9 +225,9 @@ async function callInvite(uid, name) {
   if (Object.keys(CALL.peers).length >= CALL_MAX - 1) return toast(L('أقصى عدد في المكالمة', 'Maximum members') + ' ' + CALL_MAX, true);
   if (CALL.peers[uid]) return toast(L('موجود في المكالمة بالفعل', 'Already in the call'), true);
   peerAdd(uid, name, 'ringing'); CALL.invited[uid] = name; callDraw(); if (CALL.state === 'calling') ringTone(true, 'back');
-  try { await callSend(uid, { t: 'ring', video: CALL.video, members: callMembers() }); } catch (e) { toast(e.message, true); peerDrop(uid); return; }
+  try { await callSend(uid, { t: 'ring', v: 2, video: CALL.video, members: callMembers() }); } catch (e) { toast(e.message, true); peerDrop(uid); return; }
   setTimeout(() => { const P = CALL.peers[uid]; if (!P || P.state !== 'ringing') return; callSend(uid, { t: 'cancel' }).catch(() => {});
-    notify('user:' + uid, `📞 ${L('مكالمة فايتة من', 'Missed call from')} ${myName()}`, { kind: 'call_missed', ref: S.user.id }); toast(`${name || ''}: ${L('مردّش', 'No answer')}`, true); peerDrop(uid); }, 40000);
+    notify('user:' + uid, `📞 ${L('مكالمة فايتة من', 'Missed call from')} ${myName()}`, { kind: 'call_missed', ref: S.user.id }); toast(`${name || ''}: ${P.acked ? L('مردّش', 'No answer') : L('ما وصلتش لجهازه — البرنامج مش مفتوح عنده', 'The call did not reach a device — the program is not open there')}`, true); peerDrop(uid, 'no_answer'); }, 60000);
 }
 async function callAddPick() {
   const ppl = (await fetchAll(() => S.sb.from('profiles').select('id,full_name,email,role,last_seen').neq('role', 'pending').order('full_name')).catch(() => [])).filter(p => p.id !== S.user.id && !CALL.peers[p.id]);
@@ -226,11 +239,11 @@ async function callAddPick() {
   $('#ca-q', m.el).oninput = draw; draw();
 }
 async function callAccept(video) {
-  ringTone(false); clearTimeout(CALL.ringT); callSelf({ t: 'taken', how: 'answered' });
+  ringTone(false); clearTimeout(CALL.ringT); callSelf({ t: 'taken', how: 'answered' }); callNoticeOff();
   try { CALL.local = await getMedia(video); } catch (e) { toast(e.message, true); callSend(CALL.from, { t: 'decline' }).catch(() => {}); return callEnd('declined', false); }
   CALL.state = 'in'; CALL.video = video; callUI('connected');
   // connect to everyone already in the call (the inviter included); each side starts its own connection
-  for (const mb of CALL.members || []) { if (mb.id === S.user.id) continue; peerAdd(mb.id, mb.name, 'connecting'); peerPC(mb.id); await callSend(mb.id, { t: 'join' }).catch(() => {}); }
+  for (const mb of CALL.members || []) { if (mb.id === S.user.id) continue; peerAdd(mb.id, mb.name, 'connecting'); await callSend(mb.id, { t: 'join' }).catch(() => {}); if (!CALL.first) peerWait(mb.id, 4000); peerPC(mb.id); }   // "I joined" goes first: the offer that follows needs a place there
   callDraw();
 }
 function callHangup() { Object.keys(CALL.peers).forEach(uid => callSend(uid, { t: CALL.peers[uid].state === 'ringing' ? 'cancel' : 'leave' }).catch(() => {})); callEnd(CALL.t0 ? 'answered' : 'cancelled', true); }
@@ -241,9 +254,10 @@ async function callSig(m) {
   if (m.t === 'ring') {
     if (CALL.state !== 'idle') { if (m.callId !== CALL.id) callSend(m.from, { t: 'busy', callId: m.callId }).catch(() => {}); return; }
     Object.assign(CALL, { id: m.callId, from: m.from, fromName: m.fromName || '', video: !!m.video, state: 'ringing', t0: 0, peers: {}, members: m.members || [{ id: m.from, name: m.fromName }], invited: Object.fromEntries((m.members || []).map(x => [x.id, x.name])) });
+    CALL.first = m.v === 2;   // a caller on an older version always offers first: let it
     callUI('incoming'); ringTone(true, 'ring');
     // 2.37 (N108): the notification is shown by callUI('incoming') in r39.js
-    CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 45000); return; }
+    CALL.ringT = setTimeout(() => { if (CALL.state === 'ringing') callEnd('missed', false); }, 65000); return; }
   if (m.t === 'taken') { if (m.from === S.user.id && CALL.state === 'ringing' && m.callId === CALL.id) { toast(m.how === 'declined' ? L('المكالمة اترفضت من جهاز تاني', 'The call was declined on another device') : L('اترد على المكالمة من جهاز تاني', 'The call was answered on another device')); callEnd('elsewhere', false); } return; }
   if (m.callId !== CALL.id) return;
   if (m.t === 'cancel') { if (CALL.state === 'ringing' && m.from === CALL.from) { toast(`📞 ${L('مكالمة فايتة من', 'Missed call from')} ${m.fromName || ''}`, true); callEnd('missed', false); } return; }
@@ -253,7 +267,11 @@ async function callSig(m) {
   if (m.t === 'join') {   // someone answered (my invitation or another member's) — connect to him
     if (CALL.state === 'idle' || CALL.state === 'ringing') return;
     const P = peerAdd(m.from, m.fromName, 'connecting'); if (P.state === 'ringing') P.state = 'connecting';
-    if (CALL.state === 'calling') CALL.state = 'in'; ringTone(false); const st = $('#co-st'); if (st && !CALL.t0) st.textContent = L('بيوصل…', 'Connecting…'); peerPC(m.from); callDraw(); return; }
+    if (CALL.state === 'calling') CALL.state = 'in'; ringTone(false); const st = $('#co-st'); if (st && !CALL.t0) st.textContent = L('بيوصل…', 'Connecting…'); const had = P.pc;
+    // 3.2.1: the one who joined makes the first offer and this side answers. When both offered at once the link sometimes stayed silent (seen in group calls)
+    if (!had) peerWait(m.from, 6000);
+    const pc = peerPC(m.from); if (had && pc.localDescription && !pc.remoteDescription) callSend(m.from, { t: 'sdp', d: pc.localDescription.toJSON() }).catch(() => {}); callDraw(); return; }   // asked again: the offer was lost on the way
+  if (m.t === 'sdp' && CALL.state === 'in' && !CALL.peers[m.from]) peerAdd(m.from, m.fromName, 'connecting');   // 3.2.1: a third person's offer that came before their "I joined" was thrown away, and the two never heard each other
   const P = CALL.peers[m.from]; const pc = P && peerPC(m.from); if (!pc) return;
   if (m.t === 'sdp') { const d = m.d, collision = d.type === 'offer' && (P.making || pc.signalingState !== 'stable'); P.ignore = !P.polite && collision; if (P.ignore) return;
     await pc.setRemoteDescription(d); for (const c of P.iceQ.splice(0)) await pc.addIceCandidate(c).catch(() => {});
@@ -356,4 +374,4 @@ NOTICE_GO.call_missed = () => 'comm_dir';
   const ob = openByCode; openByCode = async function (it) { if (it[3] === 'callfu') return go('comm_log'); return ob(it); }; }
 
 // start listening for calls once signed in
-{ let tries = 0; const iv = setInterval(() => { if (S.user?.id && S.sb && S.profile) { clearInterval(iv); callInit().catch(e => console.warn('call init', e)); } else if (++tries > 600) clearInterval(iv); }, 1000); }
+{ const iv = setInterval(() => { if (S.user?.id && S.sb && S.profile) { clearInterval(iv); callInit().catch(e => console.warn('call init', e)); } }, 1000); }
