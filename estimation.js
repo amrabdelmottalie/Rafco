@@ -193,7 +193,11 @@ function estSchema(eng) { // what RAFCO AI may fill (with the option lists of th
 const aiFindRule = known => `FIND THE BUILDINGS YOURSELF. First study all the files together (drawings, pictures, handwriting, voice messages written as text, the charter) and decide how many separate buildings the client wants. The charter and the list "BUILDINGS TO PRICE" may name fewer: do not ask whether the others are needed, give every building the client asks for its own entry in "buildings" and in "specs.buildings".
 - Names already in the order: ${known.length ? known.join(', ') : 'none'}. Use these names first, then go on B01, B02, B03 and so on.
 - Identical buildings: one entry with "count" = how many there are (1 when there is one). Spans under one roof are one building, never several.
-- A land or plot area is not a building area. Check that the buildings you propose fit on the land together when its size is known.`;
+- A land or plot area is not a building area. Check that the buildings you propose fit on the land together when its size is known.
+TELL WHAT HAPPENED, next to "buildings" in the same JSON, in simple Egyptian Arabic:
+"client_says": ["..."]  every request of the client in the client's own words, each with its file; words from a voice message may be misheard: say so where the meaning is not certain.
+"story": ["..."]  how you worked, step by step: what each file is and gave you, what you concluded from it, how you reached every size that no file states (with the arithmetic), and what does not fit together (for example a cladding in the charter that does not give the sound insulation the client asks for).
+"options": ["..."]  other sizes or materials worth considering, each with what it gains and loses. Do not change what the charter asks for by yourself: write the value of the charter and put the better choice here.`;
 const AI_TRUST_RULE = `HOW FAR EACH VALUE CAN BE TRUSTED: add to every item of "buildings" a list "info" with everything you took or assumed for that building (use, area, width, length, eave height, bays, clear span or interior columns, slope, roof and wall cladding, insulation, loads, location, scope, mezzanine, cranes, openings):
 "info":[{"item":"العرض","cell":"SUMMARY!B8","value":"40 م","trust":"sure|check|assumed|missing","from":"اسم الملف والمكان"}]
 - "sure": written clearly in a file or in the charter, and no other file says otherwise.
@@ -232,6 +236,12 @@ function aiMerge(list) {
   const out = []; for (const b of list) { const o = out.find(x => x.name === b.name); if (o) { Object.assign(o, { ...b, inputs: { ...o.inputs, ...b.inputs }, info: b.info?.length ? b.info : o.info, same_as: o.same_as }); o.own = true; } else out.push({ ...b }); }
   for (const b of out) { const src = b.same_as && !b.own && out.find(x => x.name === b.same_as); if (src) Object.assign(b, { inputs: { ...src.inputs }, notes: src.notes, method: src.method, method_reason: src.method_reason }); delete b.own; }
   return out;
+}
+// what the client asks for, how RAFCO AI reached its values, and what else is possible
+const aiTold = P => Object.fromEntries(['client_says', 'story', 'options'].map(k => [k, [].concat(P?.[k] || []).filter(x => typeof x === 'string' && x.trim()).slice(0, 40)]).filter(x => x[1].length));
+function aiToldHtml(P, open) {
+  const t = aiTold(P), T = [['client_says', '🗣', L('العميل بيقول إيه', 'What the client says')], ['story', '📖', L('إيه اللي حصل بالظبط', 'What happened, step by step')], ['options', '💡', L('بدايل تستاهل تتراجع', 'Other options to consider')]];
+  return T.filter(([k]) => t[k]).map(([k, ico, name]) => `<details class="ai-bld" ${open ? 'open' : ''}><summary><b>${ico} ${name}</b></summary><ul>${t[k].map(x => `<li><bdi>${esc(x)}</bdi></li>`).join('')}</ul></details>`).join('');
 }
 const aiChanged = (x, e) => !!x.cell && e?.proposal?.inputs?.[x.cell] !== undefined && String(e.inputs?.[x.cell] ?? '') !== String(e.proposal.inputs[x.cell] ?? '');
 function aiInfoHtml(info, e) {
@@ -325,7 +335,7 @@ async function renderEstimation(B, r, blds) {
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
           ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
-      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${aiInfoHtml(cur.proposal.info, cur)}</details>` : ''}
+      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${aiInfoHtml(cur.proposal.info, cur)}${aiToldHtml(cur.proposal, false)}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
     if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; aiPendingBanner(); }
@@ -596,7 +606,7 @@ async function renderEstimation(B, r, blds) {
       e = e || await addBuilding(pb.name); if (!e) continue;
       const inputs = { ...(e.inputs || {}), ...seed(pb.name), ...(pb.inputs || {}) };
       const res = Est.create({ ...defaults, ...inputs }).results();
-      const proposal = { inputs: pb.inputs || {}, prev: e.inputs || {}, summary: P.summary, notes: pb.notes ? [pb.notes] : [], questions: P.questions || [], specs: P.specs || null, ...(pb.info?.length || P.found ? { info: aiInfo(pb) } : {}), at: new Date().toISOString() };
+      const proposal = { inputs: pb.inputs || {}, prev: e.inputs || {}, summary: P.summary, notes: pb.notes ? [pb.notes] : [], questions: P.questions || [], specs: P.specs || null, ...aiTold(P), ...(pb.info?.length || P.found ? { info: aiInfo(pb) } : {}), at: new Date().toISOString() };
       const { data: up, error: e2 } = await S.sb.from('estimations').update({ inputs, results: res, status: 'proposed', proposal, updated_at: new Date().toISOString() }).eq('id', e.id).select().single();
       if (e2) throw e2; Object.assign(e, up);
     }
@@ -635,7 +645,7 @@ async function renderEstimation(B, r, blds) {
         const jobs = []; jobs.files = fl;
         st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
         const start = async (nm, md, h) => {
-          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], hint: h, schema, mode: md, async: true, files: body, files_note: fl } });
+          const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], deep: !nm, hint: h, schema, mode: md, async: true, files: body, files_note: fl } });
           if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
           if (data?.error) throw new Error(data.error);
           jobs.push({ id: data.job_id, name: nm || L('كل المباني', 'All buildings') });
@@ -679,7 +689,7 @@ async function renderEstimation(B, r, blds) {
   async function aiApplyJobs(rows, mode, found) {
     const P = { buildings: [], questions: [], summary: '', specs: null };
     for (const x of [...rows].sort((a, b) => a.id - b.id)) { const p = aiExpand(x.result.proposal || {}, aiKnown()); if (!x.building) P.found = true;
-      P.buildings.push(...(p.buildings || [])); P.questions.push(...(p.questions || [])); P.summary += (P.summary ? '\n' : '') + (p.summary || '');
+      P.buildings.push(...(p.buildings || [])); P.questions.push(...(p.questions || [])); P.summary += (P.summary ? '\n' : '') + (p.summary || ''); for (const [k, v] of Object.entries(aiTold(p))) P[k] = (P[k] || []).concat(v);
       if (p.specs) { if (!P.specs) P.specs = { ...p.specs, buildings: [] }; P.specs.buildings.push(...(p.specs.buildings || [])); for (const k of ['mezz', 'ladders', 'fascia', 'extra_notes']) if ((p.specs[k] || []).length) P.specs[k] = (P.specs[k] || []).concat(p.specs[k]); } }
     P.buildings = aiMerge(P.buildings); P.questions = [...new Set(P.questions)];
     if (P.specs?.buildings) P.specs.buildings = [...new Map(P.specs.buildings.map(b => [b.name, b])).values()];
@@ -697,6 +707,7 @@ async function renderEstimation(B, r, blds) {
     const n = P.buildings.length, extra = ests.map(e => e.building).filter(x => !P.buildings.some(b => b.name === x));
     const title = n === 1 ? L('RAFCO AI لقى مبنى واحد', 'RAFCO AI found one building') : n === 2 ? L('RAFCO AI لقى مبنيين', 'RAFCO AI found 2 buildings') : L(`RAFCO AI لقى ${n} مباني`, `RAFCO AI found ${n} buildings`);
     const md = modal({ wide: true, title: `🏢 ${title} — ${r.pcode || ''}`, body: `${P.summary ? `<div class="ai-box" style="white-space:pre-wrap"><bdi>${esc(P.summary)}</bdi></div>` : ''}
+      ${aiToldHtml(P, true)}
       ${kept?.length ? `<div class="msg wait">${L('معتمد قبل كده وما اتغيّرش', 'Already approved, not changed')}: <b class="ltr">${esc(kept.join(', '))}</b></div>` : ''}
       ${P.found && extra.length ? `<div class="msg wait">${L('موجود في الاستيميشن ومش في القراية دي، راجعه', 'In the estimation but not in this reading, check it')}: <b class="ltr">${esc(extra.join(', '))}</b></div>` : ''}
       ${P.buildings.map(b => { const i = aiInfo(b); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
