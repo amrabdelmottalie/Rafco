@@ -156,6 +156,44 @@ function cspecRF(get, C) {   // → RAFCO-Frame fields (engine 0.9.6 names)
   for (const [k] of CSPEC_F) if (String((C || {})[k] ?? '').trim()) out[k] = String(C[k]).trim();
   return out;
 }
+// Cladding accessories from the building's dimensions. Lengths in m. Only flashing and gutter have a cell in the sheet (C80, F79);
+// screws and sealant are in the sheet's consumables per m², so they are quantities for buying only.
+const ACC_RATE = { lap: 5, sr: 3, sw: 3, fl: 4, tube: 10 };
+const ACC_RATE_F = [['lap', 'ركوب وهالك الفلاشينج %', 'Flashing laps and waste %'], ['sr', 'مسامير السقف / م²', 'Roof screws / m²'], ['sw', 'مسامير الحوائط / م²', 'Wall screws / m²'], ['fl', 'مسامير الفلاشينج / م', 'Flashing screws / m'], ['tube', 'متر لكل أنبوبة سيليكون', 'm per sealant tube']];
+const accOn = v => { const t = String(v ?? '').trim(); return !!t && !/^none$/i.test(t); };
+function accCalc(g, doors, A) {
+  const n = a => Number(g(a)) || 0, W = n('B8'), Lg = n('B9'), He = Math.max(0, n('B10') - n('B11')), sl = n('F68') / (n('H68') || 1), sf = Math.sqrt(1 + sl * sl);
+  const ty = String(g('G69') ?? ''), mono = /MONO/i.test(ty), spans = /MULTI/i.test(ty) ? Math.max(1, Math.round(n('I69')) || 1) : 1;
+  const roof = accOn(g('B16')), side = accOn(g('B17')), end = accOn(g('B74')), sand = /sandw/i.test(String(g('B16') ?? ''));
+  const R = { ...ACC_RATE, ...(A?.rate || {}) }, over = A?.over || {}, out = [], m = v => fmt(v, 2);
+  const add = (k, u, ar, en, how, q) => { const auto = u === 'm' ? Math.round(q * 10) / 10 : Math.ceil(q - 1e-6), ed = over[k] != null; if (auto || ed) out.push({ k, u, t: L(ar, en), how, auto, q: ed ? Number(over[k]) : auto, ed }); };
+  const sum = f => out.filter(f).reduce((a, x) => a + x.q, 0);
+  if (!(W && Lg) || !(roof || side || end)) return { lines: [], flash: 0, gut: 0, R };
+  if (roof) {
+    if (mono) add('ridge', 'm', 'فلاشينج الحافة العالية', 'High eave cap', m(Lg), Lg);
+    else { add('ridge', 'm', 'غطا القمة (ريدج)', 'Ridge cap', `${spans} × ${m(Lg)}`, spans * Lg); if (sand) add('ridge_in', 'm', 'فلاشينج القمة من جوه', 'Inner ridge flashing', `${spans} × ${m(Lg)}`, spans * Lg); }
+    add('rake', 'm', 'فلاشينج حافة الجملون', 'Gable edge (rake) trim', `2 × ${m(W)} × ${fmt(sf, 3)}`, 2 * W * sf);
+    add('eave', 'm', 'فلاشينج حافة السقف الواطية', 'Low eave trim', `${mono ? 1 : 2} × ${m(Lg)}`, (mono ? 1 : 2) * Lg);
+  }
+  if ((side || end) && He) {
+    add('corner', 'm', 'أركان الحوائط', 'Wall corners', mono ? `2 × ${m(He)} + 2 × ${m(He + W * sl)}` : `4 × ${m(He)}`, mono ? 2 * He + 2 * (He + W * sl) : 4 * He);
+    const P = (side ? 2 * Lg : 0) + (end ? 2 * W : 0), dw = doors.filter(d => d.t !== 'window' && d.t !== 'louver').reduce((a, d) => a + nz(d.w) * nz(d.n), 0);
+    add('base', 'm', 'فلاشينج أسفل الحوائط', 'Wall base trim', `${m(P)}${dw ? ` − ${m(dw)} ${L('أبواب', 'doors')}` : ''}`, Math.max(0, P - dw));
+    const op = doors.reduce((a, d) => a + (d.t === 'window' || d.t === 'louver' ? 2 * (nz(d.w) + nz(d.h)) : nz(d.w) + 2 * nz(d.h)) * nz(d.n), 0);
+    add('open', 'm', 'حوالين الأبواب والشبابيك', 'Around doors and windows', L('من جدول الأبواب والشبابيك', 'From the doors and windows table'), op);
+  }
+  const net = sum(x => x.u === 'm'); if (net) add('lap', 'm', 'ركوب وهالك', 'Laps and waste', `${m(net)} × ${fmt(R.lap, 1)}%`, net * R.lap / 100);
+  const flash = Math.round(sum(x => x.u === 'm') * 10) / 10;
+  if (roof) add('gutter', 'line', 'خطوط الجتر', 'Gutter lines', mono ? L('ناحية واحدة', 'One side') : spans > 1 ? `2 + ${spans - 1} ${L('بين الجملونات', 'valleys')}` : L('الناحيتين', 'Both sides'), mono ? 1 : spans + 1);
+  const gut = out.find(x => x.k === 'gutter')?.q || 0, ra = n('C70'), wa = n('C76');
+  add('sc_r', 'pc', 'مسامير السقف', 'Roof screws', `${m(ra)} m² × ${fmt(R.sr, 1)}`, ra * R.sr);
+  add('sc_w', 'pc', 'مسامير الحوائط', 'Wall screws', `${m(wa)} m² × ${fmt(R.sw, 1)}`, wa * R.sw);
+  add('sc_f', 'pc', 'مسامير الفلاشينج', 'Flashing screws', `${m(flash)} m × ${fmt(R.fl, 1)}`, flash * R.fl);
+  if (Number(R.tube) > 0) add('seal', 'tube', 'سيليكون', 'Sealant', `${m(flash)} m ÷ ${fmt(R.tube, 1)}`, flash / R.tube);
+  return { lines: out, flash, gut, R };
+}
+// what the sheet holds for an estimate: cladding chosen but no flashing length → the cladding price misses it
+const accMissing = I => { const c = a => (I || {})['SUMMARY!' + a]; return (accOn(c('B16')) || accOn(c('B17'))) && !(Number(c('C80')) > 0); };
 const EST_PANELS = [
   { t: 'بيانات المشروع', ico: '🗂', f: [['C6', 'اسم المشروع', 'Project name', 't'], ['C5', 'العميل', 'To (client)', 't'], ['C4', 'الموقع', 'Location', 's'], ['C2', 'رقم المشروع', 'Project number', 't'], ['C3', 'Rev', 'Rev', 'n'], ['C1', 'التاريخ', 'Date', 't']] },
   { t: 'أبعاد المبنى', ico: '📐', f: [['B7', 'نوع المشروع', 'Project type', 's'], ['B18', 'نوع الخامة', 'Material type', 's'], ['B8', 'العرض m', 'Width (m)', 'n'], ['B9', 'الطول m', 'Length (m)', 'n'], ['B10', 'الارتفاع m', 'Eave height (m)', 'n'],
@@ -467,7 +505,34 @@ async function renderEstimation(B, r, blds) {
     $('#dw-add', B)?.addEventListener('click', () => setDoors([...doors, { t: 'door', w: '', h: '', n: 1 }]));
     $$('[data-dwx]', B).forEach(x => x.onclick = () => setDoors(doors.filter((_, i) => i !== Number(x.dataset.dwx))));
     $$('[data-dw]', B).forEach(x => x.onchange = () => { const ds = doors.map(d => ({ ...d })), d = ds[Number(x.dataset.dw)], k = x.dataset.k; d[k] = k === 't' ? x.value : (x.value === '' ? '' : Number(x.value)); setDoors(ds); });
-    cladMarks();
+    cladMarks(); accUI();
+  }
+  function accUI() {
+    const anchor = $('[data-a="C75"]', B)?.closest('.panel'); if (!anchor) return; $('.acc-box', anchor)?.remove();
+    const g = a => eng.get('SUMMARY', a), A = (cur.inputs || {})._acc || {}, X = accCalc(g, (cur.inputs || {})._doors || [], A); if (!X.lines.length) return;
+    const w = ed && cur.status !== 'approved', dis = w ? '' : 'disabled', now = Number(g('C80')) || 0, lines = Number(g('F79')) || 0, same = Math.abs(now - X.flash) < 0.06 && lines === X.gut;
+    const unit = { m: L('م', 'm'), line: L('خط', 'lines'), pc: L('مسمار', 'pcs'), tube: L('أنبوبة', 'tubes') };
+    const row = x => `<tr><td>${x.t}</td><td class="muted" dir="auto">${esc(x.how)}</td><td><input class="num ${x.ed ? 'ed' : ''}" data-ac="${x.k}" value="${esc(x.q)}" ${dis}>${x.ed ? ` <span class="muted">${fmt(x.auto, 1)}</span>${w ? ` <span class="link" data-acr="${x.k}" title="${L('رجّع الأوتوماتيك', 'Back to automatic')}">↺</span>` : ''}` : ''}</td><td>${unit[x.u]}</td></tr>`;
+    const priced = X.lines.filter(x => x.u === 'm' || x.u === 'line'), buy = X.lines.filter(x => x.u === 'pc' || x.u === 'tube');
+    const state = same && A.ok ? `<div class="msg ok" data-acs="ok">✔ ${L('اتراجعت ودخلت التسعير', 'Reviewed and in the price')}</div>`
+      : `<div class="msg ${now ? 'wait' : 'err'}" data-acs="${now ? 'diff' : 'none'}">⚠ ${now ? L(`اللي في التسعير دلوقتي: فلاشينج ${fmt(now, 1)} م وجتر ${fmt(lines)} خط. الجدول ده مختلف أو لسه ما اتراجعش.`, `In the price now: ${fmt(now, 1)} m flashing and ${fmt(lines)} gutter lines. This table differs or is not reviewed yet.`) : L('الفلاشينج في التسعير دلوقتي صفر، فسعر التغطية مش شامله.', 'Flashing in the price is zero now, so the cladding price does not include it.')}</div>`;
+    anchor.insertAdjacentHTML('beforeend', `<div class="dw-box acc-box"><h4>🔩 ${L('إكسسوارات التغطية — من مقاسات المبنى', 'Cladding accessories — from the building dimensions')}</h4>${state}
+      ${['B45', 'B46'].some(c => (cur.inputs || {})['PRICING!' + c] != null) ? `<div class="msg wait" data-acs="typed">${L('سعر متر التغطية مكتوب بالإيد في التسعير، فالفلاشينج مش بيتضاف عليه لوحده.', 'The cladding price per m² was typed by hand in Pricing, so flashing is not added to it automatically.')}</div>` : ''}
+      <table class="erows"><thead><tr><th>${L('البند', 'Item')}</th><th>${L('الحساب', 'How')}</th><th>${L('الكمية', 'Qty')}</th><th></th></tr></thead><tbody>
+      <tr class="grp"><td colspan="4">${L('بيدخل في سعر التغطية', 'Goes into the cladding price')}</td></tr>${priced.map(row).join('')}
+      <tr><td colspan="2"><b>${L('إجمالي الفلاشينج', 'Total flashing')}</b></td><td class="num"><b data-act>${fmt(X.flash, 1)}</b></td><td>${unit.m}</td></tr>
+      ${buy.length ? `<tr class="grp"><td colspan="4">${L('كميات للشراء بس — سعرها داخل بند المستهلكات لكل م² في الشيت', 'For buying only — priced inside the sheet\'s consumables per m²')}</td></tr>${buy.map(row).join('')}` : ''}</tbody></table>
+      <details><summary>${L('معدلات الحساب (افتراض، راجعها)', 'Rates used (assumed, please check)')}</summary><div class="efs">${ACC_RATE_F.map(([k, ar, en]) => `<div class="ef"><label>${L(ar, en)}</label><input class="num" data-acq="${k}" value="${esc(X.R[k])}" ${dis}></div>`).join('')}</div></details>
+      ${w && !(same && A.ok) ? `<button class="btn green sm" id="ac-ok">✔ ${L('راجعتها — حطها في التسعير', 'Reviewed — put them in the price')}</button>` : ''}</div>`);
+    if (!w) return;
+    const put = fn => { const a = JSON.parse(JSON.stringify((cur.inputs || {})._acc || {})); fn(a); cur.inputs = { ...(cur.inputs || {}), _acc: a }; markDirty(); accUI(); };
+    const num = x => { const v = x.value.trim(), q = Number(v); if (v !== '' && !(q >= 0)) { toast(L('اكتب رقم', 'Enter a number'), true); accUI(); return; } return v === '' ? null : q; };
+    const set = (a, key, k, v) => { a[key] = { ...(a[key] || {}) }; if (v == null) delete a[key][k]; else a[key][k] = v; delete a.ok; };
+    $$('[data-ac]', anchor).forEach(x => x.onchange = () => { const v = num(x); if (v !== undefined) put(a => set(a, 'over', x.dataset.ac, v)); });
+    $$('[data-acr]', anchor).forEach(x => x.onclick = () => put(a => set(a, 'over', x.dataset.acr, null)));
+    $$('[data-acq]', anchor).forEach(x => x.onchange = () => { const v = num(x); if (v !== undefined) put(a => set(a, 'rate', x.dataset.acq, v)); });
+    if ($('#ac-ok', anchor)) $('#ac-ok', anchor).onclick = () => { for (const [c, v] of [['C80', X.flash], ['F79', X.gut]]) { eng.set('SUMMARY', c, v); cur.inputs = { ...(cur.inputs || {}), ['SUMMARY!' + c]: v }; }
+      put(a => { a.ok = { at: new Date().toISOString(), by: S.user?.id || null }; }); const f = $('[data-a="F79"]', B); if (f) f.value = X.gut; refreshVals(); };
   }
   function wireInputs(sh) {
     $$('[data-a]', B).forEach(inp => inp.addEventListener('change', () => {
@@ -476,6 +541,7 @@ async function renderEstimation(B, r, blds) {
       cur.inputs = { ...(cur.inputs || {}), [sh + '!' + a1]: num === '' ? null : num };
       if (sh === 'SUMMARY' && CLAD.includes(a1)) { cur.inputs._man = { ...man(), [a1]: true }; cladMarks(); }
       if (sh === 'SUMMARY' && CLAD_DEP.includes(a1) && cladApply()) refreshVals();
+      if (sh === 'SUMMARY' && $('[data-a="C75"]', B)) accUI();
       dirty = true; $('#ew-dirty', B).textContent = '● تعديلات غير محفوظة'; estKeep();
       $$('[data-v]', B).forEach(td => { td.innerHTML = fmtv(eng.get(sh, td.dataset.v)); });
       const rs = $('.est-sum', B); if (rs) rs.innerHTML = resultsHtml();
@@ -770,7 +836,8 @@ async function renderEstimation(B, r, blds) {
   async function approve() {
     if (dirty && !(await save(true))) return;
     const guess = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'assumed' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // values RAFCO AI assumed and nobody changed
-    if (!(await confirmBox(`موافق على الاستيميشن (${ests.length} مبنى) وتجهيز الكوتيشن؟${guess.length ? `\n\n⚠ ${L('القيم دي افتراض من RAFCO AI ومش من العميل', 'These values were assumed by RAFCO AI, not given by the client')}:\n${guess.map(([b, l]) => `${b}: ${l.join('، ')}`).join('\n')}` : ''}`))) return;
+    const noAcc = ests.filter(e => accMissing(e.inputs)).map(e => e.building);
+    if (!(await confirmBox(`موافق على الاستيميشن (${ests.length} مبنى) وتجهيز الكوتيشن؟${noAcc.length ? `\n\n⚠ ${L('الفلاشينج صفر في المباني دي، فسعر التغطية مش شامله', 'Flashing is zero in these buildings, so the cladding price does not include it')}: ${noAcc.join('، ')}` : ''}${guess.length ? `\n\n⚠ ${L('القيم دي افتراض من RAFCO AI ومش من العميل', 'These values were assumed by RAFCO AI, not given by the client')}:\n${guess.map(([b, l]) => `${b}: ${l.join('، ')}`).join('\n')}` : ''}`))) return;
     const now = new Date().toISOString();
     for (const e of ests) { const { error } = await S.sb.from('estimations').update({ status: 'approved', approved_by: S.user.id, approved_at: now }).eq('id', e.id); if (error) return fail(error); e.status = 'approved'; }
     await ensureEstimating();
