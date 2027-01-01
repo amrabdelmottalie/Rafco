@@ -433,26 +433,45 @@ async function upqLoad() { const d = await upqDb(); const gs = await idbReq(d.tr
 async function upqAdd(pcode, folder, files, extra = {}, meta = {}) {
   const gid = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), list = [...files];
   const g = { gid, uid: S.user.id, pcode, folder, extra, label: meta.label || `${pcode} — ${folder}`, then: meta.then || null, total: list.length, bytes: list.reduce((a, f) => a + (f.size || 0), 0), done: 0, failed: [], at: Date.now(), srv: null };
+  // the status row comes first: another open window can take the group as soon as it is in the queue
+  try { const { data } = await S.sb.from('upload_jobs').insert({ gid, pcode, folder, job_id: extra.job_id || null, label: g.label, total: g.total, bytes: g.bytes, by_name: myName() }).select('id').single(); g.srv = data?.id || null; } catch (e) { /* status row is a nicety */ }
   const d = await upqDb();
   await new Promise((res, rej) => { const t = d.transaction(['g', 'f'], 'readwrite'); t.objectStore('g').put(g);
     list.forEach((f, i) => t.objectStore('f').put({ fid: gid + ':' + i, gid, i, name: f._rel || f.webkitRelativePath || f.name, type: f.type, blob: f, state: 'wait', tries: 0 }));
     t.oncomplete = res; t.onerror = () => rej(t.error); });
-  try { const { data } = await S.sb.from('upload_jobs').insert({ gid, pcode, folder, job_id: extra.job_id || null, label: g.label, total: g.total, bytes: g.bytes, by_name: myName() }).select('id').single(); g.srv = data?.id || null; await upqTx('g', 'readwrite', s => s.put(g)); } catch (e) { /* status row is a nicety */ }
   UPQ.groups.push(g); upqPanel(); upqRun(); return g;
 }
+// The queue is one for all windows of the program on this computer. Only one window uploads (it holds the lock); the others show the progress
+// and take over when it is closed. Two windows used to take the same file, and every file went up twice (Amro, 31 Dec).
 async function upqRun() {
-  if (UPQ.busy || !S.user) return; UPQ.busy = true;
-  try { for (;;) { await upqLoad(); const g = UPQ.groups.find(x => x.done + x.failed.length < x.total && !x.paused); if (!g) break;
+  if (UPQ.busy || !S.user) return; UPQ.busy = true; let show = 0;
+  try { if (!navigator.locks) return await upqWork();
+    show = setInterval(() => { if (!UPQ.cur) upqLoad().then(upqPanel, () => {}); }, 3000);
+    let mine = false;
+    try { await navigator.locks.request('rafco-upq', () => { mine = true; clearInterval(show); return upqWork(); }); }
+    catch (e) { if (mine) throw e; clearInterval(show); await upqWork(); } }   // no locks here: as before
+  finally { clearInterval(show); UPQ.busy = false; UPQ.cur = null; upqPanel(); }
+}
+// a file that was started before (window closed half way, answer lost) may be up already: use it, don't send it again
+async function upqAlready(g, f) {
+  const { data } = await S.sb.from('project_files').select('id,drive_id').eq('pcode', g.pcode).eq('folder', g.folder).eq('name', f.name).eq('size', f.blob.size).gte('created_at', new Date(f.sent - 60000).toISOString()).limit(1);
+  if (!data?.length) return false;
+  if (Object.keys(g.extra || {}).length) await S.sb.from('project_files').update(g.extra).eq('id', data[0].id);
+  return true;
+}
+async function upqWork() {
+  for (;;) { await upqLoad(); const g = UPQ.groups.find(x => x.done + x.failed.length < x.total && !x.paused); if (!g) break;
       const d = await upqDb(); const fs = (await idbReq(d.transaction('f').objectStore('f').getAll())).filter(f => f.gid === g.gid && f.state === 'wait').sort((a, b) => a.i - b.i);
       if (!fs.length) { g.done = g.total - g.failed.length; await upqTx('g', 'readwrite', s => s.put(g)); continue; }
       const f = fs[0]; UPQ.cur = { g, f }; upqPanel();
       try { const file = new File([f.blob], f.name.split('/').pop(), { type: f.type || f.blob.type }); file._rel = f.name;
-        await attachFiles(g.pcode, g.folder, [file], g.extra); f.state = 'ok'; g.done++; }
+        if (!(f.sent && await upqAlready(g, f))) { if (!f.sent) { f.sent = Date.now(); await upqTx('f', 'readwrite', s => s.put(f)); }
+          await attachFiles(g.pcode, g.folder, [file], g.extra); }
+        f.state = 'ok'; g.done++; }
       catch (e) { f.tries++; if (f.tries >= 3) { f.state = 'bad'; g.failed.push({ name: f.name, error: String(e.message || e) }); } else await new Promise(r => setTimeout(r, 2000 * f.tries)); }
       await new Promise((res, rej) => { const t = d.transaction(['g', 'f'], 'readwrite'); if (f.state === 'ok') t.objectStore('f').delete(f.fid); else t.objectStore('f').put(f); t.objectStore('g').put(g); t.oncomplete = res; t.onerror = () => rej(t.error); });
       if (g.srv) S.sb.from('upload_jobs').update({ done: g.done, failed: g.failed.length, updated_at: new Date().toISOString() }).eq('id', g.srv).then(() => {}, () => {});
-      if (g.done + g.failed.length >= g.total) await upqFinish(g); upqPanel(); } }
-  finally { UPQ.busy = false; UPQ.cur = null; upqPanel(); }
+      if (g.done + g.failed.length >= g.total) await upqFinish(g); upqPanel(); }
 }
 async function upqFinish(g) {
   if (g.srv) await S.sb.from('upload_jobs').update({ status: g.failed.length ? 'failed' : 'done', done: g.done, failed: g.failed.length, updated_at: new Date().toISOString() }).eq('id', g.srv).then(() => {}, () => {});
