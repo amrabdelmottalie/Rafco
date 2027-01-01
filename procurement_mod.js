@@ -107,7 +107,7 @@ const PAY_TERMS = { cash: [L('كاش', 'Cash'), 0], advance: [L('دفعة مقد
 async function accPost(row, lines, id) { const { data, error } = await S.sb.rpc('acc_post_move', { p_move: row, p_lines: (lines || []).map(l => { const x = { ...l }; delete x.move_id; delete x.id; return x; }), p_id: id || null }); if (error) throw error; return data; }
 function journalLines(D, sale) {
   const t = D.move_type, base = { partner_id: D.partner_id || null, project_no: D.project_no || null }, A = c => (accBy(c) || {}).id;
-  if (t === 'entry') return D.lines.filter(l => nz(l.debit) || nz(l.credit)).map(l => ({ ...base, account_id: l.account_id, label: l.label || D.ref || '', debit: nz(l.debit), credit: nz(l.credit), cost_center: l.cost_center || null }));
+  if (t === 'entry') return D.lines.filter(l => nz(l.debit) || nz(l.credit)).map(l => ({ partner_id: l.partner_id || base.partner_id, project_no: l.project_no || base.project_no, account_id: l.account_id, label: l.label || D.ref || '', debit: nz(l.debit), credit: nz(l.credit), cost_center: l.cost_center || null }));
   if (['in_payment', 'out_payment'].includes(t)) { const j = ACC.jrn.find(x => x.id === D.journal_id), cash = j?.default_account_id || A('101200'), amt = nz(D.amount_total);
     return t === 'in_payment' ? [{ ...base, account_id: cash, label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: partnerAcc(D.partner_id, '102100'), label: D.ref || 'Payment', debit: 0, credit: amt }]
       : [{ ...base, account_id: partnerAcc(D.partner_id, '201100'), label: D.ref || 'Payment', debit: amt, credit: 0 }, { ...base, account_id: cash, label: D.ref || 'Payment', debit: 0, credit: amt }]; }

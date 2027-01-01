@@ -811,7 +811,7 @@ async function pageStoreParts2(view) {
   const ps = await fetchAll(() => S.sb.from('v_spare_stock').select('*').eq('active', true).order('code')).catch(() => []);
   const ed = isStore() || mntCan(), locked = !!OLOCK.spare;
   $('#page').innerHTML = `<div class="page-head"><h1>⚙ ${L('مخزن قطع الغيار', 'Spare parts store')}</h1><div class="grow"></div>
-      ${ed ? `<button class="btn green" id="sp-new">+ ${L('قطعة غيار', 'Spare part')}</button>${locked ? '' : `<button class="btn ghost" id="sp-xl">📥 ${L('استيراد Excel (رصيد افتتاحي)', 'Import Excel (opening stock)')}</button>`}` : ''}
+      ${ed ? `<button class="btn green" id="sp-new">+ ${L('قطعة غيار', 'Spare part')}</button>` : ''}
       ${mntCan() ? `<button class="btn ghost" id="sp-pr">🛒 ${L('طلب شراء قطع غيار', 'Spare parts PR')}</button>` : ''}<button class="btn ghost" id="sp-m">🏭 ${L('حسب الماكينة (القديم)', 'By machine (old)')}</button></div>
     <p class="muted">${L('مخزن مستقل لقطع الغيار من غير ما يكون ليها ماكينة. الإضافة: يدوي كرصيد افتتاحي (لحد ما المدير يقفله من الإعدادات) أو من استلام أوامر الشراء ("تسكين على قطع الغيار"). الصرف لماكينة بيتحسب على تكلفة صيانتها. طلب الشراء من مدير الصيانة بس.', 'A store of its own. Additions: manual as opening stock (until the CEO locks it) or from PO receipts. Issuing to a machine adds to its maintenance cost. Only the maintenance manager raises the PR.')}</p>
     ${locked ? `<div class="msg wait">🔒 ${L('الرصيد الافتتاحي مقفول — الإضافة من استلام أوامر الشراء بس', 'Opening stock is locked — additions only from PO receipts')}</div>` : ''}<div id="sp-g"></div>`;
@@ -821,10 +821,6 @@ async function pageStoreParts2(view) {
   $('#sp-m').onclick = () => pageStoreParts2('machines');
   if ($('#sp-new')) $('#sp-new').onclick = () => sparePart(null);
   if ($('#sp-pr')) $('#sp-pr').onclick = () => prForm({ category: 'spare_parts', dept: 'maintenance', project_no: 'MNT' }, [{ unit: 'PCS' }]);
-  if ($('#sp-xl')) $('#sp-xl').onclick = () => xlImport(L('استيراد قطع الغيار', 'Import spare parts'), 'name, part_no, brand, unit, qty, unit_cost, min_qty, location', async rows => {
-    for (const r of rows) { const { data: p, error } = await S.sb.from('spare_parts').insert({ name: r.name, part_no: r.part_no || null, brand: r.brand || null, unit: r.unit || 'PCS', unit_cost: Number(r.unit_cost) || null, min_qty: Number(r.min_qty) || null, location: r.location || null, opening: true, created_by_name: myName() }).select().single(); if (error) throw error;
-      if (Number(r.qty) > 0) await S.sb.from('spare_moves').insert({ part_id: p.id, kind: 'in', qty: Number(r.qty), unit_cost: Number(r.unit_cost) || null, opening: true, note: L('رصيد افتتاحي', 'Opening stock'), by_name: myName() }); }
-    pageStoreParts2('parts'); });
 }
 async function sparePart(x) {
   await loadOLock(); const locked = !!OLOCK.spare, ed = isStore() || mntCan();
@@ -867,16 +863,9 @@ async function sparePlace(p, lines) {
 }
 { const base = pageCustody; pageCustody = async function (view) {
     await loadOLock(); await base(view);
-    const canE = hasR(['storekeeper', 'admin']), lockAll = OLOCK.tools && OLOCK.devices;
+    const lockAll = OLOCK.tools && OLOCK.devices;
     if (lockAll) $('#cu-new')?.remove();
-    if (canE && !lockAll) $('#page .page-head')?.insertAdjacentHTML('beforeend', `<button class="btn ghost" id="cu-xl">📥 ${L('استيراد Excel', 'Import Excel')}</button>`);
     if (OLOCK.tools || OLOCK.devices) $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="msg wait">🔒 ${L('الرصيد الافتتاحي مقفول لـ', 'Opening stock locked for')}: ${[OLOCK.tools && L('العِدد', 'tools'), OLOCK.devices && L('الأجهزة', 'devices')].filter(Boolean).join('، ')} — ${L('الإضافة من استلام أوامر الشراء بس', 'additions only from PO receipts')}</div>`);
-    $('#cu-xl')?.addEventListener('click', () => xlImport(L('استيراد العهد (رصيد افتتاحي)', 'Import custody (opening stock)'), 'name, category (tool/device/equipment), code, qty, unit, brand, value', async rows => {
-      const ok = rows.filter(r => !((r.category || 'tool') === 'tool' && OLOCK.tools) && !(r.category === 'device' && OLOCK.devices));
-      const ins = ok.map(r => ({ name: r.name, category: r.category || 'tool', code: r.code ? String(r.code) : null, qty: Number(r.qty) || 1, unit: r.unit || 'pcs', brand: r.brand || null, value: Number(r.value) || null, holder_type: 'stock', location: MAIN_STORE, condition: 'good', active: true, opening: true, since: today() }));
-      for (let k = 0; k < ins.length; k += 300) { const { data, error } = await S.sb.from('custody_items').insert(ins.slice(k, k + 300)).select(); if (error) throw error;
-        await S.sb.from('custody_moves').insert(data.map(c => ({ custody_id: c.id, action: 'in', to_name: MAIN_STORE, qty: c.qty, notes: L('رصيد افتتاحي — Excel', 'Opening stock — Excel'), by_name: myName() }))); }
-      pageCustody(); }));
   }; }
 
 // ── from r11.js ──

@@ -198,16 +198,6 @@ var openSiteReq;   // replaced later — see the newer version
 // ======================================================================
 // PO receipt of spare parts → "into spare parts"
 // only the maintenance manager raises spare-parts PRs
-// generic Excel import (first sheet, header row)
-function xlImport(title, cols, save) {
-  const m = modal({ title: '📥 ' + title, body: `<p class="muted">${L('أول صف عناوين الأعمدة', 'First row = column headers')}: <span class="ltr">${esc(cols)}</span></p><input type="file" id="xi-f" accept=".xlsx,.xls,.csv"><div id="xi-p"></div>`, foot: `<button class="btn green" id="xi-ok" disabled>📥 ${L('استيراد', 'Import')}</button>` });
-  let rows = [];
-  $('#xi-f', m.el).onchange = async e => { const f = e.target.files[0]; if (!f) return; await needXlsx(); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
-    rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [String(k).trim().toLowerCase().replace(/\s+/g, '_'), typeof v === 'string' ? v.trim() : v]))).filter(r => r.name);
-    $('#xi-p', m.el).innerHTML = `<p>${rows.length} ${L('صف', 'rows')}</p>`; $('#xi-ok', m.el).disabled = !rows.length; };
-  $('#xi-ok', m.el).onclick = async () => { $('#xi-ok', m.el).disabled = true; try { await save(rows); m.close(); toast(`${rows.length} ✔`); } catch (e) { fail(e); $('#xi-ok', m.el).disabled = false; } };
-}
-
 // ---------- 23 / 31. custody: register (manual + Excel), main store label, opening lock ----------
 new MutationObserver(() => { const g = $('#cu-g'); if (!g) return; $$('td', g).forEach(td => { if (td.childNodes[0]?.nodeType === 3 && /^🏬 (ستوك|Stock)/.test(td.textContent) && !td.dataset.r9) { td.dataset.r9 = '1'; td.innerHTML = td.innerHTML.replace(/🏬 (ستوك|Stock)/, '🏬 ' + MAIN_STORE); } }); })
   .observe(document.body, { childList: true, subtree: true });
