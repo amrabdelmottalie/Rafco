@@ -109,7 +109,9 @@ async function rfAiAddBuildings(r, row, o = {}) {
     const m = row.model, ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building').order('id'));
     const defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
     const empty = e => !['B8', 'B9', 'B10'].some(c => Number(e.inputs?.['SUMMARY!' + c]) > 0) && !e.inputs?._rframe?.job;
-    const plan = rfAiGroups(m).flatMap(g => Array.from({ length: g.count }, (_, k) => { const tab = g.count > 1 ? `${g.name}-${k + 1}` : g.name, e = ests.find(x => x.building === tab); return { ...g, tab, e }; }));
+    // the buildings the pricing reading already made (B01, B02 …) are the same ones, in the same order: not added a second time as B01-1, B01-2
+    const groups = rfAiGroups(m), made = ests.filter(e => e.proposal?.info).map(e => e.building), same = made.length === groups.reduce((a, g) => a + g.count, 0) && !groups.some(g => ests.some(e => e.building === `${g.name}-1`)); let at = 0;
+    const plan = groups.flatMap(g => Array.from({ length: g.count }, (_, k) => { const tab = same ? made[at++] : g.count > 1 ? `${g.name}-${k + 1}` : g.name, e = ests.find(x => x.building === tab); return { ...g, tab, e }; }));
     const say = x => !x.e ? L('هيتضاف', 'will be added') : x.e.status === 'approved' ? L('معتمد: مش هيتغير', 'approved: stays as it is') : empty(x.e) ? L('موجود وفاضي: هيتملي', 'there and empty: will be filled') : L('موجود وفيه بيانات. لو علّمته، القراية هتتكتب فوق المقاسات', 'there with data. If ticked, the reading is written over its dimensions');
     const write = async pick => {
       let n = 0;

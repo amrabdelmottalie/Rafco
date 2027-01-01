@@ -1022,3 +1022,7 @@ tr.att-abs td{opacity:.6}
 .tq-list h4 { margin: 12px 0 4px; }
 @media (max-width: 820px) { .tk-q .tk-ans > .btn:not(.sm) { flex: 1 1 100%; } .tk-pics img { height: auto; max-height: 300px; } }
 li:not(.tk-q) > .tk-pics img { height: 80px; min-width: 0; }
+
+.ai-bld { margin: 8px 0; }
+.ai-bld > summary { cursor: pointer; padding: 6px 0; line-height: 2; }
+.ai-info td { vertical-align: top; white-space: normal; }
