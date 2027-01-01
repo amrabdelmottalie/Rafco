@@ -35,6 +35,8 @@ const jobPill = j => {
   if (j.pm_hold && JOB_LIVE.includes(j.status)) return `<span class="pill out" title="${esc((j.pm_held_by_name || '') + ' ' + String(j.pm_held_at || '').slice(0, 10))}">⏸ ${L('هولد من مدير المشروع', 'On hold (PM)')}${j.pm_hold_reason ? ' — ' + esc(j.pm_hold_reason) : ''}</span>`;
   if (j.work_state === 'paused' && ['in_progress', 'returned'].includes(j.status)) return `<span class="pill out">⏸ ${L('متوقف', 'Paused')}${j.pause_reason ? ' — ' + esc(j.pause_reason) : ''}</span>`;
   return `<span class="pill ${JOB_CLS[j.status]}">${esc(j.status === 'approved' ? 'Code ' + j.client_code + (j.client_code === 'B' ? ' — ' + L('معتمد بملاحظات', 'approved with comments') : ' — ' + L('معتمد', 'approved')) : JOB_ST[j.status])}</span>`; };
+// fabrication and erection detailing are two tasks of one order (same number, phase and rev): the lists must say which is which
+const engPartCol = stage => stage === 'detailing' ? [{ key: 'part', label: L('الجزء', 'Part'), f: j => `<span style="white-space:nowrap">${jobPartTxt(j.part)}</span>`, v: j => jobPartTxt(j.part) }] : [];
 async function pageEngWork(stage) {
   const [jobs, users] = await Promise.all([fetchAll(() => S.sb.from('eng_jobs').select('*').eq('stage', stage).neq('status', 'cancelled').order('id', { ascending: false })),
     fetchAll(() => S.sb.from('v_users').select('*')).catch(() => [])]);
@@ -47,7 +49,7 @@ async function pageEngWork(stage) {
       <div class="card"><h3 class="sec" style="margin-top:0">🔍 ${L('للمراجعة (Issued for Review)', 'For review (Issued for Review)')} (${review.length})</h3><div id="ew-rev"></div></div>` : ''}
     <div class="card"><h3 class="sec" style="margin-top:0">👷 ${L('شغلي', 'My work')} (${mine.length})</h3><div id="ew-mine"></div></div>
     <h3 class="sec">${L('كل شغل القسم', 'All department work')}</h3><div id="ew-all"></div>`;
-  const cols = [{ key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: j => `<b class="ltr">${esc(j.project_no)}</b>` }, { key: 'pn', label: L('المشروع', 'Project'), f: j => esc(pname(j.project_no)) },
+  const cols = [{ key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: j => `<b class="ltr">${esc(j.project_no)}</b>` }, ...engPartCol(stage), { key: 'pn', label: L('المشروع', 'Project'), f: j => esc(pname(j.project_no)) },
     { key: 'phase', label: 'Phase', f: j => `<span class="ltr">P${j.phase || 1}</span>` }, { key: 'rev', label: 'Rev', f: j => `<span class="ltr">Rev${revS(j.rev)}</span>` }, { key: 'status', label: L('الحالة', 'Status'), f: j => jobPill(j) },
     { key: 'assignee_name', label: L('المهندس', 'Engineer') }, { key: 'est_hours', label: L('ساعات متوقعة', 'Est. h'), num: true }, { key: 'actual_hours', label: L('ساعات فعلية', 'Actual h'), num: true }];
   const tbl = (id, rows, onRow, extra = []) => { const el = $('#' + id); if (!el) return; if (!rows.length) { el.innerHTML = `<div class="muted">${L('لا يوجد', 'None')}</div>`; return; }
@@ -307,7 +309,7 @@ async function engLog(el, stage) {
       <div><label>${L('المهندس', 'Engineer')}</label><select id="el-e"><option value="">${L('الكل', 'All')}</option>${engs.map(p => `<option ${p === F.e ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></div>
       <div><label>${L('الحالة', 'Status')}</label><select id="el-s"><option value="">${L('الكل', 'All')}</option><option value="open" ${F.s === 'open' ? 'selected' : ''}>${L('لسه شغّال', 'Open')}</option><option value="done" ${F.s === 'done' ? 'selected' : ''}>${L('خلص', 'Finished')}</option></select></div>
       <div class="grow"></div><button class="btn ghost" id="el-x">⬇ Excel</button></div><div id="el-k"></div><div id="el-g"></div>`;
-  const cols = [{ key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: j => `<b class="ltr">${esc(j.project_no)}</b>` }, { key: 'pn', label: L('المشروع', 'Project'), v: j => pname(j.project_no) },
+  const cols = [{ key: 'project_no', label: L('رقم المشروع', 'Project No.'), f: j => `<b class="ltr">${esc(j.project_no)}</b>` }, ...engPartCol(stage), { key: 'pn', label: L('المشروع', 'Project'), v: j => pname(j.project_no) },
     { key: 'phase', label: 'Phase', f: j => `<span class="ltr">P${j.phase || 1}</span>`, v: j => 'P' + (j.phase || 1) }, { key: 'rev', label: 'Rev', f: j => `<span class="ltr">Rev${revS(j.rev)}</span>`, v: j => 'Rev' + revS(j.rev) },
     { key: 'assignee_name', label: L('اتوزع على', 'Assigned to'), v: j => j.assignee_name || '—' }, { key: 'assigned_at', label: L('تاريخ التوزيع', 'Assigned'), v: j => String(j.assigned_at || '').slice(0, 10) },
     { key: 'status', label: L('الحالة', 'Status'), f: j => jobPill(j), v: j => j.status === 'approved' ? 'Code ' + j.client_code : (JOB_ST[j.status] || j.status) },

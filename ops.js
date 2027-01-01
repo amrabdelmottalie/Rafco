@@ -394,7 +394,7 @@ PAGES.po_docs = { t: 'فواتير أوامر الشراء', ico: '🧾', r: () 
     out.items = out.items.filter(i => !(i[3] === 'order' && ['design', 'detailing', 'fabrication', 'installation'].includes(i[4])));
     const jobs = await q(() => fetchAll(() => S.sb.from('eng_jobs').select('id,project_no,stage,status,assignee,rev,client_code,phase,part').in('status', ['unassigned', 'assigned', 'returned', 'review', 'released', 'sent'])));
     for (const j of jobs) {
-      const T = L(STAGES[j.stage].ar, STAGES[j.stage].en) + ' P' + (j.phase || 1) + ' Rev' + revS(j.rev);
+      const T = L(STAGES[j.stage].ar, STAGES[j.stage].en) + (j.stage === 'detailing' ? ' ' + jobPartTxt(j.part) : '') + ' P' + (j.phase || 1) + ' Rev' + revS(j.rev);
       if (j.status === 'unassigned' && isHead(j.stage)) out.items.push(['eng', j.project_no, T + ' — ' + L('محتاج توزيع على مهندس', 'needs assigning'), 'job', j.stage]);
       if (j.status === 'review' && isHead(j.stage)) out.items.push(['eng', j.project_no, T + ' — Issued for Review', 'job', j.stage]);
       if (['assigned', 'returned'].includes(j.status) && j.assignee === S.user.id) out.items.push(['eng', j.project_no, T + ' — ' + (j.status === 'assigned' ? L('اتوزع عليك — استلمه', 'assigned to you — accept') : L('راجع لك بكومنتات', 'returned to you')), 'job', j.stage]);
