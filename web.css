@@ -20,7 +20,7 @@
   .form-grid .span2 { grid-column: auto !important; }
   .filters { flex-wrap: wrap; }
   .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .modal { width: 96vw !important; max-width: 96vw !important; max-height: 92vh; }
+  .modal { width: 96vw !important; max-width: 96vw !important; }   /* no max-height: a long pop-up ran out of its white box and was written over the page */
   .modal.wide { width: 96vw !important; }
   input, select, textarea { font-size: 16px !important; }
   .btn { min-height: 40px; }
@@ -46,7 +46,10 @@
   /* a solid strip behind the menu button and the phone's clock, so neither covers the page. Under the pop-ups (50) */
   #m-bar { display: block; position: fixed; top: 0; inset-inline: 0; height: calc(58px + env(safe-area-inset-top)); z-index: 45; background: var(--bg, #f4f6fa); border-bottom: 1px solid var(--line); }
   #m-menu { z-index: 46; }
-  .modal-bg { padding-top: calc(14px + env(safe-area-inset-top)); padding-inline: 2vw; }
+  /* a pop-up scrolls under the phone's clock line, not behind it; its title and × stay in sight; its last lines can be moved above the floating buttons */
+  .modal-bg { top: env(safe-area-inset-top); box-shadow: 0 calc(-1 * env(safe-area-inset-top)) 0 rgba(15, 23, 42, .5); padding: 14px 2vw calc(140px + env(safe-area-inset-bottom)); }
+  .modal-h { position: sticky; top: -14px; z-index: 5; background: #fff; border-radius: 12px 12px 0 0; }
+  .modal-f { flex-wrap: wrap; }
   nav { visibility: hidden; transition: transform .2s, visibility .2s; } body.nav-open nav { visibility: visible; }
   main#main { padding-bottom: calc(140px + env(safe-area-inset-bottom)) !important; }   /* the last lines can be moved above the floating buttons */
   .panels { grid-template-columns: minmax(0, 1fr); }
