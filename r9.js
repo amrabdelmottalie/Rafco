@@ -24,7 +24,7 @@ async function projBalance(pno) {   // balance per code inside one project
 //  25. the in / out log is read-only
 // ======================================================================
 { const ce = can.edit; can.edit = () => S.page !== 'moves' && ce(); }
-{ const base = PAGES.moves?.r; if (base) PAGES.moves.r = async () => { await base(); $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="msg in">📒 ${L('السجل ده للقراءة بس — الإضافة بتتعمل من استلام أوامر الشراء، والصرف من طلبات صرف التصنيع، والتحويل والمرتجع من صفحة "طلبات صرف التصنيع".', 'Read-only log — additions come from PO receipts, issues from fabrication material requests, transfers and returns from the material-requests page.')}</div>`); }; }
+{ const base = PAGES.moves?.r; if (base) PAGES.moves.r = async () => { await base(); $('#page .page-head')?.insertAdjacentHTML('afterend', `<div class="msg in">📒 ${L('السجل ده للقراءة بس — الإضافة بتتعمل من استلام أوامر الشراء، والصرف من طلبات صرف التصنيع، والتحويل والمرتجع من صفحة "طلبات صرف التصنيع". المخزن يقدر يصحح أو يضيف حركات من "استيراد من Excel".', 'Read-only log — additions come from PO receipts, issues from fabrication material requests, transfers and returns from the material-requests page. Stores can correct or add movements with "Import from Excel".')}</div>`); }; }
 
 // ======================================================================
 //  25 / 26. fabrication material requests
