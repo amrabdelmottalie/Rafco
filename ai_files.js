@@ -1,5 +1,5 @@
 /* RAFCO ERP — any file for RAFCO AI: every client file is turned, on this device, into what the AI reads (PDF, pictures, text):
-   AutoCAD (DWG / DXF), pictures (also TIFF / BMP), PDF (scanned and very large ones too), Excel, Word, PowerPoint, e-mails, ZIP / RAR, IFC and text files.
+   voice messages (turned into text on the server), AutoCAD (DWG / DXF), pictures (also TIFF / BMP), PDF (scanned and very large ones too), Excel, Word, PowerPoint, e-mails, ZIP / RAR, IFC and text files.
    A file is known by its content, not by its name. What could not be read is always listed with the reason. */
 'use strict';
 
@@ -19,6 +19,9 @@ function aifKind(name, u) {
   if (h.startsWith('\x89PNG') || h.startsWith('\xff\xd8\xff') || h.startsWith('GIF8') || (h.startsWith('RIFF') && s(8, 4) === 'WEBP')) return 'img';
   if (h.startsWith('BM') && (e === 'bmp' || e === 'dib' || !e)) return 'bmp';
   if (h.startsWith('II*\0') || h.startsWith('MM\0*')) return 'tif';
+  // voice messages (WhatsApp ogg / opus, iPhone m4a …); a bare MP3 frame is trusted only with its extension (FF FE is also UTF-16 text)
+  if (h.startsWith('OggS') || h.startsWith('ID3') || h.startsWith('fLaC') || (h.startsWith('RIFF') && s(8, 4) === 'WAVE') || (e === 'mp3' && u[0] === 0xff && (u[1] & 0xe0) === 0xe0)) return 'audio';
+  if ((s(4, 4) === 'ftyp' && (e === 'm4a' || /^M4[AB]/.test(s(8, 4)))) || (h.startsWith('\x1a\x45\xdf\xa3') && (e === 'webm' || e === 'weba'))) return 'audio';
   if (s(4, 4) === 'ftyp') return /hei[cfsx]|mif1|msf1|hevc|avif/.test(s(8, 8)) ? 'heic' : 'media';
   if (h.startsWith('Rar!')) return 'rar'; if (h.startsWith('7z\xbc\xaf')) return '7z'; if (h.startsWith('{\\rtf')) return 'rtf';
   if (h.startsWith('PK')) return { docx: 'docx', docm: 'docx', dotx: 'docx', xlsx: 'xls', xlsm: 'xls', xlsb: 'xls', ods: 'xls', pptx: 'pptx', ppsx: 'pptx', pptm: 'pptx' }[e] || 'zip';
@@ -213,6 +216,28 @@ function aifIfc(name, s) {   // IFC: what it holds, levels, grids and sections (
     `Levels: ${all(/=\s*IFCBUILDINGSTOREY\(([\s\S]*?)\);/gi).map(m => `${x2((m[1].match(/^'[^']*',[^,]*,'((?:[^']|'')*)'/) || [])[1] || '')} at ${(m[1].match(/(-?[\d.]+(?:E[-+]?\d+)?)\s*$/i) || [])[1] ?? '?'}`).join('; ')}`, `Grid axes: ${all(/=\s*IFCGRIDAXIS\('((?:[^']|'')*)'/gi).map(m => x2(m[1])).slice(0, 200).join(', ')}`,
     `Elements: ${Object.entries(cnt).map(([k, n]) => `${k} ${n}`).join(', ')}`, `Profiles: ${Object.keys(pr).slice(0, 200).join(', ')}`].join('\n'); }
 
+// ---------- voice messages: turned into text by the server function "transcribe" (the AI itself does not take sound) ----------
+const _aifHeard = new Map();
+async function aifAudio(name, u) {
+  const key = `${name}|${u.length}`; let text = _aifHeard.get(key);
+  if (text == null) {
+    if (u.length > 25 * 1048576) aifNo('التسجيل أكبر من 25 ميجا. قسّمه', 'The recording is over 25 MB. Split it');
+    // the speech service goes by the extension: WhatsApp's .opus is an ogg file
+    const h = String.fromCharCode(...u.subarray(0, 12)), ext = h.startsWith('OggS') ? 'ogg' : h.startsWith('fLaC') ? 'flac' : h.startsWith('RIFF') ? 'wav' : h.slice(4, 8) === 'ftyp' ? 'm4a' : h.startsWith('\x1a\x45') ? 'webm' : 'mp3';
+    const fd = new FormData(); fd.append('file', new File([u], `voice.${ext}`, { type: `audio/${ext === 'm4a' ? 'mp4' : ext === 'mp3' ? 'mpeg' : ext}` }));
+    let r; try { r = await S.sb.functions.invoke('transcribe', { body: fd }); } catch (e) { r = { error: e }; }
+    const why = r.data?.error;
+    if (why === 'NO_KEY' || r.error?.context?.status === 404) aifNo('تحويل الصوت لكلام لسه ما اتفعلش', 'Voice to text is not switched on yet');
+    if (why === 'BAD_KEY') aifNo('مفتاح خدمة الصوت مش شغال', 'The key of the speech service does not work');
+    if (why === 'BUSY') aifNo('خدمة الصوت وصلت لحدها دلوقتي. جرّب كمان شوية', 'The speech service reached its limit. Try again later');
+    if (why) aifNo(why, why);
+    if (r.error || typeof r.data?.text !== 'string') aifNo('التسجيل ما اتحولش لكلام. جرّب تاني', 'The recording could not be turned into text. Try again');
+    text = r.data.text; _aifHeard.set(key, text);
+  }
+  if (!text) aifNo('التسجيل مفيهوش كلام مسموع', 'No speech heard in the recording');
+  return { parts: [{ name: `${name} — voice message, as text`, text: `[A voice message, turned into text by speech recognition. Words and numbers may be misheard: mark any figure taken from it as to be confirmed.]\n${text}` }], note: L('رسالة صوتية اتحولت لكلام', 'voice message turned into text') };
+}
+
 // ---------- one file → parts {name, type, blob} or {name, text} ----------
 async function aifOne(name, u, o, dep = 0, min = 0) {
   let k = aifKind(name, u); const txt = t => ({ parts: [{ name, text: t }] });
@@ -224,12 +249,13 @@ async function aifOne(name, u, o, dep = 0, min = 0) {
   if (k === 'olddwg') aifNo('نسخة أوتوكاد قديمة جداً. احفظه بنسخة أحدث أو PDF', 'A very old AutoCAD version. Save it as a newer one or PDF');
   if (['img', 'bmp', 'heic'].includes(k)) { const p = await aifPic(name, new Blob([u], { type: k === 'heic' ? 'image/heic' : aifMime(u) }), min); if (p === false) return { parts: [] }; if (!p) aifNo(k === 'heic' ? 'صورة آيفون HEIC مش بتفتح على الجهاز ده. ابعتها JPG' : 'الصورة تالفة', k === 'heic' ? 'This device cannot open an iPhone HEIC picture. Send it as JPG' : 'Damaged picture'); return { parts: [p] }; }
   if (k === 'tif') return aifTif(name, u);
+  if (k === 'audio') return aifAudio(name, u);
   if (k === 'xls') return aifXls(name, u, o); if (k === 'docx') return aifDocx(name, u, o, dep); if (k === 'pptx') return aifPptx(name, u, o); if (k === 'ole') return aifOle(name, u, o, dep);
   if (k === 'eml') return aifEml(name, u, o, dep); if (k === 'rtf') return txt(aifRtf(aifBin(u))); if (k === 'html') return txt(aifHtml(aifText(u))); if (k === 'ifc') return { ...txt(aifIfc(name, aifText(u))), note: L('IFC: المناسيب والمحاور والقطاعات بس، مش أبعاد الموديل', 'IFC: levels, grids and sections only, not the model geometry') };
   if (k === 'text') return txt(aifText(u));
   if (k === 'zip' || k === 'rar') { if (dep > 2) aifNo('ملفات مضغوطة جوه بعضها أكتر من اللازم', 'Archives inside archives, too deep'); let fs; try { fs = await unpackBytes(name + (k === 'zip' ? '.zip' : '.rar'), u, 3); } catch (e) { aifNo('الملف المضغوط ما فتحش أو عليه باسوورد', 'The archive did not open or has a password'); }
     fs = fs.filter(f => !/(^|\/)(__MACOSX|\.)|desktop\.ini$|thumbs\.db$|\.(dwl2?|bak|ctb|shx|log)$/i.test(f.name)); if (!fs.length) aifNo('الملف المضغوط فاضي', 'The archive is empty'); const parts = [], notes = []; for (const f of fs.slice(0, 40)) await aifInto(parts, notes, `${name} › ${f.name}`, f.bytes, o, dep); fs.slice(40).forEach(f => notes.push({ name: `${name} › ${f.name}`, ok: false, why: L('أكتر من 40 ملف في الملف المضغوط', 'More than 40 files in the archive') })); return { parts, notes }; }
-  const x = aifExt(name); if (k === '7z') aifNo('ملفات 7z مش مدعومة. اضغطها ZIP أو RAR', '7z is not supported. Use ZIP or RAR'); if (k === 'media') aifNo('فيديو أو صوت. ابعت صور أو ملف مكتوب', 'Video or audio. Send pictures or a written file');
+  const x = aifExt(name); if (k === '7z') aifNo('ملفات 7z مش مدعومة. اضغطها ZIP أو RAR', '7z is not supported. Use ZIP or RAR'); if (k === 'media') aifNo('فيديو أو صيغة صوت مش مدعومة. ابعت صور أو تسجيل ogg / m4a / mp3', 'Video, or a sound format that is not supported. Send pictures, or an ogg / m4a / mp3 recording');
   if (['rvt', 'skp', 'nwd', 'nwc', 'db1', '3dm', 'max', 'dgn', 'dwf', 'rfa'].includes(x)) aifNo(`ملف ${x.toUpperCase()} محتاج برنامجه. ابعته DWG أو PDF`, `${x.toUpperCase()} needs its own program. Send it as DWG or PDF`);
   aifNo('نوع الملف ده مش مدعوم. ابعته PDF', 'This kind of file is not supported. Send it as PDF');
 }
