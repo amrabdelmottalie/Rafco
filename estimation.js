@@ -251,6 +251,18 @@ function aiInfoHtml(info, e) {
 }
 const aiInfoCount = info => Object.keys(AI_TRUST).map(k => [k, (info || []).filter(x => x.trust === k).length]).filter(x => x[1]).map(([k, n]) => `<span class="pill ${AI_TRUST[k][1]}">${AI_TRUST[k][0]} ${n} ${AI_TRUST[k][2]()}</span>`).join(' ');
 
+// a design never starts on what RAFCO AI understood before a person agreed to it
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('#rf-go'); if (!b || b._agreed) return;
+  const est = b.closest('.rf')?._ctx?.est?.(), P = est?.proposal; if (!P?.info?.length || P.agreed) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  const open = P.info.filter(x => x.trust !== 'sure' && !aiChanged(x, est)).map(x => `${AI_TRUST[x.trust][0]} ${x.item}: ${x.value || '—'} (${AI_TRUST[x.trust][2]()})`);
+  if (!(await confirmBox(`${L('راجعت معلومات المبنى ده وموافق يبدأ التصميم عليها؟', 'Did you review the data of this building, and may the design start on it?')}${open.length ? `\n\n${open.join('\n')}` : ''}`))) return;
+  P.agreed = { by: myName(), at: new Date().toISOString() };
+  if (est.id) await S.sb.from('estimations').update({ proposal: P }).eq('id', est.id);
+  b._agreed = true; try { b.click(); } finally { b._agreed = false; }
+}, true);
+
 async function renderEstimation(B, r, blds) {
   B.innerHTML = '<div class="loading">جاري تحميل شيت الاستيميشن…</div>';
   await needEstLibs();
@@ -335,10 +347,10 @@ async function renderEstimation(B, r, blds) {
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
           ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
-      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${aiInfoHtml(cur.proposal.info, cur)}${aiToldHtml(cur.proposal, false)}</details>` : ''}
+      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${aiInfoHtml(cur.proposal.info, cur)}${aiToldHtml(cur.proposal, false)}${ed && cur.status !== 'approved' ? `<div style="margin-top:8px"><button class="btn ghost sm" id="ew-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button></div>` : ''}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
-    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = askClaudeEstimate; aiPendingBanner(); }
+    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = () => askClaudeEstimate(); if ($('#ew-fix', B)) $('#ew-fix', B).onclick = () => askClaudeEstimate(true); aiPendingBanner(); }
     if (!cur) return;
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
@@ -614,14 +626,18 @@ async function renderEstimation(B, r, blds) {
     return kept;
   }
   // ---------- RAFCO AI: read the order + files, propose the estimate for every building ----------
-  async function askClaudeEstimate() {
+  async function askClaudeEstimate(fix) {
+    fix = fix === true;   // a correction of what was understood: the same reading, with what was read before and the user's words over it
     if (dirty && !(await confirmBox('في تعديلات مش محفوظة — RAFCO AI هيكتب فوقها. تكمل؟'))) return;
     const files = await listFiles(r.pcode).catch(() => []);
     const names0 = [...new Set(chB.map(b => b.name).concat(ests.map(e => e.building)))];
-    const m = modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), wide: true, body: `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
+    const m = modal({ title: (fix ? '✏ ' + L('صحّح فهم RAFCO AI', 'Correct what RAFCO AI understood') + ' — ' : '✨ RAFCO AI — ') + (r.pcode || ''), wide: true, body: fix ? `<p>${L('اكتب اللي فهمه غلط أو اللي ناقص، وهو هيعدّل البيانات بس. كلامك بيغلب أي ملف، واللي ما ذكرتوش بيفضل زي ما هو.', 'Write what it got wrong or what is missing, and it changes the data only. Your words win over any file; what you do not mention stays as it is.')}</p>
+        <div class="field"><label>${L('التصحيح', 'Correction')}</label><textarea id="ai-h" rows="5" placeholder="${L('مثلاً: الصالة 36 × 56 والارتفاع 7 م، والحوائط روك وول 100 مم', 'e.g. each hall is 36 × 56, eave 7 m, walls 100 mm rockwool')}"></textarea></div>
+        <div style="display:none"><input type="radio" name="ai-m" value="data" checked><input type="checkbox" id="ai-all" checked><input id="ai-b" value="${esc(names0.join(', '))}"></div>
+        <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple></div><div id="ai-st" style="margin-top:10px"></div>` : `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
         <div class="ai-modes">
           <label class="chk"><input type="radio" name="ai-m" value="quick" checked> <b>⚡ تسعير سريع</b> — يقدّر الأوزان والكميات من الرسومات ويملا الشيت</label>
-          <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني ويطلب التصميم، والأوزان بتدخل الشيت لما التصميم يخلص</label>
+          <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني الأول، تراجعها وتصححها، والتصميم بيبدأ لما انت تضغط عليه بس</label>
           <label class="chk"><input type="radio" name="ai-m" value="data"> <b>📝 املا البيانات بس</b> — المباني ومواصفاتها من غير تسعير (لو انت عامل الدراسة بره) — أسرع وأرخص</label></div>
         <label class="chk"><input type="checkbox" id="ai-all" checked> <b>${L('يعمل كل المباني اللي يلاقيها في الملفات', 'Make every building found in the files')}</b> — ${L('حتى لو مش مكتوبة في الـ Charter. شيل العلامة لو عاوز المباني المكتوبة تحت بس', 'also those not in the charter. Untick for only the buildings written below')}</label>
         <div class="field"><label>${L('المباني المعروفة', 'Known buildings')}</label><input id="ai-b" class="ltr" value="${esc(names0.join(', '))}" placeholder="B01, B02"></div>
@@ -629,14 +645,15 @@ async function renderEstimation(B, r, blds) {
         <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple></div>
         <div class="muted" style="font-size:12px">أي نوع ملف: أوتوكاد، PDF، صور، إكسل، وورد، إيميلات، رسايل صوت، ZIP.</div>
         <div class="muted" style="font-size:12px">كل مبنى بيتسعّر لوحده في الخلفية — تقدر تقفل الشاشة دي وتكمل شغلك، والنتيجة بتتملي لوحدها أول ما تخلص.</div><div id="ai-st" style="margin-top:10px"></div>`,
-      foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
+      foot: `<button class="btn green" id="ai-go">${fix ? L('عدّل الفهم', 'Correct it') : 'ابدأ'}</button>` });
     $('#ai-go', m.el).onclick = async () => {
+      if (fix && !$('#ai-h', m.el).value.trim()) return toast(L('اكتب التصحيح الأول', 'Write the correction first'), true);
       const st = $('#ai-st', m.el), mode = ($('[name="ai-m"]:checked', m.el) || {}).value || 'quick'; $('#ai-go', m.el).disabled = true;
       try {
         const extra = [...$('#ai-f', m.el).files]; if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
         let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
-        const all = $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $('#ai-h', m.el).value, hint = [note, all ? aiFindRule(known) : '', AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
-        if (mode === 'frame') { const { error } = await S.sb.from('ai_requests').insert({ rfq_id: r.id, kind: 'design', note: 'Design with RAFCO-Frame: ' + (all ? 'all buildings found in the files' + (known.length ? ` (known: ${known.join(', ')})` : '') : names.join(', ')) + (note ? ' — ' + note : '') }); if (error) throw error; await logEvent(r, 'ai:salesman', 'RAFCO-Frame ' + names.join(', ')); }
+        const all = $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $('#ai-h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)) })),
+          hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A value the user gave has "trust":"sure" and "from":"المستخدم". Answer with all the buildings again.\nPREVIOUS READING: ${JSON.stringify(before)}` : note, all ? aiFindRule(known) : '', AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
         // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
         st.innerHTML = ''; const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${r.pcode || ''}`, st);
         let got, pk, body;
@@ -711,9 +728,10 @@ async function renderEstimation(B, r, blds) {
       ${kept?.length ? `<div class="msg wait">${L('معتمد قبل كده وما اتغيّرش', 'Already approved, not changed')}: <b class="ltr">${esc(kept.join(', '))}</b></div>` : ''}
       ${P.found && extra.length ? `<div class="msg wait">${L('موجود في الاستيميشن ومش في القراية دي، راجعه', 'In the estimation but not in this reading, check it')}: <b class="ltr">${esc(extra.join(', '))}</b></div>` : ''}
       ${P.buildings.map(b => { const i = aiInfo(b); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
+      <div class="msg">📐 ${L('مفيش تصميم اتطلب. راجع المعلومات وصححها، ولما تبقى مظبوطة ابدأ التصميم بنفسك من كل مبنى بزرار "صمّم بـ RAFCO-Frame".', 'No design was requested. Review and correct the data first; when it is right, start the design yourself in each building with "Design with RAFCO-Frame".')}</div>
       ${P.questions.length ? `<div class="msg wait"><b>${L('أسئلة للعميل قبل الاعتماد:', 'Questions for the client before approval:')}</b><ul>${P.questions.map(q => `<li><bdi>${esc(q)}</bdi></li>`).join('')}</ul></div>` : ''}`,
-      foot: `<button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
-    $('#aif-ok', md.el).onclick = () => md.close();
+      foot: `<button class="btn ghost" id="aif-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button><button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
+    $('#aif-ok', md.el).onclick = () => md.close(); $('#aif-fix', md.el).onclick = () => { md.close(); askClaudeEstimate(true); };
   }
   // results that finished while the app was closed
   async function aiPendingBanner() {
