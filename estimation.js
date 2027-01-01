@@ -243,15 +243,17 @@ const AI_TRUST_RULE = `HOW FAR EACH VALUE CAN BE TRUSTED: add to every item of "
 - "assumed": in no file; you chose a usual value. Say in "from" why.
 - "missing": needed for the price or the design, in no file, and left empty.
 "cell" only when the value is written in a workbook cell; every geometry and cladding cell you fill must have its line. Write item, value and from in short Arabic. Write "summary", "questions" and "notes" in Arabic too.`;
-const AI_TRUST = { sure: ['✔', 'in', () => L('موثوق', 'Confirmed')], check: ['⚠', 'warn', () => L('محتاج تأكيد', 'To be checked')], assumed: ['✎', 'out', () => L('افتراض من RAFCO AI', 'Assumed by RAFCO AI')], missing: ['?', 'gray', () => L('ناقص، اسأل العميل', 'Missing, ask the client')] };
+const AI_TRUST = { sure: ['✔', 'in', () => L('موثوق', 'Confirmed')], check: ['⚠', 'warn', () => L('محتاج تأكيد', 'To be checked')], assumed: ['✎', 'out', () => L('افتراض من RAFCO AI', 'Assumed by RAFCO AI')], missing: ['?', 'gray', () => L('ناقص، اسأل العميل', 'Missing, ask the client')],
+  wrong: ['✖', 'out', () => L('غلط', 'Wrong')] };   // "wrong" is said by a person only, never by RAFCO AI
 const AI_GEO_CELLS = { B8: ['العرض', 'Width'], B9: ['الطول', 'Length'], B10: ['الارتفاع', 'Eave height'], B12: ['عدد البايات', 'Bays'], B16: ['تغطية السقف', 'Roof cladding'], B17: ['تغطية الحوائط', 'Wall cladding'] };
 // the list of one building, put right: a value heard in a voice message is never "sure", and a value of the sheet without a source is named
-function aiInfo(pb) {
+function aiInfo(pb, kept) {   // kept: the list already went through applyProposal, the marks of a person in it stand
   const out = [];
   for (const x of Array.isArray(pb.info) ? pb.info.slice(0, 60) : []) {
     if (!x || typeof x !== 'object' || !String(x.item || '').trim()) continue;
+    if (kept && x.set) { out.push(x); continue; }
     const from = String(x.from || ''), cell = /^(SUMMARY!)?[A-Z]{1,2}\d{1,3}$/.test(String(x.cell || '')) ? 'SUMMARY!' + String(x.cell).replace('SUMMARY!', '') : '';
-    let trust = AI_TRUST[x.trust] ? x.trust : 'check'; if (trust === 'sure' && (!from.trim() || /\.(ogg|opus|m4a|mp3|wav|aac|amr)\b|صوت|voice|audio/i.test(from))) trust = 'check';
+    let trust = AI_TRUST[x.trust] && x.trust !== 'wrong' ? x.trust : 'check'; if (trust === 'sure' && (!from.trim() || /\.(ogg|opus|m4a|mp3|wav|aac|amr)\b|صوت|voice|audio/i.test(from))) trust = 'check';
     out.push({ item: String(x.item), cell, value: String(x.value ?? ''), trust, from });
   }
   for (const [c, t] of Object.entries(AI_GEO_CELLS)) { const k = 'SUMMARY!' + c, v = pb.inputs?.[k]; if (v == null || v === '' || v === 0 || out.some(x => x.cell === k)) continue;
@@ -281,11 +283,30 @@ function aiToldHtml(P, open) {
   const t = aiTold(P), T = [['client_says', '🗣', L('العميل بيقول إيه', 'What the client says')], ['story', '📖', L('إيه اللي حصل بالظبط', 'What happened, step by step')], ['options', '💡', L('بدايل تستاهل تتراجع', 'Other options to consider')]];
   return T.filter(([k]) => t[k]).map(([k, ico, name]) => `<details class="ai-bld" ${open ? 'open' : ''}><summary><b>${ico} ${name}</b></summary><ul>${t[k].map(x => `<li><bdi>${esc(x)}</bdi></li>`).join('')}</ul></details>`).join('');
 }
-const aiChanged = (x, e) => !!x.cell && e?.proposal?.inputs?.[x.cell] !== undefined && String(e.inputs?.[x.cell] ?? '') !== String(e.proposal.inputs[x.cell] ?? '');
-function aiInfoHtml(info, e) {
+const aiChanged = (x, e) => { if (!x.cell || !e) return false; const base = x.set && x.set.cell !== undefined ? x.set.cell : e?.proposal?.inputs?.[x.cell]; return base !== undefined && String(e.inputs?.[x.cell] ?? '') !== String(base ?? ''); };
+// ---------- the estimator's own word on each value: right, to be checked, or wrong (with the right value) ----------
+// x.set = { by, at, cell: what the sheet held when it was marked, was: what RAFCO AI had said }
+const aiSameItem = (a, b) => a.cell && b.cell ? a.cell === b.cell : String(a.item).trim() === String(b.item).trim();
+// a new reading does not lose what a person marked. found: a full reading of the files (a person's word wins over it, unless
+// the same person asked for the change in the correction); otherwise (chat, pricing) a new value replaces the marked one
+function aiKeepMarks(old, info, inputs, found) {
+  const out = [...info], I = { ...inputs };
+  for (const m of (old || []).filter(x => x.set)) {
+    const i = out.findIndex(x => aiSameItem(x, m)), n = out[i], said = n && n.trust === 'sure' && /المستخدم|\buser\b/i.test(n.from);
+    const inCell = m.cell && I[m.cell] !== undefined, same = inCell && m.set.cell !== undefined ? String(I[m.cell] ?? '') === String(m.set.cell ?? '') : n ? String(n.value).trim() === String(m.value).trim() : !inCell;
+    if (!same && (said || m.trust !== 'sure' || !found)) continue;
+    if (i >= 0) out[i] = m; else out.push(m);
+    if (m.trust === 'sure' && m.cell && m.set.cell !== undefined) I[m.cell] = m.set.cell;
+  }
+  return { info: out, inputs: I };
+}
+const aiMarkRow = x => ({ item: x.item, cell: x.cell, value: x.value, trust: x.trust, from: x.set ? 'المستخدم' : x.from });
+const aiMarksHint = ests => { const l = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, checked: (e.proposal?.info || []).filter(x => x.set && !aiChanged(x, e)).map(aiMarkRow) })).filter(b => b.checked.length);
+  return l.length ? `CHECKED BY THE USER, value by value. "sure": the user confirmed it, it wins over every file: keep it, with "trust":"sure" and "from":"المستخدم". "wrong": the user says this value is wrong: do not give it again; read the files again for the right one, and if no file has it give the line with "trust":"missing" and ask for it. "check": the user doubts it.\n${JSON.stringify(l)}` : ''; };
+function aiInfoHtml(info, e, canSet) {
   if (!info?.length) return '';
-  return `<div class="tbl-wrap"><table class="lines ai-info"><thead><tr><th>${L('المعلومة', 'Item')}</th><th>${L('القيمة', 'Value')}</th><th>${L('الثقة', 'Trust')}</th><th>${L('جت منين', 'Where from')}</th></tr></thead><tbody>${info.map(x => { const t = AI_TRUST[x.trust] || AI_TRUST.check, ch = aiChanged(x, e);
-    return `<tr><td>${esc(x.item)}</td><td><bdi>${esc(x.value || '—')}</bdi></td><td>${ch ? `<span class="pill gray">${L('اتعدّلت بعد القراية', 'changed since the reading')}</span>` : `<span class="pill ${t[1]}">${t[0]} ${t[2]()}</span>`}</td><td class="muted"><bdi>${esc(x.from)}</bdi></td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<div class="tbl-wrap"><table class="lines ai-info"><thead><tr><th>${L('المعلومة', 'Item')}</th><th>${L('القيمة', 'Value')}</th><th>${L('الثقة', 'Trust')}</th><th>${L('جت منين', 'Where from')}</th></tr></thead><tbody>${info.map((x, i) => { const t = AI_TRUST[x.trust] || AI_TRUST.check, ch = aiChanged(x, e), cls = ch ? 'gray' : t[1], txt = ch ? L('اتعدّلت بعد القراية', 'changed since the reading') : `${t[0]} ${t[2]()}`;
+    return `<tr><td>${esc(x.item)}</td><td><bdi>${esc((ch ? e.inputs[x.cell] : x.value) || '—')}</bdi></td><td>${canSet ? `<button type="button" class="pill ${cls} ai-set" data-ais="${i}" title="${L('غيّر الثقة', 'Change the trust')}">${txt} ▾</button>` : `<span class="pill ${cls}">${txt}</span>`}</td><td class="muted"><bdi>${esc(x.from)}</bdi>${x.set && !ch ? `<div class="ai-by">👤 ${L('راجعها', 'Checked by')} <bdi>${esc(x.set.by || '')}</bdi>${x.set.was && String(x.set.was.value) !== String(x.value) ? ` · ${L('كانت', 'was')} <bdi>${esc(x.set.was.value || '—')}</bdi>` : ''}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 const aiInfoCount = info => Object.keys(AI_TRUST).map(k => [k, (info || []).filter(x => x.trust === k).length]).filter(x => x[1]).map(([k, n]) => `<span class="pill ${AI_TRUST[k][1]}">${AI_TRUST[k][0]} ${n} ${AI_TRUST[k][2]()}</span>`).join(' ');
 
@@ -385,11 +406,12 @@ async function renderEstimation(B, r, blds) {
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
           ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
-      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${aiInfoHtml(cur.proposal.info, cur)}${aiToldHtml(cur.proposal, false)}${ed && cur.status !== 'approved' ? `<div style="margin-top:8px"><button class="btn ghost sm" id="ew-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button></div>` : ''}</details>` : ''}
+      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${canMark() ? `<div class="muted ai-hint">${L('دوس على الثقة قدام أي معلومة عشان تقول صح أو محتاجة تأكيد أو غلط.', 'Press the trust of any item to say it is right, to be checked, or wrong.')}</div>` : ''}${aiInfoHtml(cur.proposal.info, cur, canMark())}${aiToldHtml(cur.proposal, false)}${ed && cur.status !== 'approved' ? `<div style="margin-top:8px"><button class="btn ghost sm" id="ew-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button></div>` : ''}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
     if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = () => askClaudeEstimate(); if ($('#ew-fix', B)) $('#ew-fix', B).onclick = () => askClaudeEstimate(true); aiPendingBanner(); }
     if (!cur) return;
+    $$('[data-ais]', B).forEach(b => b.onclick = () => markInfo(Number(b.dataset.ais)));
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
     if ($('#ew-del', B)) $('#ew-del', B).onclick = del;
     if ($('#ew-unl', B)) $('#ew-unl', B).onclick = unapprove;
@@ -682,9 +704,10 @@ async function renderEstimation(B, r, blds) {
       let e = ests.find(x => x.building === pb.name);
       if (P.found && e?.status === 'approved') { kept.push(pb.name); continue; }   // found by itself: never over an approved building
       e = e || await addBuilding(pb.name); if (!e) continue;
-      const inputs = { ...(e.inputs || {}), ...seed(pb.name), ...(pb.inputs || {}) };
+      const mk = aiKeepMarks((e.proposal?.info || []).filter(x => !aiChanged(x, e)), pb.info?.length || P.found ? aiInfo(pb) : [], pb.inputs || {}, P.found); pb.info = mk.info; pb.inputs = mk.inputs;
+      const inputs = { ...(e.inputs || {}), ...seed(pb.name), ...pb.inputs };
       const res = Est.create({ ...defaults, ...inputs }).results();
-      const proposal = { inputs: pb.inputs || {}, prev: e.inputs || {}, summary: P.summary, notes: pb.notes ? [pb.notes] : [], questions: P.questions || [], specs: P.specs || null, ...aiTold(P), ...(pb.info?.length || P.found ? { info: aiInfo(pb) } : {}), at: new Date().toISOString() };
+      const proposal = { inputs: pb.inputs || {}, prev: e.inputs || {}, summary: P.summary, notes: pb.notes ? [pb.notes] : [], questions: P.questions || [], specs: P.specs || null, ...aiTold(P), ...(pb.info.length ? { info: pb.info } : {}), at: new Date().toISOString() };
       const { data: up, error: e2 } = await S.sb.from('estimations').update({ inputs, results: res, status: 'proposed', proposal, updated_at: new Date().toISOString() }).eq('id', e.id).select().single();
       if (e2) throw e2; Object.assign(e, up);
     }
@@ -718,8 +741,8 @@ async function renderEstimation(B, r, blds) {
       try {
         const extra = [...$('#ai-f', m.el).files]; if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
         let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
-        const all = $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $('#ai-h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)) })),
-          hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A value the user gave has "trust":"sure" and "from":"المستخدم". Answer with all the buildings again.\nPREVIOUS READING: ${JSON.stringify(before)}` : note, all ? aiFindRule(known) : '', AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
+        const all = $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $('#ai-h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)).map(aiMarkRow) })),
+          hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A value the user gave has "trust":"sure" and "from":"المستخدم". Answer with all the buildings again.\nPREVIOUS READING: ${JSON.stringify(before)}` : note, aiMarksHint(ests), all ? aiFindRule(known) : '', AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
         // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
         st.innerHTML = ''; const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${r.pcode || ''}`, st);
         let got, pk, body;
@@ -793,7 +816,7 @@ async function renderEstimation(B, r, blds) {
       ${aiToldHtml(P, true)}
       ${kept?.length ? `<div class="msg wait">${L('معتمد قبل كده وما اتغيّرش', 'Already approved, not changed')}: <b class="ltr">${esc(kept.join(', '))}</b></div>` : ''}
       ${P.found && extra.length ? `<div class="msg wait">${L('موجود في الاستيميشن ومش في القراية دي، راجعه', 'In the estimation but not in this reading, check it')}: <b class="ltr">${esc(extra.join(', '))}</b></div>` : ''}
-      ${P.buildings.map(b => { const i = aiInfo(b); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
+      ${P.buildings.map(b => { const i = aiInfo(b, true); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
       <div class="msg">📐 ${L('مفيش تصميم اتطلب. راجع المعلومات وصححها، ولما تبقى مظبوطة ابدأ التصميم بنفسك من كل مبنى بزرار "صمّم بـ RAFCO-Frame".', 'No design was requested. Review and correct the data first; when it is right, start the design yourself in each building with "Design with RAFCO-Frame".')}</div>
       ${P.questions.length ? `<div class="msg wait"><b>${L('أسئلة للعميل قبل الاعتماد:', 'Questions for the client before approval:')}</b><ul>${P.questions.map(q => `<li><bdi>${esc(q)}</bdi></li>`).join('')}</ul></div>` : ''}`,
       foot: `<button class="btn ghost" id="aif-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button><button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
@@ -807,6 +830,54 @@ async function renderEstimation(B, r, blds) {
     B.insertAdjacentHTML('afterbegin', `<div class="msg wait" id="ai-pend">✨ RAFCO AI: ${run.length ? `${run.length} ${L('مبنى لسه بيتسعّر', 'building(s) still pricing')}` : ''}${run.length && done.length ? ' — ' : ''}${done.length ? `${done.length} ${L('نتيجة جاهزة', 'result(s) ready')} <button class="btn green sm" id="ai-apply">${L('طبّق النتيجة', 'Apply')}</button>` : ''}</div>`);
     const b = $('#ai-apply', B); if (b) b.onclick = () => aiApplyJobs(done, done[0].mode || 'quick');
     if (run.length) aiWatch(run.map(x => ({ id: x.id, name: x.building || '' })), run[0].mode, null, null);
+  }
+  // ---------- a person's word on one value of the reading ----------
+  const canMark = () => ed && cur?.status !== 'approved';
+  // writes a value in a cell of an estimate, as if typed on the sheet (the areas of the cladding follow the dimensions)
+  function putCell(e, key, v) {
+    const c0 = cur, g0 = eng, a1 = key.replace('SUMMARY!', '');
+    try { cur = e; eng = Est.create({ ...defaults, ...(e.inputs || {}) }); eng.set('SUMMARY', a1, v); cur.inputs = { ...(cur.inputs || {}), [key]: v };
+      if (CLAD.includes(a1)) cur.inputs._man = { ...man(), [a1]: true };
+      if (CLAD_DEP.includes(a1) && cur.inputs._clad) cladApply();
+      return eng.results(); } finally { cur = c0; if (c0 !== e) eng = g0; }
+  }
+  function markInfo(i) {
+    const e0 = cur, x = cur.proposal.info[i], a1 = x.cell.replace('SUMMARY!', ''), f = x.cell && !/^C[1-6]$/.test(a1) ? estSchema(eng).find(c => c.cell === x.cell) : null;   // C1-C6 come from Sales
+    const ch = aiChanged(x, cur), shown = ch ? String(cur.inputs[x.cell] ?? '') : x.value, l = f?.kind === 's' ? opts(a1) : null, o = l?.length ? l : null;
+    const twins = ests.filter(e => e !== cur && e.status !== 'approved' && (e.proposal?.info || []).some(y => aiSameItem(y, x) && y.value === x.value && (!x.cell || String(e.inputs?.[x.cell] ?? '') === String(cur.inputs?.[x.cell] ?? ''))));
+    const rad = (k, t, d) => `<label class="chk"><input type="radio" name="ais" value="${k}" ${!ch && x.trust === k ? 'checked' : ''}> <b>${AI_TRUST[k][0]} ${t}</b> — ${d}</label>`;
+    const m = modal({ title: x.item, body: `<p><b><bdi>${esc(shown || '—')}</bdi></b></p>${x.from ? `<p class="muted">${L('جت منين', 'Where from')}: <bdi>${esc(x.from)}</bdi></p>` : ''}
+      <div class="ai-modes">${rad('sure', L('صح ومؤكدة', 'Right, confirmed'), L('القراية الجاية مش هتغيّرها', 'the next reading will not change it'))}${rad('check', L('محتاجة تأكيد', 'To be checked'), L('بتظهرلك قبل التصميم', 'shown to you before the design'))}${rad('wrong', L('الفهم ده غلط', 'Understood wrong'), L('اكتب الصح لو تعرفه', 'write the right value if you know it'))}</div>
+      <div class="field" id="ais-f" hidden><label>${L('القيمة الصح (اختياري)', 'The right value (optional)')}</label>${o ? `<select id="ais-v"><option value=""></option>${o.map(t => `<option>${esc(t)}</option>`).join('')}</select>` : `<input id="ais-v" dir="auto" ${f?.kind === 'n' ? 'inputmode="decimal"' : ''}>`}
+        <div class="muted">${f ? L('هتتكتب في الشيت والسعر هيتحسب عليها.', 'It is written in the sheet and the price follows it.') : L('المعلومة دي مالهاش خانة في الشيت. هتتسجل هنا وRAFCO AI هيمشي عليها في القراية الجاية، والسعر مش هيتغير.', 'This item has no field in the sheet. It is kept here and RAFCO AI follows it in the next reading; the price does not change.')}</div></div>
+      ${twins.length ? `<label class="chk"><input type="checkbox" id="ais-t" checked> ${L('نفس الحاجة في', 'The same in')} <b class="ltr">${esc(twins.map(e => e.building).join(', '))}</b></label>` : ''}`,
+      foot: `${x.set ? `<button class="btn ghost" id="ais-u">↺ ${L('رجّع كلام RAFCO AI', 'Back to what RAFCO AI said')}</button>` : ''}<button class="btn green" id="ais-ok">${L('احفظ', 'Save')}</button>` });
+    const pick = () => $('[name="ais"]:checked', m.el)?.value, see = () => { $('#ais-f', m.el).hidden = pick() !== 'wrong'; }; $$('[name="ais"]', m.el).forEach(b => b.onchange = see); see();
+    const store = async fn => {   // fn(row, estimate) changes the row and gives the new value of the cell, or undefined
+      const list = [cur].concat($('#ais-t', m.el)?.checked ? twins : []); $$('button', m.el).forEach(b => b.disabled = true);
+      try {
+        for (const e of list) {
+          if (!(await editGuard('estimations', e.id, e.updated_at))) break;
+          const was = { inputs: e.inputs, proposal: e.proposal }, P = JSON.parse(JSON.stringify(e.proposal)), y = P.info.find(z => aiSameItem(z, x)), v = fn(y, e), up = { updated_at: new Date().toISOString() };
+          if (v !== undefined && y.cell) { up.results = putCell(e, y.cell, v); up.inputs = e.inputs; if (y.set) y.set.cell = v; }
+          if (y.trust !== 'sure' || v !== undefined) delete P.agreed;   // the design asks again
+          up.proposal = P; const { error } = await S.sb.from('estimations').update(up).eq('id', e.id);
+          if (error) { Object.assign(e, was); if (e === cur) eng = Est.create({ ...defaults, ...(e.inputs || {}) }); throw error; }
+          Object.assign(e, up); if (up.inputs) { estDrop(e.id); if (e === cur) dirty = false; }
+        }
+        m.close(); if (cur === e0) { const un = dirty, y = $('#ew-info', B)?.open, top = B.scrollTop; draw(); if ($('#ew-info', B)) $('#ew-info', B).open = y; B.scrollTop = top; if (un) markDirty(); } toast(L('اتحفظ', 'Saved'));
+      } catch (err) { $$('button', m.el).forEach(b => b.disabled = false); fail(err); }
+    };
+    const mark = (y, e, trust) => { const c = y.cell ? e.inputs?.[y.cell] ?? null : undefined; if (aiChanged(y, e)) y.value = String(c ?? '');
+      y.set = { by: myName(), at: new Date().toISOString(), was: y.set?.was || { trust: y.trust, value: x.value, cell: e.proposal.inputs?.[y.cell] }, ...(y.cell ? { cell: c } : {}) }; y.trust = trust; };
+    $('#ais-ok', m.el).onclick = () => {
+      const k = pick(); if (!k) return toast(L('اختار الأول', 'Choose first'), true);
+      const t = k === 'wrong' ? $('#ais-v', m.el).value.trim() : ''; if (!t) return store((y, e) => { mark(y, e, k); });
+      let v = t; if (f?.kind === 'n') { const d = t.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/[,٬]/g, '').match(/-?\d+(\.\d+)?/g) || [];
+        if (d.length !== 1) return toast(L('اكتب رقم واحد بس', 'Write one number only'), true); v = Number(d[0]); }
+      store((y, e) => { mark(y, e, 'sure'); y.value = t; return f ? v : undefined; });
+    };
+    if (x.set) $('#ais-u', m.el).onclick = () => store((y, e) => { const w = y.set.was || {}, moved = f && y.cell && w.cell !== undefined && String(w.cell ?? '') !== String(e.inputs?.[y.cell] ?? ''); y.trust = w.trust || 'check'; y.value = w.value ?? y.value; delete y.set; return moved ? w.cell : undefined; });
   }
   async function rejectProposal() {
     if (!(await confirmBox('رفض اقتراح RAFCO AI والرجوع للقيم القديمة؟'))) return;
@@ -836,8 +907,9 @@ async function renderEstimation(B, r, blds) {
   async function approve() {
     if (dirty && !(await save(true))) return;
     const guess = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'assumed' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // values RAFCO AI assumed and nobody changed
+    const wrong = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'wrong' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // marked wrong, and the right value not given yet
     const noAcc = ests.filter(e => accMissing(e.inputs)).map(e => e.building);
-    if (!(await confirmBox(`موافق على الاستيميشن (${ests.length} مبنى) وتجهيز الكوتيشن؟${noAcc.length ? `\n\n⚠ ${L('الفلاشينج صفر في المباني دي، فسعر التغطية مش شامله', 'Flashing is zero in these buildings, so the cladding price does not include it')}: ${noAcc.join('، ')}` : ''}${guess.length ? `\n\n⚠ ${L('القيم دي افتراض من RAFCO AI ومش من العميل', 'These values were assumed by RAFCO AI, not given by the client')}:\n${guess.map(([b, l]) => `${b}: ${l.join('، ')}`).join('\n')}` : ''}`))) return;
+    if (!(await confirmBox(`موافق على الاستيميشن (${ests.length} مبنى) وتجهيز الكوتيشن؟${noAcc.length ? `\n\n⚠ ${L('الفلاشينج صفر في المباني دي، فسعر التغطية مش شامله', 'Flashing is zero in these buildings, so the cladding price does not include it')}: ${noAcc.join('، ')}` : ''}${wrong.length ? `\n\n✖ ${L('القيم دي متعلّم عليها غلط ولسه ما اتصححتش', 'These values are marked wrong and not corrected yet')}:\n${wrong.map(([b, l]) => `${b}: ${l.join('، ')}`).join('\n')}` : ''}${guess.length ? `\n\n⚠ ${L('القيم دي افتراض من RAFCO AI ومش من العميل', 'These values were assumed by RAFCO AI, not given by the client')}:\n${guess.map(([b, l]) => `${b}: ${l.join('، ')}`).join('\n')}` : ''}`))) return;
     const now = new Date().toISOString();
     for (const e of ests) { const { error } = await S.sb.from('estimations').update({ status: 'approved', approved_by: S.user.id, approved_at: now }).eq('id', e.id); if (error) return fail(error); e.status = 'approved'; }
     await ensureEstimating();

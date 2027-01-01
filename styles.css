@@ -1026,3 +1026,5 @@ li:not(.tk-q) > .tk-pics img { height: 80px; min-width: 0; }
 .ai-bld { margin: 8px 0; }
 .ai-bld > summary { cursor: pointer; padding: 6px 0; line-height: 2; }
 .ai-info td { vertical-align: top; white-space: normal; }
+button.pill.ai-set { border: 0; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 34px; text-align: start; }
+.ai-by, .ai-hint { font-size: 12px; margin-top: 4px; }
