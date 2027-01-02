@@ -134,6 +134,33 @@ function rfCells(estimate) {
   return set;
 }
 
+// The engine writes its main items into the estimate, and leaves others only in the table of quantities (frames of the braced bays, thicker strut lines,
+// end wall bracing, sag rods): they are steel to be paid too. Adds what is missing to free rows; an item whose name is in the sheet already is not added again.
+function rfExtraCells(res, cells, kgm) {
+  const out = { add: [], left: [] }, Q = (res.buildings || []).length > 1 ? [] : res.summary?.quantities || [];   // several buildings in one job: the table is not of this building alone
+  const has = new Set(), row = (a, b, c) => { for (let i = a; i <= b; i++) if (!nz(cells.get(c + i))) return i; return null; };
+  for (let i = 22; i <= 32; i++) if (nz(cells.get('C' + i))) has.add(String(cells.get('B' + i) || '').trim());
+  const own = { roof: row(46, 51, 'D') === 46 && [47, 48, 49, 50, 51].every(i => !nz(cells.get('D' + i))), wall: [54, 55, 56, 57, 58].every(i => !nz(cells.get('D' + i))) };   // an engine that fills these rows itself has counted them
+  let rods = 0, rodItems = [];
+  for (const q of Q) {
+    const t = String(q.item || '').trim(), kg = nz(q.kg); if (kg < 1 || has.has(t) || /^(knee|back-up)/i.test(t) || /^(roof purlins|side wall girts|end wall girts)$/i.test(t)) continue;   // plates are in the connections %
+    if (/^(mezzanine|stair)/i.test(t)) { out.left.push({ t, kg }); continue; }
+    if (/x-bracing|^sag rod/i.test(t)) { rods += kg; rodItems.push(t); continue; }
+    if (/extra thickness/i.test(t)) {
+      const wall = /girt/i.test(t); if (!own[wall ? 'wall' : 'roof']) continue;
+      const sec = cells.get(wall ? 'B52' : 'B45'), w = sec ? nz(kgm(sec)) : 0, i = wall ? row(54, 58, 'D') : row(46, 51, 'D');
+      if (w && i) { cells.set('B' + i, sec); cells.set('D' + i, 1); cells.set('E' + i, Math.round(kg / w * 10) / 10); out.add.push({ t, kg }); } else out.left.push({ t, kg }); continue; }
+    if (/frame|column|rafter|strut|beam|brace/i.test(t)) {
+      const i = row(22, 32, 'C'); if (!i) { out.left.push({ t, kg }); continue; }
+      cells.set('B' + i, t); cells.set('C' + i, kg); cells.set('D' + i, 1); cells.set('E' + i, 1); out.add.push({ t, kg }); continue; }
+    out.left.push({ t, kg });
+  }
+  const m = 0.006165 * nz(cells.get('C38')) ** 2, short = rods - m * nz(cells.get('E38')) * (nz(cells.get('D38')) || 1);
+  if (rods && m && short > Math.max(5, rods * 0.01)) { cells.set('E38', Math.round((nz(cells.get('E38')) + short / m) * 10) / 10); out.add.push({ t: L('رودز وساج رود ما كانتش محسوبة', 'Rods and sag rods not counted before'), kg: Math.round(short) }); }
+  else if (rods && !m) out.left.push({ t: rodItems.join(', '), kg: rods });
+  return out;
+}
+
 // 2.23.2: the building dimensions of the design go to the estimation too (width, length, eave, bays, slope),
 // so the area, kg/m² and cladding areas are computed — before only the weights went and the price stayed empty.
 function rfBays(t) {
@@ -172,13 +199,16 @@ function rfResult(root, ctx, j) {
   if (ro) return;
   const keep = () => { const cur = ctx.est(); const R2 = cur.inputs?._rframe || {}; cur.inputs = { ...(cur.inputs || {}), _rframe: { ...R2, job: j.id, fields: j.fields || R2.fields, summary: { ...s, members: s.members, quantities: s.quantities, connections: s.connections, buildings: res.buildings || undefined } } }; return cur.inputs._rframe; };
   if ($('#rf-apply', root)) $('#rf-apply', root).onclick = async () => {
-    const cells = rfCells(res.estimate), eng = ctx.eng;
+    const cells = rfCells(res.estimate), eng = ctx.eng, more = rfExtraCells(res, cells, sec => Est.create({ 'SUMMARY!B45': sec }).get('SUMMARY', 'C45'));
     for (const [a, v] of rfGeoCells(j.fields || R.fields)) cells.set(a, v);
     const ch = [...cells].filter(([a, v]) => String(eng.get('SUMMARY', a) ?? '') !== String(v ?? ''));
     if (!ch.length) return toast(L('الخانات فيها نفس القيم بالفعل', 'The cells already hold these values'));
     const ok = await new Promise(res => {
       const m = modal({ title: L('حط الأوزان في التسعير', 'Apply to pricing'), onClose: () => res(false),
-        body: `<div>${L('هيتغير', 'Will change')} ${ch.length} ${L('خانة في الاستيميشن', 'estimation cells')}:</div><table class="erows ltr" style="margin-top:6px"><thead><tr><th>${L('الخانة', 'Cell')}</th><th>${L('دلوقتي', 'Now')}</th><th>${L('الجديد', 'New')}</th></tr></thead><tbody>
+        body: `${s.ok === false ? `<div class="msg neg">⚠ ${L('التصميم ده فيه أعضاء مش آمنة (النسبة أعلى من 1)، فالوزن هيتغير لما يتصلح. ما تبعتش عرض بيه.', 'This design has members that fail (ratio above 1), so the weight will change once it is corrected. Do not send a quotation with it.')}</div>` : ''}
+          ${more.add.length ? `<div class="msg wait">${L('بنود من جدول كميات التصميم اتضافت للتسعير', 'Items of the design quantities added to the price')}:<ul class="ltr">${more.add.map(x => `<li>${esc(x.t)}: <b>${fmt(x.kg)}</b> kg</li>`).join('')}</ul></div>` : ''}
+          ${more.left.length ? `<div class="msg neg">⚠ ${L('البنود دي مش داخلة في التسعير، ضيفها بإيدك', 'These items are not in the price, add them by hand')}:<ul class="ltr">${more.left.map(x => `<li>${esc(x.t)}: <b>${fmt(x.kg)}</b> kg</li>`).join('')}</ul></div>` : ''}
+          <div>${L('هيتغير', 'Will change')} ${ch.length} ${L('خانة في الاستيميشن', 'estimation cells')}:</div><table class="erows ltr" style="margin-top:6px"><thead><tr><th>${L('الخانة', 'Cell')}</th><th>${L('دلوقتي', 'Now')}</th><th>${L('الجديد', 'New')}</th></tr></thead><tbody>
           ${ch.map(([a, v]) => `<tr><td>${esc(a)}</td><td>${esc(eng.get('SUMMARY', a) ?? '—')}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</tbody></table>`,
         foot: `<button class="btn" data-y>${L('طبّق واحفظ', 'Apply and save')}</button><button class="btn ghost" data-n>${L('إلغاء', 'Cancel')}</button>` });
       $('[data-y]', m.el).onclick = () => { m.el.remove(); res(true); }; $('[data-n]', m.el).onclick = () => { m.el.remove(); res(false); };

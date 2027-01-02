@@ -928,9 +928,30 @@ async function renderEstimation(B, r, blds) {
     await notify(['sales', 'dept:sales', 'ceo'], `🔓 ${r.pcode} — ${cur.building}: ${L('الاستيميشن اتفك اعتماده للتعديل — الكوتيشن هتتحدث بعد الموافقة تاني', 'estimation unlocked for changes — the quotation is updated after it is approved again')}`, { project_no: r.pcode, kind: 'est' }).catch(() => {});
     toast(L('اتفك الاعتماد — عدّل وبعدين "موافق — جهّز الكوتيشن"', 'Unlocked — edit, then "Approve — prepare the quotation"')); open(cur);
   }
+  // a building without any price beside priced ones: the quotation would list it and charge nothing for it
+  function noPriceBox(none) {
+    const size = e => ['B8', 'B9', 'B10', 'B16', 'B17', 'B74'].map(a => String(e.inputs?.['SUMMARY!' + a] ?? '')).join('|');
+    const rows = none.map(e => ({ e, src: ests.find(x => !none.includes(x) && estSteel(x) && size(x) === size(e)) }));
+    const m = modal({ title: L('في مباني من غير سعر', 'Buildings without a price'), body: `<div class="msg neg">⚠ ${L('المباني دي مفيهاش أوزان ولا سعر، فالعرض كان هيكتبها للعميل من غير ما يحسب فلوسها', 'These buildings have no weights and no price: the quotation would list them without charging for them')}: <b class="ltr">${none.map(e => esc(e.building)).join(', ')}</b></div>
+      ${rows.map(({ e, src }, i) => src ? `<div style="margin-top:8px"><button class="btn" data-np="${i}">${L(`حط أوزان ${esc(src.building)} في ${esc(e.building)}`, `Put the weights of ${esc(src.building)} in ${esc(e.building)}`)}</button> <span class="muted">${L('نفس المقاسات والتغطية', 'same size and cladding')}</span></div>` : '').join('')}
+      <div class="muted" style="margin-top:8px">${L('لو المبنى مختلف صمّمه أو اكتب أوزانه، ولو مش داخل في العرض احذفه من الاستيميشن.', 'If the building is different, design it or type its weights; if it is not in the offer, delete it from the estimation.')}</div>`, foot: '' });
+    $$('[data-np]', m.el).forEach(b => b.onclick = async () => {
+      const { e, src } = rows[Number(b.dataset.np)]; b.disabled = true;
+      try {
+        const inputs = { ...e.inputs }; for (const k of Object.keys(inputs)) if (EST_WEIGHTS.test(k)) delete inputs[k];
+        for (const [k, v] of Object.entries(src.inputs || {})) if (EST_WEIGHTS.test(k)) inputs[k] = v;
+        if (!(await editGuard('estimations', e.id, e.updated_at))) { b.disabled = false; return; }
+        const up = { inputs, results: Est.create({ ...defaults, ...inputs }).results(), updated_at: new Date().toISOString() };
+        const { error } = await S.sb.from('estimations').update(up).eq('id', e.id); if (error) throw error;
+        Object.assign(e, up); estDrop(e.id); await logEvent(r, 'note', `${e.building}: weights copied from ${src.building} — ${myName()}`).catch(() => {});
+        m.el.remove(); toast(L(`اتحطت أوزان ${src.building} في ${e.building}. راجعه وبعدين وافق.`, `Weights of ${src.building} are in ${e.building}. Review it, then approve.`)); open(e);
+      } catch (x) { b.disabled = false; fail(x); }
+    });
+  }
   // ---------- approve → quotation draft ----------
   async function approve() {
     if (dirty && !(await save(true))) return;
+    { const none = estNoPrice(ests); if (none.length) return noPriceBox(none); }
     const guess = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'assumed' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // values RAFCO AI assumed and nobody changed
     const wrong = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'wrong' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // marked wrong, and the right value not given yet
     const noAcc = ests.filter(e => accMissing(e.inputs)).map(e => e.building);
@@ -961,6 +982,11 @@ async function renderEstimation(B, r, blds) {
   if (ests.length) open(ests.find(e => e.status === 'proposed') || ests[0]); else draw();
 }
 
+
+// steel, rods, purlins, girts, bolts and base type of a building in the sheet
+const EST_WEIGHTS = /^SUMMARY!(?:[B-E]|G)(?:2[2-9]|3\d|4\d|5[0-8]|6[0-4])$/;
+const estSteel = e => nz(e.results?.supply?.total) > 0;
+const estNoPrice = ests => { const p = e => ['supply', 'erection', 'roof', 'wall', 'deck'].some(k => nz(e.results?.[k]?.total) > 0); return ests.some(p) ? ests.filter(e => !p(e)) : []; };
 
 // small text prompt (modal)
 function prompt2(label, value = '') {

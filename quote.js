@@ -287,6 +287,8 @@ async function editQuote(r, blds, ests, doc, prev, rev) {
     const miss = missing();
     if (miss.length && !TEST_MODE()) return modal({ title: 'خانات ناقصة في العرض', body: `<p>لازم تتملي قبل الإصدار (لو مش معروفة اكتب "To be agreed" أو "--"):</p><ul class="ltr" style="max-height:50vh;overflow:auto">${miss.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` });
     if (miss.length && !(await confirmBox(`تيست: في ${miss.length} خانة ناقصة في العرض. تكمل الإصدار برضه؟`))) return;
+    if (!D._sq && D.price_mode !== 'boq') { const es = await fetchAll(() => S.sb.from('estimations').select('building,results').eq('rfq_id', r.id)), none = estNoPrice(es).map(e => e.building);
+      if (none.length && !(await confirmBox(`⚠ ${L('المباني دي من غير سعر في الاستيميشن، والعرض بيكتبها للعميل من غير ما يحسبها', 'These buildings have no price in the estimation, and the quotation lists them without charging for them')}: ${none.join(', ')}\n\n${L('تصدر العرض برضه؟', 'Release the quotation anyway?')}`))) return; }
     if (!(await save())) return;
     const base = qName();
     const st = toast ? toast('جاري إصدار العرض…') : null;
