@@ -38,10 +38,18 @@ function ewDraw(root, ctx) {
   base(root); const g = root._so; if (!g || !g.box.isConnected || !$('#rf-go', root) || !ewFrame(root)) return; const h = $('h4', g.box); if (!h) return;
   $('#ew-q', g.box)?.remove(); const x = ewBox(g.ctx, ewAnswer(g.ctx, root)); h.after(x); $$('input[name=ew]', x).forEach(i => i.onchange = () => ewSet(root, g.ctx, i.value));
 }; }
+// Estimation: a passing message was easy to miss, and nothing was sent. Ask in a window, and go on with the answer
+function ewPick(root, ctx, next) {
+  const m = modal({ title: L('التصميم لسه ما بدأش: أعمدة الحائط النهائي (الإند وول) شغالة إزاي؟', 'The design has not started yet: how do the end wall columns work?'),
+    body: `<div style="display:flex;gap:10px;flex-wrap:wrap">${Object.entries(EW_SAY).map(([k, t]) => `<button type="button" class="btn" data-ew="${k}">${t}</button>`).join('')}</div><div class="muted" style="margin-top:8px">${L('التصميم هيبدأ أول ما تختار. لو قفلت النافذة مفيش حاجة هتتبعت.', 'The design starts as soon as you choose. If you close this window nothing is sent.')}</div>`, foot: '' });
+  $$('[data-ew]', m.el).forEach(b => b.onclick = () => { m.el.remove(); ewSet(root, ctx, b.dataset.ew); if (ewAnswer(ctx, root)) next(); });
+}
 // RAFCO-Frame's own button: always asked in Design, and in Estimation once the engine uses the answer
 { const base = rfForm; rfForm = function (box, ctx, R, ro) {
   base(box, ctx, R, ro); const go = $('#rf-go', box), root = box.closest('.rf'); if (!go || !root || ro) return; const run = go.onclick;
-  go.onclick = function (...a) { if (ewFrame(root) && (ctx.design || EW_ON()) && !ewAnswer(ctx, root)) { toast(EW_ASK, true); document.getElementById('ew-q')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; } return run.apply(go, a); };
+  go.onclick = function (...a) { if (ewFrame(root) && (ctx.design || EW_ON()) && !ewAnswer(ctx, root)) {
+    if (ctx.design) { toast(EW_ASK, true); document.getElementById('ew-q')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    return ewPick(root, ctx, () => run.apply(go, a)); } return run.apply(go, a); };
   if (!ctx.design) { ewDraw(root, ctx); box.addEventListener('change', () => ewDraw(root, ctx)); $$('[data-md]', box).forEach(c => c.addEventListener('click', () => setTimeout(() => ewDraw(root, ctx)))); }
 }; }
 // what each answer means with the programs as they are now. "Expandable" already lets the column head slide; only a rigid end wall from an engine without ewc_role holds the rafter up
