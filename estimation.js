@@ -359,6 +359,7 @@ async function renderEstimation(B, r, blds) {
   const ed = ['engineering', 'admin'].includes(estRole()) || (S.profile.role === 'sales' && ['new', 'estimating'].includes(r.status));
   let ests = await fetchAll(() => S.sb.from('estimations').select('*').eq('rfq_id', r.id).order('building').order('id'));
   const defaults = (await S.sb.from('app_settings').select('value').eq('key', 'est_defaults').maybeSingle()).data?.value || {};
+  let fixForm = null;   // the correction in words, kept while the screen is drawn again
   let cur = null, eng = null, dirty = false, view = 'bld';   // 2.29: one tab "المبنى" (data + RAFCO-Frame design)
   const client = (S.clients || []).find(c => c.id === r.client_id) || {};
   const chB = (r.charter?.buildings || []);
@@ -437,13 +438,13 @@ async function renderEstimation(B, r, blds) {
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
           ${prop.summary ? `<div class="ltr" style="white-space:pre-wrap;margin-top:6px">${esc(prop.summary)}</div>` : ''}${(prop.notes || []).length ? `<div class="ltr muted" style="margin-top:4px">${prop.notes.map(esc).join('<br>')}</div>` : ''}
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
-      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${canMark() ? `<div class="muted ai-hint">${L('دوس على الثقة قدام أي معلومة عشان تقول صح أو محتاجة تأكيد أو غلط.', 'Press the trust of any item to say it is right, to be checked, or wrong.')}</div>` : ''}${aiInfoHtml(cur.proposal.info, cur, canMark())}${aiToldHtml(cur.proposal, false)}${ed && cur.status !== 'approved' ? `<div style="margin-top:8px"><button class="btn ghost sm" id="ew-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button></div>` : ''}</details>` : ''}
+      ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${canMark() ? `<div class="muted ai-hint">${L('دوس على الثقة قدام أي معلومة عشان تقول صح أو محتاجة تأكيد أو غلط.', 'Press the trust of any item to say it is right, to be checked, or wrong.')}</div>` : ''}${aiInfoHtml(cur.proposal.info, cur, canMark())}${aiToldHtml(cur.proposal, false)}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
-    if (typeof psDraw === 'function') psDraw(B, { r, ed, ests: () => ests, cur: () => cur, ask: () => askClaudeEstimate(false, true), fix: () => askClaudeEstimate(true), add: () => addBuilding(), approve, agree,
+    if (typeof psDraw === 'function') psDraw(B, { r, ed, ests: () => ests, cur: () => cur, ask: () => askClaudeEstimate(false, true), form: () => { if (!fixForm) { fixForm = document.createElement('div'); fixForm.className = 'ps-words'; askClaudeEstimate(true, false, fixForm); } return fixForm; }, field: cellField, save: setValues, add: () => addBuilding(), approve, agree,
       calc: e => e === cur ? eng : Est.create({ ...defaults, ...(e.inputs || {}) }),
       open: async e => { if (dirty && !(ed && cur?.status !== 'approved' ? await save(true) : await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return false; open(e); return true; }, show: v => { if (view !== v) { view = v; draw(); } } });
     $$('[data-e]', B).forEach(b => b.onclick = async () => { if (dirty && !(await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; open(ests.find(e => String(e.id) === b.dataset.e)); });
-    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = () => askClaudeEstimate(); if ($('#ew-fix', B)) $('#ew-fix', B).onclick = () => askClaudeEstimate(true); aiPendingBanner(); }
+    if (ed) { $('#ew-add', B).onclick = addBuilding; $('#ew-ai', B).onclick = () => askClaudeEstimate(); aiPendingBanner(); }
     if (!cur) return;
     $$('[data-ais]', B).forEach(b => b.onclick = () => markInfo(Number(b.dataset.ais)));
     if (ed) { $('#ew-save', B).onclick = () => save(); $('#ew-ok', B).onclick = approve; const rj = $('#ew-rej', B); if (rj) rj.onclick = rejectProposal; }
@@ -756,18 +757,19 @@ async function renderEstimation(B, r, blds) {
     return kept;
   }
   // ---------- RAFCO AI: read the order + files, propose the estimate for every building ----------
-  async function askClaudeEstimate(fix, steps) {
+  async function askClaudeEstimate(fix, steps, host) {
     fix = fix === true;   // a correction of what was understood: the same reading, with what was read before and the user's words over it
-    if (typeof psOver === 'function' && PS.rfq === r.id && psOver()) return toast(psOverText(), true);
-    if (fix && dirty && !(await save(true))) return;   // a correction keeps what was typed by hand
-    if (dirty && !(await confirmBox('في تعديلات مش محفوظة — RAFCO AI هيكتب فوقها. تكمل؟'))) return;
-    const files = await listFiles(r.pcode).catch(() => []);
+    const F = fix ? '#psf-' : '#ai-', over = () => typeof psOver === 'function' && PS.rfq === r.id && psOver() && (toast(psOverText(), true), true);
+    if (!fix && over()) return;
+    if (!fix && dirty && !(await confirmBox('في تعديلات مش محفوظة — RAFCO AI هيكتب فوقها. تكمل؟'))) return;
+    const files = fix ? [] : await listFiles(r.pcode).catch(() => []);
     const names0 = [...new Set(chB.map(b => b.name).concat(ests.map(e => e.building)))];
-    const m = modal({ title: (fix ? '✏ ' + L('صحّح فهم RAFCO AI', 'Correct what RAFCO AI understood') + ' — ' : '✨ RAFCO AI — ') + (r.pcode || ''), wide: true, body: fix ? `<p>${L('اكتب اللي فهمه غلط أو اللي ناقص، وهو هيعدّل البيانات بس. كلامك بيغلب أي ملف، واللي ما ذكرتوش بيفضل زي ما هو.', 'Write what it got wrong or what is missing, and it changes the data only. Your words win over any file; what you do not mention stays as it is.')}</p>
-        <div class="field"><label>${L('التصحيح', 'Correction')}</label><textarea id="ai-h" rows="5" placeholder="${L('مثلاً: الصالة 36 × 56 والارتفاع 7 م، والحوائط روك وول 100 مم', 'e.g. each hall is 36 × 56, eave 7 m, walls 100 mm rockwool')}"></textarea></div>
-        <div style="display:none"><input type="radio" name="ai-m" value="data" checked><input type="checkbox" id="ai-all" checked><input id="ai-b" value="${esc(names0.join(', '))}"></div>
-        <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple></div>
-        <label class="chk"><input type="checkbox" id="ai-re"> ${L('اقرا كل ملفات العميل من الأول كمان (أغلى بكتير، لو التصحيح محتاج يرجع للرسومات)', 'Also read all the client files again (costs much more; only when the correction needs the drawings)')}</label><div id="ai-st" style="margin-top:10px"></div>` : `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
+    if (fix) host.innerHTML = `<label for="psf-h">✏ ${L('أو اكتب التعديل بالكلام، وRAFCO AI يعدّله في كل المباني', 'Or write the change in words, and RAFCO AI makes it in all the buildings')}</label>
+        <textarea id="psf-h" rows="2" placeholder="${L('مثلاً: الصالة 36 × 56 والارتفاع 7 م، والحوائط روك وول 100 مم', 'e.g. each hall is 36 × 56, eave 7 m, walls 100 mm rockwool')}"></textarea>
+        <div class="ps-wr"><button type="button" class="btn sm" id="psf-go">${L('عدّل', 'Change it')}</button>
+        <details><summary>${L('محتاج يرجع لملفات؟', 'Does it need files?')}</summary><div class="field"><label>${L('ملفات جديدة من الجهاز', 'New files from this device')}</label><input type="file" id="psf-f" multiple></div>
+        <label class="chk"><input type="checkbox" id="psf-re"> ${L('اقرا كل ملفات العميل من الأول كمان (أغلى بكتير)', 'Also read all the client files again (costs much more)')}</label></details></div><div id="psf-st"></div>`;
+    const m = fix ? { el: host, close() { if (fixForm === host) fixForm = null; PS.draw?.(true); } } : modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), wide: true, body: `<p>RAFCO AI هيقرأ الـ Project Charter و${files.filter(f => f.folder === 'rfq').length} ملف من ملفات الطلب، ويعمل المباني ويملا بياناتها ومواصفاتها للكوتيشن. انت بتراجع وتوافق أو تعدل.</p>
         <div class="ai-modes">
           <label class="chk"><input type="radio" name="ai-m" value="quick" checked> <b>⚡ تسعير سريع</b> — يقدّر الأوزان والكميات من الرسومات ويملا الشيت</label>
           <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني الأول، تراجعها وتصححها، والتصميم بيبدأ لما انت تضغط عليه بس</label>
@@ -779,15 +781,16 @@ async function renderEstimation(B, r, blds) {
         <div class="field"><label>ملفات إضافية من الجهاز (اختياري)</label><input type="file" id="ai-f" multiple></div>
         <div class="muted" style="font-size:12px">أي نوع ملف: أوتوكاد، PDF، صور، إكسل، وورد، إيميلات، رسايل صوت، ZIP.</div>
         <div class="muted" style="font-size:12px">كل مبنى بيتسعّر لوحده في الخلفية — تقدر تقفل الشاشة دي وتكمل شغلك، والنتيجة بتتملي لوحدها أول ما تخلص.</div><div id="ai-st" style="margin-top:10px"></div>`,
-      foot: `<button class="btn green" id="ai-go">${fix ? L('عدّل الفهم', 'Correct it') : 'ابدأ'}</button>` });
-    $('#ai-go', m.el).onclick = async () => {
-      if (fix && !$('#ai-h', m.el).value.trim()) return toast(L('اكتب التصحيح الأول', 'Write the correction first'), true);
-      const st = $('#ai-st', m.el), mode = ($('[name="ai-m"]:checked', m.el) || {}).value || 'quick'; $('#ai-go', m.el).disabled = true;
+      foot: `<button class="btn green" id="ai-go">ابدأ</button>` });
+    $(F + 'go', m.el).onclick = async () => {
+      if (fix && !$(F + 'h', m.el).value.trim()) return toast(L('اكتب التعديل الأول', 'Write the change first'), true);
+      if (fix && (over() || (dirty && !(await save(true))))) return;   // a correction keeps what was typed by hand
+      const st = $(F + 'st', m.el), mode = ($('[name="ai-m"]:checked', m.el) || {}).value || (fix ? 'data' : 'quick'); $(F + 'go', m.el).disabled = true;
       try {
-        const light = fix && !$('#ai-re', m.el).checked, no3d = fix || !$('#ai-3d', m.el)?.checked;   // light: the correction in words only, without the client files
-        const extra = [...$('#ai-f', m.el).files], had = new Set(light && extra.length ? (await listFiles(r.pcode)).map(f => f.path || f.id || f.name) : []); if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
-        let names = $('#ai-b', m.el).value.split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
-        const all = $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $('#ai-h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)).map(aiMarkRow) })),
+        const light = fix && !$(F + 're', m.el).checked, no3d = fix || !$('#ai-3d', m.el)?.checked;   // light: the correction in words only, without the client files
+        const extra = [...$(F + 'f', m.el).files], had = new Set(light && extra.length ? (await listFiles(r.pcode)).map(f => f.path || f.id || f.name) : []); if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
+        let names = (fix ? aiKnown().join(',') : $('#ai-b', m.el).value).split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
+        const all = fix || $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $(F + 'h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)).map(aiMarkRow) })),
           hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A value the user gave has "trust":"sure" and "from":"المستخدم". ${light ? AI_LIGHT_RULE : 'Answer with all the buildings again.'}\n${light ? `EARLIER QUESTIONS: ${JSON.stringify([...new Set(ests.flatMap(e => e.proposal?.questions || []))])}\n` : ''}PREVIOUS READING: ${JSON.stringify(before)}` : note, aiMarksHint(ests), all && !light ? aiFindRule(known) : '', AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
         // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
         st.innerHTML = ''; const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${r.pcode || ''}`, st);
@@ -796,13 +799,13 @@ async function renderEstimation(B, r, blds) {
         else try { got = await rfAiItems(rfAiFiles((await listFiles(r.pcode).catch(() => [])).filter(f => !light || !had.has(f.path || f.id || f.name))), rd.files); pk = await aiPack(got.items, { onProgress: rd.read }); body = await aiBody(pk); } finally { rd.done(); }
         const fl = { read: pk.read, skipped: pk.skipped.concat(got.failed) };
         const jobs = []; jobs.files = fl;
-        st.innerHTML = '<div class="loading">جاري التسعير… بيبدأ المباني</div>';
+        st.innerHTML = `<div class="loading">${fix ? L('RAFCO AI بيعدّل…', 'RAFCO AI is changing it…') : 'جاري التسعير… بيبدأ المباني'}</div>`;
         const start = async (nm, md, h) => {
           const { data, error } = await S.sb.functions.invoke('ai-estimate', { body: { rfq_id: r.id, buildings: nm ? [nm] : [], deep: !nm && !light, ...(fix ? { fix: true } : {}), hint: h, schema, mode: md, async: true, files: body, files_note: fl } });
           if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (e) {} throw new Error(msg); }
           if (data?.error) throw new Error(data.error);
           aiNote(data.job_id, { fix, no3d });
-          jobs.push({ id: data.job_id, name: nm || L('كل المباني', 'All buildings') });
+          jobs.push({ id: data.job_id, name: nm || (fix ? L('التعديل', 'The change') : L('كل المباني', 'All buildings')) }); jobs.fix = fix;
         };
         if (!all) for (const nm of names) await start(nm, mode === 'frame' ? 'data' : mode, hint);
         else {   // one reading finds the buildings; the quick price then goes building by building on what was found
@@ -810,7 +813,7 @@ async function renderEstimation(B, r, blds) {
           if (mode === 'quick') jobs.next = async P => { for (const b of P.buildings) if (!b.same_as && ests.find(e => e.building === b.name)?.status !== 'approved') await start(b.name, 'quick', `${note}\n\nPRICE ONLY "${b.name}". Its data was already read from the files; keep these values: ${JSON.stringify(b.inputs || {})}. Write the notes and questions in Arabic.`); };
         }
         aiWatch(jobs, mode, st, m);
-      } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $('#ai-go', m.el).disabled = false; }
+      } catch (e) { st.innerHTML = `<div class="msg err">${esc(e.message || e)}</div>`; $(F + 'go', m.el).disabled = false; }
     };
   }
   // follow the background jobs, then fill the sheet (also when the dialog was closed)
@@ -820,7 +823,7 @@ async function renderEstimation(B, r, blds) {
       tries++;
       const rows = await fetchAll(() => S.sb.from('ai_jobs').select('*').in('id', ids)).catch(() => []);
       const done = rows.filter(x => x.status !== 'running');
-      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>${aiFilesHtml(jobs.files)}`;
+      if (st && document.body.contains(st)) st.innerHTML = `<div class="ai-prog">${jobs.map(j => { const x = rows.find(y => y.id === j.id); return `<div>${x?.status === 'done' ? '✅' : x?.status === 'error' ? '❌' : '⏳'} <b class="ltr">${esc(j.name)}</b> ${x?.status === 'error' ? `<span class="neg">${esc(x.error || '')}</span>` : x?.status === 'done' ? L('خلص', 'done') : jobs.fix ? L('جاري…', 'working…') : L('جاري التسعير…', 'pricing…')}</div>`; }).join('')}</div>${aiFilesHtml(jobs.files)}`;
       if (done.length < ids.length && tries < 200) return setTimeout(tick, 5000);
       const ok = rows.filter(x => x.status === 'done' && x.result?.proposal && !x.applied);
       if (jobs.next && ok.length) {
@@ -830,7 +833,7 @@ async function renderEstimation(B, r, blds) {
       }
       if (!ok.length) {   // 2.35 (N80): never silent — say why nothing was filled
         const errs = rows.filter(x => x.status === 'error').map(x => x.error || x.result?.error || '').filter(Boolean), why = errs.length ? errs.join(' — ') : (done.length < ids.length ? L('RAFCO AI لسه ما خلصش بعد 15 دقيقة', 'RAFCO AI has not finished after 15 minutes') : L('RAFCO AI ما رجّعش بيانات للمباني', 'RAFCO AI returned no building data'));
-        if (st && document.body.contains(st)) st.innerHTML = `<div class="msg err">⚠ ${esc(why)}</div>`; else modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), body: `<div class="msg err">⚠ ${esc(why)}</div><p class="muted">${L('جرّب تاني، أو شيل ملفات رافكو من فولدر الطلب وسيب ملفات العميل بس.', 'Try again, or remove RAFCO files from the RFQ folder and keep only the client files.')}</p>` });
+        if (st && document.body.contains(st)) { st.innerHTML = `<div class="msg err">⚠ ${esc(why)}</div>`; const again = m && $('#psf-go', m.el); if (again) again.disabled = false; } else modal({ title: '✨ RAFCO AI — ' + (r.pcode || ''), body: `<div class="msg err">⚠ ${esc(why)}</div><p class="muted">${L('جرّب تاني، أو شيل ملفات رافكو من فولدر الطلب وسيب ملفات العميل بس.', 'Try again, or remove RAFCO files from the RFQ folder and keep only the client files.')}</p>` });
         return; }
       const bad = rows.filter(x => x.status === 'error'); if (bad.length) toast(`⚠ ${L('ما كملش', 'Did not finish')}: ${bad.map(x => `${x.building || ''} ${x.error || ''}`.trim()).join(' — ')}`, true);
       await aiApplyJobs(ok, mode, jobs.found);
@@ -865,10 +868,10 @@ async function renderEstimation(B, r, blds) {
       ${kept?.length ? `<div class="msg wait">${L('معتمد قبل كده وما اتغيّرش', 'Already approved, not changed')}: <b class="ltr">${esc(kept.join(', '))}</b></div>` : ''}
       ${P.found && !P.fix && extra.length ? `<div class="msg wait">${L('موجود في الاستيميشن ومش في القراية دي، راجعه', 'In the estimation but not in this reading, check it')}: <b class="ltr">${esc(extra.join(', '))}</b></div>` : ''}
       ${P.buildings.map(b => { const i = aiInfo(b, true); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
-      <div class="msg">📐 ${L('مفيش تصميم اتطلب. راجع المعلومات وصححها، ولما تبقى مظبوطة ابدأ التصميم بنفسك من كل مبنى بزرار "صمّم بـ RAFCO-Frame".', 'No design was requested. Review and correct the data first; when it is right, start the design yourself in each building with "Design with RAFCO-Frame".')}</div>
+      <div class="msg">📐 ${L('مفيش تصميم اتطلب. راجع المعلومات وعدّلها في خطوة "راجع الفهم"، ولما تبقى مظبوطة ابدأ التصميم بنفسك من كل مبنى بزرار "صمّم بـ RAFCO-Frame".', 'No design was requested. Review and correct the data first; when it is right, start the design yourself in each building with "Design with RAFCO-Frame".')}</div>
       ${P.questions.length ? `<div class="msg wait"><b>${L('أسئلة للعميل قبل الاعتماد:', 'Questions for the client before approval:')}</b><ul>${P.questions.map(q => `<li><bdi>${esc(q)}</bdi></li>`).join('')}</ul></div>` : ''}`,
-      foot: `<button class="btn ghost" id="aif-fix">✏ ${L('صحّح فهمه', 'Correct it')}</button><button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
-    $('#aif-ok', md.el).onclick = () => md.close(); $('#aif-fix', md.el).onclick = () => { md.close(); askClaudeEstimate(true); };
+      foot: `<button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
+    $('#aif-ok', md.el).onclick = () => md.close();
   }
   // results that finished while the app was closed
   async function aiPendingBanner() {
@@ -888,6 +891,42 @@ async function renderEstimation(B, r, blds) {
       if (CLAD.includes(a1)) cur.inputs._man = { ...man(), [a1]: true };
       if (CLAD_DEP.includes(a1) && cur.inputs._clad) cladApply();
       return eng.results(); } finally { cur = c0; if (c0 !== e) eng = g0; }
+  }
+  // what one cell of the sheet takes: a number, a choice or a text. null: not typed here (C1-C6 come from Sales)
+  let schemaOf = null;
+  function cellField(key) {
+    const a1 = String(key || '').replace('SUMMARY!', ''); if (!a1 || /^C[1-6]$/.test(a1)) return null;
+    schemaOf = schemaOf || estSchema(eng || Est.create(defaults)); const f = schemaOf.find(c => c.cell === 'SUMMARY!' + a1); if (!f) return null;
+    const dv = EST_TEMPLATE.dv.SUMMARY[a1], l = f.kind === 's' && dv ? (eng || Est.create(defaults)).list(dv.sheet, dv.range) : []; return { kind: f.kind, options: f.kind === 's' ? l : null };
+  }
+  // sets: [{ id, cell, i, value, ok }]: i = the line of the reading, ok = only "this is right". same: also in the buildings that hold the same value
+  async function setValues(sets, same) {
+    if (dirty && !(await save(true))) return false;
+    const by = new Map(), put = (e, x) => by.set(e, (by.get(e) || []).concat(x)), key = c => c ? 'SUMMARY!' + String(c).replace('SUMMARY!', '') : '';
+    for (const q of sets) {
+      const e = ests.find(x => x.id === q.id); if (!e || e.status === 'approved') continue;
+      const row = q.i != null ? e.proposal?.info?.[q.i] : (e.proposal?.info || []).find(x => x.cell === key(q.cell)), cell = row?.cell || key(q.cell), f = cellField(cell); let v = String(q.value ?? '').trim();
+      if (!q.ok && f?.kind === 'n' && v !== '') { const d = v.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/[,٬]/g, '').match(/-?\d+(\.\d+)?/g) || [];
+        if (d.length !== 1) { toast(`${row?.item || ''} ${e.building}: ${L('اكتب رقم واحد بس', 'write one number only')}`, true); return false; } v = Number(d[0]); }
+      const x = { ok: q.ok, v: v === '' ? null : v, f, cell, item: row }; put(e, x);
+      if (same && row) for (const t of ests) if (t !== e && t.status !== 'approved' && (t.proposal?.info || []).some(y => aiSameItem(y, row) && y.value === row.value && (!cell || String(t.inputs?.[cell] ?? '') === String(e.inputs?.[cell] ?? '')))) put(t, x);
+    }
+    for (const [e, list] of by) {
+      if (!(await editGuard('estimations', e.id, e.updated_at))) return false;
+      const was = { inputs: e.inputs, proposal: e.proposal }, P = e.proposal ? JSON.parse(JSON.stringify(e.proposal)) : null, up = { updated_at: new Date().toISOString() };
+      for (const x of list) {
+        const y = (P?.info || []).find(z => x.item ? aiSameItem(z, x.item) : z.cell === x.cell), now = x.cell ? e.inputs?.[x.cell] ?? null : undefined;
+        if (y) { const old = { trust: y.trust, value: y.value, cell: was.proposal.inputs?.[x.cell] }; if (aiChanged(y, e)) y.value = String(now ?? '');
+          y.set = { by: myName(), at: up.updated_at, was: y.set?.was || old, ...(x.cell ? { cell: x.ok || !x.f ? now : x.v } : {}) }; y.trust = x.ok || x.v !== null ? 'sure' : 'missing'; if (!x.ok) y.value = String(x.v ?? ''); }
+        if (!x.ok && x.f) { up.results = putCell(e, x.cell, x.v); up.inputs = e.inputs; }
+        if (!x.ok && P) delete P.agreed;   // the review and the design ask again
+      }
+      if (P) up.proposal = P;
+      const { error } = await S.sb.from('estimations').update(up).eq('id', e.id);
+      if (error) { Object.assign(e, was); if (e === cur) eng = Est.create({ ...defaults, ...(e.inputs || {}) }); fail(error); return false; }
+      Object.assign(e, up); if (up.inputs) estDrop(e.id);
+    }
+    dirty = false; draw(); toast(L('اتحفظ', 'Saved')); return true;
   }
   function markInfo(i) {
     const e0 = cur, x = cur.proposal.info[i], a1 = x.cell.replace('SUMMARY!', ''), f = x.cell && !/^C[1-6]$/.test(a1) ? estSchema(eng).find(c => c.cell === x.cell) : null;   // C1-C6 come from Sales

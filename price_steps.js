@@ -5,7 +5,7 @@
 const PS_PRICE = { 'claude-opus-5-6': [4, 20, 0.2, 5], 'claude-sonnet-5-6': [2, 10, 0.1, 2.5], 'claude-sonnet-5-5': [2, 10, 0.1, 2.5], 'claude-haiku-5-5': [0.1, 0.5, 0.01, 0.125] };   // USD per million: input, output, cache read, cache write
 const psCost = (m, u) => { const p = PS_PRICE[m]; return p && u ? (nz(u.input_tokens) * p[0] + nz(u.output_tokens) * p[1] + nz(u.cache_read_input_tokens) * p[2] + nz(u.cache_creation_input_tokens) * p[3]) / 1e6 : 0; };
 const psUsd = v => '$' + (v > 0 && v < 0.01 ? '0.01' : nz(v).toFixed(2));
-const PS = { rfq: null, spent: 0, cap: null, pick: null, draw: null };
+const PS = { rfq: null, spent: 0, cap: null, pick: null, draw: null, edit: {}, b: null };   // edit: typed in the steps and not saved yet
 
 // what RAFCO AI cost on this order. A person reads only their own answers; the server writes the total of the order in each answer
 async function psLoadCost(rfq) {
@@ -76,17 +76,18 @@ function psBasis(c) {
 // c: { r, ests, cur, ed, ask, fix, open, show, approve, redraw, dirty }
 function psDraw(B, c) {
   $('#ps', B)?.remove(); const host = document.createElement('div'); host.id = 'ps'; B.prepend(host);
-  const paint = () => {
+  const paint = force => {
     if (!document.body.contains(host)) return;
+    if (force !== true && host.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;   // never under the person's hands
     const rows = c.ests().map(e => psBuilding(e)), { st, now } = psStates(rows), pick = PS.pick && PS.pick.rfq === c.r.id ? PS.pick.k : now, cur = c.cur(), mine = rows.find(x => x.e === cur);
     const ico = { ok: '✔', warn: '!', run: '⏳' };
-    const first = rows.find(x => x[pick].s !== 'ok') || mine || rows[0], on = first?.e.building, many = rows.length > 1, at = many && on ? ` <b class="ltr">${esc(on)}</b>` : '';
+    const first = (pick === 'review' && rows.find(x => x.e.id === PS.b)) || rows.find(x => x[pick].s !== 'ok') || mine || rows[0], on = first?.e.building, many = rows.length > 1, at = many && on ? ` <b class="ltr">${esc(on)}</b>` : '';
     const btn = (id, t, cls = '') => `<button class="btn ${cls}" data-ps="${id}">${t}</button>`, total = rows.reduce((a, x) => a + nz(x.e.results?.total), 0);
     const T = {
       read: () => [rows.length && st.read === 'ok' ? L('الملفات اتقرت والمباني جاهزة.', 'The files are read and the buildings are ready.') : L('RAFCO AI يقرا ملفات العميل مرة واحدة ويطلّع المباني ومقاساتها.', 'RAFCO AI reads the client files once and finds the buildings and their sizes.'),
         btn('ask', `✨ ${st.read === 'ok' ? L('اقراها من الأول', 'Read them again') : L('اقرا ملفات العميل', 'Read the client files')}`, st.read === 'ok' ? 'ghost' : 'green') + btn('hand', L('هكتب البيانات بإيدي', 'I type the data myself'), 'ghost')],
       review: () => [!first ? L('اقرا الملفات الأول.', 'Read the files first.') : st.review === 'ok' ? L('كل المباني متراجعة.', 'All the buildings are reviewed.') : first.open.length ? L(`معلومات محتاجة عينك (${first.open.length}) في`, `${first.open.length} values need your eye in`) + ` <b class="ltr">${esc(on)}</b>: <bdi>${esc(first.open.slice(0, 4).map(i => i.item).join('، '))}${first.open.length > 4 ? '…' : ''}</bdi>` : L('راجع المقاسات ووافق عليها.', 'Check the sizes and agree to them.'),
-        first ? (first.review.s === 'todo' && first.dims ? btn('agree', `✔ ${L('المعلومات مظبوطة', 'The data is right')}${at}`, 'green') : '') + btn('info', `📋 ${L('راجع القيم', 'See the values')}`, 'ghost') + (first.e.proposal?.info?.length ? btn('fix', `✏ ${L('صحّح بالكلام', 'Correct in words')}`, 'ghost') : '') : ''],
+        first ? (first.review.s === 'todo' && first.dims ? btn('agree', `✔ ${L('المعلومات مظبوطة', 'The data is right')}${at}`, 'green') : '') : ''],
       design: () => [!first ? L('اقرا الملفات الأول.', 'Read the files first.') : st.design === 'ok' ? L('أوزان كل المباني موجودة في التسعير.', 'The weights of all the buildings are in the price.') : first.design.s === 'run' ? L('RAFCO-Frame بيصمّم على جهاز المكتب. تقدر تقفل الشاشة وترجع.', 'RAFCO-Frame is designing on the office PC. You may close this screen and come back.')
         : first.design.apply ? L('التصميم خلص. راجعه تحت وحط أوزانه في التسعير.', 'The design is done. Check it below and put its weights in the price.') : first.design.s === 'warn' ? esc(first.design.t) + '. ' + L('صمّم المبنى تاني.', 'Design the building again.') : L('RAFCO-Frame يصمّم المبنى ويطلّع الأوزان والرسومات. من غير AI.', 'RAFCO-Frame designs the building and gives the weights and drawings. No AI.'),
         first ? (first.design.apply ? btn('apply', `💰 ${L('حط الأوزان في التسعير', 'Put the weights in the price')}${at}`, 'green') : '') + (first.design.apply || first.design.s === 'run' ? '' : btn('design', `📐 ${L('صمّم', 'Design')}${at}`, st.design === 'ok' ? 'ghost' : 'green')) + btn('see', L('افتح التصميم', 'Open the design'), 'ghost') + (st.design === 'ok' ? '' : btn('weights', L('هكتب الأوزان بإيدي', 'I type the weights myself'), 'ghost')) : ''],
@@ -98,21 +99,52 @@ function psDraw(B, c) {
     const [say, acts] = T[pick]();
     host.innerHTML = `<div class="ps-bar">${PS_STEPS.map(([k, t], i) => `<button type="button" class="ps-st ${st[k]} ${k === pick ? 'on' : ''}" data-pk="${k}" ${k === now ? 'aria-current="step"' : ''}><i>${ico[st[k]] || i + 1}</i><span>${t}</span></button>`).join('')}</div>
       <div class="ps-now"><div class="ps-say">${say}</div>${c.ed || rows.length ? `<div class="ps-act">${c.ed ? acts : btn('basis', `🔎 ${L('اتسعّر على أساس إيه؟', 'What is the price based on?')}`, 'ghost')}</div>` : ''}</div>
+      <div id="ps-edit"></div>
       ${many ? `<div class="tbl-wrap"><table class="ps-tb"><thead><tr><th>${L('المبنى', 'Building')}</th>${PS_STEPS.map(([, t]) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows.map((x, i) => `<tr data-pb="${i}" class="${x.e === cur ? 'on' : ''}"><td><b class="ltr">${esc(x.e.building)}</b></td>${PS_STEPS.map(([k]) => `<td><span class="ps-t ${x[k].s}">${esc(x[k].t)}</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
       <div class="ps-cost ${psOver() ? 'over' : ''}">✨ ${L('تكلفة RAFCO AI على الأوردر ده', 'RAFCO AI cost on this order')}: <b class="ltr">${psUsd(PS.rfq === c.r.id ? PS.spent : 0)}</b>${PS.cap != null ? ` ${L('من', 'of')} <b class="ltr">${psUsd(PS.cap)}</b>` : ''}${S.profile.role === 'admin' ? ` <span class="link" data-ps="cap">${PS.cap != null ? L('غيّر الحد', 'Change the limit') : L('حط حد أقصى', 'Set a limit')}</span>` : ''}${psOver() ? `<div>${psOverText()}</div>` : ''}</div>`;
-    $$('[data-pk]', host).forEach(b => b.onclick = () => { PS.pick = { rfq: c.r.id, k: b.dataset.pk }; paint(); });
-    $$('[data-pb]', host).forEach(b => b.onclick = async () => { const e = rows[Number(b.dataset.pb)].e; if (e !== c.cur()) await c.open(e); });
+    $$('[data-pk]', host).forEach(b => b.onclick = () => { PS.pick = { rfq: c.r.id, k: b.dataset.pk }; paint(true); });
+    $$('[data-pb]', host).forEach(b => b.onclick = async () => { const e = rows[Number(b.dataset.pb)].e; PS.b = e.id; if (e !== c.cur()) await c.open(e); else paint(true); });
+    const box = $('#ps-edit', host), can = c.ed && rows.some(x => x.e.status !== 'approved');
+    if (can && (pick === 'read' || pick === 'review')) { box.innerHTML = pick === 'read' ? readHtml(rows) : reviewHtml(rows, first); wire(box); box.append(c.form()); }
     $$('[data-ps]', host).forEach(b => b.onclick = () => act(b.dataset.ps, first?.e, b).catch(fail));
   };
+  // ---------- changing the data inside the first two steps ----------
+  const val = (k, v) => k in PS.edit ? PS.edit[k].value : v ?? '', num = v => typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : v;
+  const input = (k, a, v, name, off) => { const f = a ? c.field(a) : { kind: 't' }, x = String(num(val(k, v))), at = `data-pv="${esc(k)}" aria-label="${esc(name)}" ${off || !f ? 'disabled' : ''} class="${k in PS.edit ? 'ed' : ''}"`;
+    return f?.options ? `<select ${at}><option value=""></option>${f.options.concat(x && !f.options.includes(x) ? [x] : []).map(o => `<option ${o === x ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>` : `<input ${at} dir="auto" ${f?.kind === 'n' ? 'inputmode="decimal"' : ''} value="${esc(x)}">`; };
+  const bar = same => `<div class="ps-keep" ${Object.keys(PS.edit).length ? '' : 'hidden'}><button type="button" class="btn green sm" data-ps="keep">💾 ${L('احفظ التعديل', 'Save the changes')}</button><button type="button" class="btn ghost sm" data-ps="drop">${L('الغي', 'Cancel')}</button>${same ? `<label class="chk"><input type="checkbox" id="ps-same" checked> ${L('ونفس التعديل في المباني اللي زيه', 'and the same in the buildings like it')}</label>` : ''}</div>`;
+  const COLS = [['B8', L('العرض (م)', 'Width (m)')], ['B9', L('الطول (م)', 'Length (m)')], ['B10', L('الارتفاع (م)', 'Eave (m)')], ['B12', L('الباكيات', 'Bays')], ['B16', L('تغطية السقف', 'Roof')], ['B17', L('تغطية الحوائط', 'Walls')]];
+  const readHtml = rows => `<div class="tbl-wrap"><table class="ps-tb ps-ed"><thead><tr><th>${L('المبنى', 'Building')}</th>${COLS.map(x => `<th>${x[1]}</th>`).join('')}</tr></thead><tbody>${rows.map(({ e }) => `<tr><td><b class="ltr">${esc(e.building)}</b></td>${COLS.map(([a, t]) => `<td data-t="${esc(t)}">${input(`${e.id}|${a}`, a, e.inputs?.['SUMMARY!' + a], `${t} ${e.building}`, e.status === 'approved')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${bar(false)}`;
+  const reviewHtml = (rows, x) => {
+    const e = x.e, info = e.proposal?.info || []; if (!info.length) return readHtml(rows.filter(y => y === x));
+    return `${rows.length > 1 ? `<div class="ps-pick">${rows.map(y => `<button type="button" class="btn sm ${y === x ? '' : 'ghost'}" data-pe="${esc(y.e.id)}">${esc(y.e.building)}${y.review.s === 'ok' ? ' ✔' : ''}</button>`).join('')}</div>` : ''}
+      <div class="tbl-wrap"><table class="ps-tb ps-ed"><thead><tr><th>${L('المعلومة', 'Item')}</th><th>${L('القيمة', 'Value')}</th><th>${L('الثقة', 'Trust')}</th><th>${L('جت منين', 'Where from')}</th></tr></thead><tbody>${info.map((y, i) => { const f = y.cell ? c.field(y.cell) : null, ch = aiChanged(y, e), ok = ch || y.trust === 'sure', t = AI_TRUST[y.trust] || AI_TRUST.check, k = `${e.id}#${i}`;
+        return `<tr><td>${esc(y.item)}</td><td data-t="${L('القيمة', 'Value')}">${input(k, y.cell, f ? e.inputs?.[y.cell] : y.value, y.item, e.status === 'approved')}${f && y.value && (e.inputs?.[y.cell] ?? '') === '' ? `<div class="muted"><bdi>${esc(y.value)}</bdi></div>` : ''}</td><td><span class="pill ${ch ? 'gray' : t[1]}">${ch ? L('اتعدّلت باليد', 'changed by hand') : `${t[0]} ${t[2]()}`}</span>${ok || e.status === 'approved' || (!y.value && y.trust === 'missing') ? '' : ` <button type="button" class="btn ghost sm" data-pk-ok="${i}">✔ ${L('صح', 'Right')}</button>`}</td><td class="muted"><bdi>${esc(y.set ? `👤 ${y.set.by || ''}` : y.from || '')}</bdi></td></tr>`; }).join('')}</tbody></table></div>${bar(rows.length > 1)}`;
+  };
+  const wire = box => {
+    $$('[data-pv]', box).forEach(i => i.oninput = () => { const k = i.dataset.pv, [id, rest] = k.split(/[|#]/); PS.edit[k] = { id, value: i.value, ...(k.includes('|') ? { cell: rest } : { i: Number(rest) }) }; i.classList.add('ed'); $$('.ps-keep', box).forEach(x => x.hidden = false); });
+    $$('[data-pe]', box).forEach(b => b.onclick = async () => { PS.pick = { rfq: c.r.id, k: 'review' }; PS.b = c.ests().find(e => String(e.id) === b.dataset.pe)?.id; paint(true); });
+    $$('[data-pk-ok]', box).forEach(b => b.onclick = () => { const id = $('[data-pv]', b.closest('tr')).dataset.pv.split('#')[0]; stay(id); keep([{ id, i: Number(b.dataset.pkOk), ok: true }]).catch(fail); });
+  };
+  // after saving, the same step and building stay in front of the person
+  const stay = id => { const on = $('.ps-st.on', host)?.dataset.pk; if (on) PS.pick = { rfq: c.r.id, k: on }; if (on === 'review') PS.b = c.ests().find(e => String(e.id) === String(id))?.id ?? PS.b; };
+  let busy = false;
+  async function keep(more = []) {
+    if (busy) return false; const list = Object.values(PS.edit).concat(more).map(x => ({ ...x, id: c.ests().find(e => String(e.id) === String(x.id))?.id })), same = !more.length && !!$('#ps-same', host)?.checked; if (!list.length) return true;
+    stay(list[0].id); busy = true; const was = PS.edit; PS.edit = {};
+    try { const ok = await c.save(list, same); if (!ok) { PS.edit = was; PS.draw?.(true); } return ok; } catch (e) { PS.edit = was; throw e; } finally { busy = false; }
+  }
   const goTo = s => { const x = $(s, B); if (!x) return null; if (x.tagName === 'DETAILS') x.open = true; x.scrollIntoView({ behavior: 'smooth', block: 'start' }); return x; };
   // the design box looks for the engine first: wait for its button
   const wait = async (s, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { const x = $(s, B); if (x) return x; if ($('#rf-retry', B)) return null; await new Promise(r => setTimeout(r, 200)); } return null; };
   async function act(k, e, b) {
-    if (e && e !== c.cur() && !['ask', 'fix', 'approve', 'quotes', 'cap', 'basis'].includes(k)) { if (!(await c.open(e))) return; }
-    PS.pick = null;
-    if (k === 'ask' || k === 'fix') { if (psOver()) return toast(psOverText(), true); return k === 'fix' ? c.fix() : c.ask(); }
+    if (e && e !== c.cur() && !['ask', 'approve', 'quotes', 'cap', 'basis', 'keep', 'drop'].includes(k)) { if (!(await c.open(e))) return; }
+    if (k === 'keep') return keep();
+    if (k === 'drop') { PS.edit = {}; return paint(true); }
+    if (Object.keys(PS.edit).length && !(await keep())) return;   // nothing typed is lost by going on
+    PS.pick = null; if (k === 'agree') PS.b = null;
+    if (k === 'ask') return psOver() ? toast(psOverText(), true) : c.ask();
     if (k === 'hand') { if (!c.ests().length) return c.add(); c.show('bld'); return goTo('.panels'); }
-    if (k === 'info') { c.show('bld'); return goTo('#ew-info') || goTo('.panels'); }
     if (k === 'weights') { c.show('bld'); return goTo('.erows') || goTo('.panels'); }
     if (k === 'agree') return c.agree();
     if (k === 'see') { c.show('bld'); return goTo('.bld-rf'); }
@@ -132,7 +164,7 @@ function psDraw(B, c) {
     }
   }
   PS.draw = paint; paint();
-  if (PS.rfq !== c.r.id || PS.stale) { PS.stale = false; if (PS.rfq !== c.r.id) { PS.rfq = c.r.id; PS.spent = 0; PS.pick = null; } psLoadCost(c.r.id).then(paint).catch(e => console.warn(e)); }
+  if (PS.rfq !== c.r.id || PS.stale) { PS.stale = false; if (PS.rfq !== c.r.id) { PS.rfq = c.r.id; PS.spent = 0; PS.pick = null; PS.edit = {}; PS.b = null; paint(true); } psLoadCost(c.r.id).then(paint).catch(e => console.warn(e)); }
   if (!B._psOn) { B._psOn = true; B.addEventListener('change', () => setTimeout(() => PS.draw?.(), 50)); }
 }
 // a design that ends, or weights that are applied, move the steps on

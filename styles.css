@@ -1045,3 +1045,7 @@ button.pill.ai-set { border: 0; font: inherit; font-size: 12px; font-weight: 600
 .ps-cost { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-size: 12.5px; color: var(--muted); } .ps-cost.over { color: var(--red); }
 @media (max-width: 700px) { .ps-st { flex-direction: column; gap: 3px; padding: 6px 2px; font-size: 11px; } .ps-act .btn { flex: 1 1 auto; min-height: 38px; } }
 .ps-b h3 { margin: 10px 0; } .ps-b h4 { margin: 16px 0 6px; color: var(--navy); } .ps-f { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 8px; } .ps-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.ps-ed input, .ps-ed select { width: 100%; min-width: 74px; min-height: 34px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; } .ps-ed .ed { border-color: var(--amber); background: var(--ret); } .ps-ed tbody tr { cursor: default; } .ps-ed select { min-width: 150px; }
+.ps-keep { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; } .ps-keep[hidden] { display: none; }
+.ps-words { margin: 10px 0 12px; } .ps-words > label { display: block; font-weight: 600; margin-bottom: 4px; } .ps-words textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } .ps-wr { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; margin-top: 6px; } .ps-wr summary { cursor: pointer; color: var(--navy2); padding: 6px 0; }
+#ps .ps-pick { margin-bottom: 8px; }
