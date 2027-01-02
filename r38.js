@@ -37,6 +37,14 @@ async function rf102Defaults() {
 
 // ---------- 2. result: the nesting card(s) ----------
 Object.assign(RF_KIND, { nesting: L('خطة النستنج والقص (من التصميم)', 'Nesting / cutting plan (design)') });
+// pieces as long as the sheet itself, left out by less than half a millimetre of rounding (RAFCO-Frame 1.0.11.25: 6000.01 mm on 6000): not a fault of the design, but the steel to buy lacks them
+function rf102Round(N) {
+  const U = N.unplaced || [], m = 2 * nz(N.margin), S = (N.stock || []).map(x => { const a = String(x).match(/^(?:([\d.]+):)?([\d.]+)x([\d.]+)$/i); return a && { t: a[1] ? +a[1] : null, w: +a[2] - m, l: +a[3] - m }; }).filter(Boolean);
+  const fit = u => S.some(s => (s.t == null || s.t === nz(u.t)) && ((u.h <= s.l + 0.5 && u.w <= s.w + 0.5) || (u.h <= s.w + 0.5 && u.w <= s.l + 0.5)));
+  if (!U.length || !S.length || !U.every(fit)) return '';
+  const kg = U.reduce((a, u) => a + nz(u.t) * nz(u.w) * nz(u.h) * 7.85e-6, 0), by = {}; U.forEach(u => { const k = `${u.t}×${fmt(u.w)}×${fmt(u.h)}`; by[k] = (by[k] || 0) + 1; });
+  return `<div class="msg wait" data-rf102-round>${L(`${U.length} قطعة طولها قد طول اللوح بالظبط، وRAFCO-Frame سابهم برة بسبب فرق تقريب أقل من نص ملي. ده مش عيب في التصميم، بس "الحديد المشترى" فوق ناقصه القطع دي (حوالي ${fmt(kg / 1000, 2)} طن) لحد ما RAFCO-Frame يتصلح.`, `${U.length} pieces are exactly as long as the sheet, and RAFCO-Frame left them out over less than half a millimetre of rounding. The design is not at fault, but "Plate steel to buy" above lacks them (about ${fmt(kg / 1000, 2)} t) until RAFCO-Frame is corrected.`)} <bdi class="ltr">${esc(Object.entries(by).map(([k, n]) => `${n} × (${k})`).join(', '))}</bdi></div>`;
+}
 const rfT = (n, d = 0) => fmt(nz(n) / 1000, d || 2);
 function rf102Card(N, ctx, jobId, bi, title) {
   if (!N || N.on === false) return '';
@@ -55,7 +63,7 @@ function rf102Card(N, ctx, jobId, bi, title) {
     ${b4 ? `<div class="muted">${L('قبل النستنج', 'Before nesting')}: ${rfT(b4.bought_kg)} t ${L('مشترى', 'bought')} · ${L('هالك', 'waste')} ${pct(b4.waste_pct)} · ${fmt(b4.sheets)} ${L('لوح', 'sheets')}</div>` : ''}
     ${rf75T([L('التخانة', 'Thk'), L('الجريد', 'Grade'), L('ألواح', 'Sheets'), L('مشترى t', 'Bought t'), L('قطع t', 'Parts t'), L('هالك', 'Waste'), L('ما دخلتش', 'Unplaced')],
       (N.rows || []).map(r => `<tr><td class="num">${fmt(r.t)} mm</td><td>${esc(r.grade || '')}</td><td class="num">${fmt(r.sheets)}</td><td class="num">${rfT(r.bought_kg)}</td><td class="num">${rfT(r.parts_kg)}</td><td class="num ${nz(r.waste_pct) > 15 ? 'neg' : ''}">${pct(r.waste_pct)}</td><td class="num ${nz(r.unplaced) ? 'neg' : ''}">${fmt(r.unplaced || 0)}</td></tr>`))}
-    ${(N.unplaced || []).length ? `<div class="msg err">⚠ ${L('قطع مش داخلة في أي لوح', 'Pieces that fit no sheet')}: ${esc(N.unplaced.slice(0, 12).map(u => `${u.mark} (${u.t}×${fmt(u.w)}×${fmt(u.h)})`).join('، '))}${N.unplaced.length > 12 ? ' …' : ''}</div>` : ''}
+    ${rf102Round(N)}${(N.unplaced || []).length && !rf102Round(N) ? `<div class="msg err">⚠ ${L('قطع مش داخلة في أي لوح', 'Pieces that fit no sheet')}: ${esc(N.unplaced.slice(0, 12).map(u => `${u.mark} (${u.t}×${fmt(u.w)}×${fmt(u.h)})`).join('، '))}${N.unplaced.length > 12 ? ' …' : ''}</div>` : ''}
     ${ch.length ? `<details open><summary><b>🔧 ${L('التعديلات اللي المحرك عملها في التصميم عشان يقلل الهالك', 'What the engine changed in the design to cut the waste')} (${ch.length})</b></summary>
       ${rf75T([L('الفريم', 'Frame'), L('العضو', 'Member'), L('القطعة', 'Piece'), L('التعديل', 'Change'), L('من', 'From'), L('إلى', 'To'), L('المشترى', 'Bought'), L('القطع', 'Parts')],
         ch.map(c => `<tr><td>${esc(c.frame ?? '')}</td><td>${esc(c.member ?? '')}</td><td>${esc(c.piece ?? '')}</td><td>${esc(c.what ?? '')}</td><td class="ltr">${esc(c.frm ?? '')}</td><td class="ltr"><b>${esc(c.to ?? '')}</b></td><td class="num">${c.bought_kg != null ? fmt(c.bought_kg) + ' kg' : ''}</td><td class="num">${c.parts_kg != null ? fmt(c.parts_kg) + ' kg' : ''}</td></tr>`))}</details>` : ''}

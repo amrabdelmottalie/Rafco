@@ -34,6 +34,9 @@ const Est = (() => {
       const [sh, a1] = key.split('!'); const g = sheets[sh]; if (!g || !a1) continue; const p = parse(a1);
       while (g.length <= p.row) g.push([]); while (g[p.row].length <= p.col) g[p.row].push(null); g[p.row][p.col] = v;
     }
+    // "NONE" is not in the sheet's table of transport, so its price came out as an error and the whole total stayed empty; and it was charged by the metre as if it were cladding
+    { const P = sheets.PRICING, wrap = (a1, test) => { const p = parse(a1), f = P[p.row]?.[p.col]; if (typeof f === 'string' && f[0] === '=') P[p.row][p.col] = `=IF(${test},0,${f.slice(1)})`; };
+      wrap('J24', 'B16="NONE"'); wrap('J27', 'B17="NONE"'); wrap('B18', 'B16="NONE"'); wrap('B19', 'AND(B17="NONE",SUMMARY!B74="NONE")'); }
     const hf = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
     for (const n of ['SUMMARY', 'PRICING']) hf.addSheet(n);
     const inline = [];
@@ -475,7 +478,7 @@ async function renderEstimation(B, r, blds) {
       <div class="muted">${L('الأبعاد ومواصفة التغطية مكتوبة مرة واحدة بس فوق، والتصميم بياخدها منها. لو غيّرت بُعد هنا بيتغير فوق كمان.', 'Dimensions and the cladding specification are typed once above and the design takes them from there. A dimension changed here changes above too.')}</div><div id="bld-rf"></div></div>`);
     RF_CSPEC = () => cspecRF(k => eng.get('SUMMARY', k), (cur.inputs || {})._cspec);
     const el = $('#bld-rf', B);
-    rfTab(el, { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty, setCell: setC }).then(() => bldSync(el)).catch(e => console.warn(e));
+    rfTab(el, { r, est: () => cur, eng, ed, blds, save, redraw: draw, markDirty, setCell: setC, unlock: unapprove, show: v => { view = v; draw(); $('.est-wrap', B)?.scrollIntoView({ block: 'start' }); } }).then(() => bldSync(el)).catch(e => console.warn(e));
   }
   const BLD_GEO = ['span', 'length', 'eave', 'bays', 'slope'], BLD_CELL = ['B8', 'B9', 'B10', 'B12', 'F68', 'H68'];
   function bldSync(el) {
@@ -995,6 +998,17 @@ async function renderEstimation(B, r, blds) {
     toast(L('اتفك الاعتماد — عدّل وبعدين "موافق — جهّز الكوتيشن"', 'Unlocked — edit, then "Approve — prepare the quotation"')); open(cur);
   }
   // a building without any price beside priced ones: the quotation would list it and charge nothing for it
+  // a design that is done with its weights not in the sheet, or an order with no price at all: asked before approving, and the person may go on without them
+  function noWeightBox(list) {
+    return new Promise(res => {
+      const ready = e => !!e.inputs?._rframe?.job && !psSteel(e);
+      const m = modal({ title: L('الأوزان مش في التسعير', 'The weights are not in the price'), onClose: () => res(false), body: `<div class="msg neg">⚠ ${L('لو وافقت دلوقتي المباني دي هتتعمد من غير وزن الحديد', 'If you approve now these buildings are approved without the weight of the steel')}:</div>
+        <ul>${list.map((e, i) => `<li style="margin:6px 0"><b class="ltr">${esc(e.building)}</b>: ${ready(e) ? `${L('ليه تصميم وأوزانه لسه ما اتحطتش في التسعير', 'it has a design whose weights are not in the price yet')} <button type="button" class="btn sm" data-nw="${i}">📐 ${L('افتح التصميم وحط الأوزان', 'Open the design and put the weights in')}</button>` : L('مفيش أوزان ولا سعر', 'no weights and no price')}</li>`).join('')}</ul>`,
+        foot: `<button class="btn ghost" data-nw-go>${L('وافق من غيرها', 'Approve without them')}</button>` });
+      $$('[data-nw]', m.el).forEach(b => b.onclick = () => { const e = list[Number(b.dataset.nw)]; m.el.remove(); res(false); view = 'bld'; open(e); if (typeof rrScroll === 'function') rrScroll(); });
+      $('[data-nw-go]', m.el).onclick = () => { m.el.remove(); res(true); };
+    });
+  }
   function noPriceBox(none) {
     const size = e => ['B8', 'B9', 'B10', 'B16', 'B17', 'B74'].map(a => String(e.inputs?.['SUMMARY!' + a] ?? '')).join('|');
     const rows = none.map(e => ({ e, src: ests.find(x => !none.includes(x) && estSteel(x) && size(x) === size(e)) }));
@@ -1024,6 +1038,7 @@ async function renderEstimation(B, r, blds) {
   }
   async function approve() {
     if (dirty && !(await save(true))) return;
+    { const wait = estNoWeight(ests); if (wait.length && !(await noWeightBox(wait))) return; }
     { const none = estNoPrice(ests); if (none.length) return noPriceBox(none); }
     const guess = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'assumed' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // values RAFCO AI assumed and nobody changed
     const wrong = ests.map(e => [e.building, (e.proposal?.info || []).filter(x => x.trust === 'wrong' && !aiChanged(x, e)).map(x => x.item)]).filter(x => x[1].length);   // marked wrong, and the right value not given yet
@@ -1068,6 +1083,10 @@ async function renderEstimation(B, r, blds) {
 const EST_WEIGHTS = /^SUMMARY!(?:[B-E]|G)(?:2[2-9]|3\d|4\d|5[0-8]|6[0-4])$/;
 const estSteel = e => nz(e.results?.supply?.total) > 0;
 const estNoPrice = ests => { const p = e => ['supply', 'erection', 'roof', 'wall', 'deck'].some(k => nz(e.results?.[k]?.total) > 0); return ests.some(p) ? ests.filter(e => !p(e)) : []; };
+
+// a design was made and its weights are not in the sheet; or nothing in the whole order has a price
+const estPriced = e => ['supply', 'erection', 'roof', 'wall', 'deck'].some(k => nz(e.results?.[k]?.total) > 0);
+const estNoWeight = ests => { const none = !ests.some(estPriced); return ests.filter(e => e.status !== 'approved' && ((!!e.inputs?._rframe?.job && !psSteel(e)) || (none && !estPriced(e)))); };
 
 // small text prompt (modal)
 function prompt2(label, value = '') {

@@ -218,7 +218,8 @@ const EVT = k => {
   return k;
 };
 var timeline;   // replaced later — see the newer version
-const logEvent = (r, kind, note) => S.sb.from('rfq_events').insert({ rfq_id: r.id || null, pcode: r.pcode || r.project_no, kind, note, by_name: S.profile.full_name });
+// a real promise: what the database library returns has no .catch, so unlocking an estimation stopped with an error after it was unlocked
+const logEvent = (r, kind, note) => Promise.resolve(S.sb.from('rfq_events').insert({ rfq_id: r.id || null, pcode: r.pcode || r.project_no, kind, note, by_name: S.profile.full_name }));
 
 // ======================================================================
 //  Project Charter (the order Sales posts — same form as RAFCO's charter)
