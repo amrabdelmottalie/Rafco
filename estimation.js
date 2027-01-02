@@ -438,6 +438,7 @@ async function renderEstimation(B, r, blds) {
         ${cur && cur.status === 'approved' && canUnapprove() ? `<button class="btn ghost sm" id="ew-unl" title="${L('يرجّع المبنى ده مسودة علشان تعدّل وتحط أوزان جديدة في التسعير', 'Back to draft so you can edit and apply new weights')}">🔓 ${L('فك الاعتماد', 'Unlock')}</button>` : ''}
         ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
+      ${twinHtml()}
       ${typeof rrStrip === 'function' ? rrStrip(ests) || '<span id="rr-strip"></span>' : ''}
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
       ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ RAFCO AI اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
@@ -447,6 +448,7 @@ async function renderEstimation(B, r, blds) {
       ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${canMark() ? `<div class="muted ai-hint">${L('دوس على الثقة قدام أي معلومة عشان تقول صح أو محتاجة تأكيد أو غلط.', 'Press the trust of any item to say it is right, to be checked, or wrong.')}</div>` : ''}${aiInfoHtml(cur.proposal.info, cur, canMark())}${aiToldHtml(cur.proposal, false)}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
     if (!B._rrOn) { B._rrOn = true; B.addEventListener('click', e => { const x = e.target.closest?.('[data-rr-open]'); if (x) RR.here?.open(x.dataset.rrOpen)?.catch?.(fail); }); }
+    $$('[data-tw]', B).forEach(b => b.onclick = () => { b.disabled = true; copyTwin(ests[Number(b.dataset.tw)]).catch(fail).finally(() => { b.disabled = false; }); });
     if (typeof psDraw === 'function') psDraw(B, { r, ed, ests: () => ests, cur: () => cur, ask: () => askClaudeEstimate(false, true), form: () => { if (!fixForm) { fixForm = document.createElement('div'); fixForm.className = 'ps-words'; askClaudeEstimate(true, false, fixForm); } return fixForm; }, field: cellField, save: setValues, add: () => addBuilding(), approve, agree,
       calc: e => e === cur ? eng : Est.create({ ...defaults, ...(e.inputs || {}) }),
       open: async e => { if (dirty && !(ed && cur?.status !== 'approved' ? await save(true) : await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return false; open(e); return true; }, show: v => { if (view !== v) { view = v; draw(); } } });
@@ -782,6 +784,7 @@ async function renderEstimation(B, r, blds) {
           <label class="chk"><input type="radio" name="ai-m" value="frame"> <b>📐 تصميم كامل بـ RAFCO-Frame</b> — يملا بيانات المباني الأول، تراجعها وتصححها، والتصميم بيبدأ لما انت تضغط عليه بس</label>
           <label class="chk"><input type="radio" name="ai-m" value="data"> <b>📝 املا البيانات بس</b> — المباني ومواصفاتها من غير تسعير (لو انت عامل الدراسة بره) — أسرع وأرخص</label></div>
         <label class="chk"><input type="checkbox" id="ai-all" checked> <b>${L('يعمل كل المباني اللي يلاقيها في الملفات', 'Make every building found in the files')}</b> — ${L('حتى لو مش مكتوبة في الـ Charter. شيل العلامة لو عاوز المباني المكتوبة تحت بس', 'also those not in the charter. Untick for only the buildings written below')}</label>
+        ${ests.some(e => e.status === 'approved') ? `<div class="msg wait">⚠ ${L('معتمد، فالقراية مش هتكتب فيه غير لما تفك اعتماده (هيظهرلك زرار بعد القراية)', 'Approved: the reading is not written in it until you unlock it (a button is shown after the reading)')}: <b class="ltr">${esc(ests.filter(e => e.status === 'approved').map(e => e.building).join(', '))}</b></div>` : ''}
         <label class="chk"><input type="checkbox" id="ai-3d" ${steps ? '' : 'checked'}> ${L('يعمل كمان موديل 3D من الرسومات — قراية تانية للملفات بتكلفة تانية', 'Also make a 3D model from the drawings: a second reading of the files, at a second cost')}</label>
         <div class="field"><label>${L('المباني المعروفة', 'Known buildings')}</label><input id="ai-b" class="ltr" value="${esc(names0.join(', '))}" placeholder="B01, B02"></div>
         <div class="field"><label>ملاحظة لـ RAFCO AI (اختياري) — مثلاً "استخدم 28 kg/m² للفريمات" أو "المبنى B02 بدون تغطية حوائط"</label><input id="ai-h"></div>
@@ -797,8 +800,8 @@ async function renderEstimation(B, r, blds) {
         const light = fix && !$(F + 're', m.el).checked, no3d = fix || !$('#ai-3d', m.el)?.checked;   // light: the correction in words only, without the client files
         const extra = [...$(F + 'f', m.el).files], had = new Set(light && extra.length ? (await listFiles(r.pcode)).map(f => f.path || f.id || f.name) : []); if (extra.length) await uploadFiles(r.pcode, 'rfq', extra);
         let names = (fix ? aiKnown().join(',') : $('#ai-b', m.el).value).split(/[,،]+/).map(x => x.trim()).filter(Boolean); if (!names.length) names = [''];
-        const all = fix || $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $(F + 'h', m.el).value, before = ests.filter(e => e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)).map(aiMarkRow) })),
-          hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A value the user gave has "trust":"sure" and "from":"المستخدم". ${light ? AI_LIGHT_RULE : 'Answer with all the buildings again.'}\n${light ? `EARLIER QUESTIONS: ${JSON.stringify([...new Set(ests.flatMap(e => e.proposal?.questions || []))])}\n` : ''}PREVIOUS READING: ${JSON.stringify(before)}` : note, aiMarksHint(ests), all && !light ? aiFindRule(known) : '', AI_BAY_RULE, AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
+        const all = fix || $('#ai-all', m.el).checked, known = names.filter(Boolean), note = $(F + 'h', m.el).value, before = ests.filter(e => fix || e.status !== 'approved').map(e => ({ name: e.building, inputs: Object.fromEntries(Object.entries(e.inputs || {}).filter(([k, v]) => /^SUMMARY!(B(7|8|9|1[0-278])|H1[24])$/.test(k) && v !== '' && v != null)), info: (e.proposal?.info || []).filter(x => !aiChanged(x, e)).map(aiMarkRow) })),
+          hint = [fix ? `THIS IS A CORRECTION of your previous reading. What the user wrote wins over every file:\n${note}\nChange only what it asks for and what follows from it; keep every other value of the PREVIOUS READING, also those the user changed by hand. A change that names no building is for every building of the PREVIOUS READING: give each of them its own entry. A value the user gave has "trust":"sure" and "from":"المستخدم". ${light ? AI_LIGHT_RULE : 'Answer with all the buildings again.'}\n${light ? `EARLIER QUESTIONS: ${JSON.stringify([...new Set(ests.flatMap(e => e.proposal?.questions || []))])}\n` : ''}PREVIOUS READING: ${JSON.stringify(before)}` : note, aiMarksHint(ests), all && !light ? aiFindRule(known) : '', AI_BAY_RULE, AI_TRUST_RULE].filter(Boolean).join('\n\n'), schema = estSchema(eng || Est.create(defaults));
         // the order files, read on this device first: AutoCAD, Word, pictures inside Excel … (ai_files.js)
         st.innerHTML = ''; const rd = aiReading(`${L('RAFCO AI بيقرا المشروع', 'RAFCO AI is reading the project')} ${r.pcode || ''}`, st);
         let got, pk, body;
@@ -870,15 +873,19 @@ async function renderEstimation(B, r, blds) {
   function aiFoundBox(P, kept) {
     const n = P.buildings.length, extra = ests.map(e => e.building).filter(x => !P.buildings.some(b => b.name === x));
     const title = P.fix ? (n ? L('RAFCO AI عدّل البيانات', 'RAFCO AI corrected the data') : L('RAFCO AI ما غيّرش حاجة، شوف السبب تحت', 'RAFCO AI changed nothing, see why below')) : n === 1 ? L('RAFCO AI لقى مبنى واحد', 'RAFCO AI found one building') : n === 2 ? L('RAFCO AI لقى مبنيين', 'RAFCO AI found 2 buildings') : L(`RAFCO AI لقى ${n} مباني`, `RAFCO AI found ${n} buildings`);
-    const md = modal({ wide: true, title: `🏢 ${title} — ${r.pcode || ''}`, body: `${P.summary ? `<div class="ai-box" style="white-space:pre-wrap"><bdi>${esc(P.summary)}</bdi></div>` : ''}
+    const md = modal({ wide: true, title: `🏢 ${title} — ${r.pcode || ''}`, body: `${kept?.length ? `<div class="msg neg" id="aif-kept">⚠ <b class="ltr">${esc(kept.join(', '))}</b>: ${L('القراية دي ما اتكتبتش فيه لأنه معتمد.', 'This reading was not written in it, because it is approved.')}${canUnapprove() ? ` <button type="button" class="btn sm" id="aif-unl">🔓 ${L('فك الاعتماد واكتب القراية فيه', 'Unlock it and write the reading in it')}</button>` : ` ${L('اطلب من مدير الاستيميشن يفك اعتماده.', 'Ask the head of estimation to unlock it.')}`}</div>` : ''}
+      ${P.summary ? `<div class="ai-box" style="white-space:pre-wrap"><bdi>${esc(P.summary)}</bdi></div>` : ''}
       ${aiToldHtml(P, true)}
-      ${kept?.length ? `<div class="msg wait">${L('معتمد قبل كده وما اتغيّرش', 'Already approved, not changed')}: <b class="ltr">${esc(kept.join(', '))}</b></div>` : ''}
       ${P.found && !P.fix && extra.length ? `<div class="msg wait">${L('موجود في الاستيميشن ومش في القراية دي، راجعه', 'In the estimation but not in this reading, check it')}: <b class="ltr">${esc(extra.join(', '))}</b></div>` : ''}
       ${P.buildings.map(b => { const i = aiInfo(b, true); return `<details class="ai-bld" ${n < 4 ? 'open' : ''}><summary><b class="ltr">${esc(b.name)}</b>${b.same_as ? ` <span class="muted">${L('زي', 'same as')} <bdi>${esc(b.same_as)}</bdi></span>` : ''} ${aiInfoCount(i)}</summary>${b.same_as ? '' : aiInfoHtml(i)}</details>`; }).join('')}
       <div class="msg">📐 ${L('مفيش تصميم اتطلب. راجع المعلومات وعدّلها في خطوة "راجع الفهم"، ولما تبقى مظبوطة ابدأ التصميم بنفسك من كل مبنى بزرار "صمّم بـ RAFCO-Frame".', 'No design was requested. Review and correct the data first; when it is right, start the design yourself in each building with "Design with RAFCO-Frame".')}</div>
       ${P.questions.length ? `<div class="msg wait"><b>${L('أسئلة للعميل قبل الاعتماد:', 'Questions for the client before approval:')}</b><ul>${P.questions.map(q => `<li><bdi>${esc(q)}</bdi></li>`).join('')}</ul></div>` : ''}`,
       foot: `<button class="btn green" id="aif-ok">${L('تمام، أراجع المباني', 'OK, review the buildings')}</button>` });
     $('#aif-ok', md.el).onclick = () => md.close();
+    const un = $('#aif-unl', md.el); if (un) un.onclick = async () => { un.disabled = true;
+      try { const list = ests.filter(e => e.status === 'approved' && kept.includes(e.building)); if (list.length && (dirty && !(await save(true)) || !(await unlockEst(list, `${L('تفك الاعتماد وتكتب القراية في', 'Unlock and write the reading in')} ${kept.join(', ')}؟`)))) return;
+        await applyProposal({ ...P, buildings: P.buildings.filter(b => kept.includes(b.name)) }); $('#aif-kept', md.el).outerHTML = `<div class="msg ok">✔ ${L('القراية اتكتبت في', 'The reading is written in')} <b class="ltr">${esc(kept.join(', '))}</b></div>`; open(ests.find(e => e.building === kept[0]) || cur);
+      } catch (x) { fail(x); } finally { un.disabled = false; } };
   }
   // results that finished while the app was closed
   async function aiPendingBanner() {
@@ -986,16 +993,41 @@ async function renderEstimation(B, r, blds) {
     modal({ title: 'تم تسجيل الطلب', body: `<p>الطلب اتسجل على <b class="ltr">${esc(r.pcode)}</b>. قول للسيلزمان في RAFCO AI: <b>"شغل السيلزمان على ${esc(r.pcode)}"</b> — هيصمم بـ RAFCO-Frame ويرجّع الأوزان والمواصفات هنا كاقتراح تراجعه وتوافق عليه.</p>` });
   }
   // ---------- unlock an approved estimation (estimation manager / CEO) ----------
-  async function unapprove() {
-    if (dirty && !(await save(true))) return;
-    const docs = await fetchAll(() => S.sb.from('quote_docs').select('id,rev,released_at,status').eq('rfq_id', r.id).order('rev', { ascending: false })), last = docs[0];
-    const sent = last && last.released_at;
-    if (!(await confirmBox(`${L('فك اعتماد استيميشن', 'Unlock the estimation of')} ${cur.building}؟\n${sent ? L(`الكوتيشن Rev${last.rev} اتبعتت — لما توافق تاني هتطلع ريفيجن جديدة Rev${last.rev + 1}.`, `Quotation Rev${last.rev} was released — approving again makes Rev${last.rev + 1}.`) : last ? L(`الكوتيشن Rev${last.rev} لسه ما اتبعتتش — لما توافق تاني هتتحدث بنفس الريفيجن.`, `Quotation Rev${last.rev} is not released — approving again updates the same revision.`) : ''}`))) return;
-    const { error } = await S.sb.from('estimations').update({ status: 'draft', approved_by: null, approved_at: null, updated_at: new Date().toISOString() }).eq('id', cur.id); if (error) return fail(error);
-    cur.status = 'draft'; delete cur.approved_at;
-    await logEvent(r, 'note', `🔓 ${L('فك اعتماد الاستيميشن', 'Estimation unlocked')} — ${cur.building} — ${myName()}`).catch(() => {});
-    await notify(['sales', 'dept:sales', 'ceo'], `🔓 ${r.pcode} — ${cur.building}: ${L('الاستيميشن اتفك اعتماده للتعديل — الكوتيشن هتتحدث بعد الموافقة تاني', 'estimation unlocked for changes — the quotation is updated after it is approved again')}`, { project_no: r.pcode, kind: 'est' }).catch(() => {});
-    toast(L('اتفك الاعتماد — عدّل وبعدين "موافق — جهّز الكوتيشن"', 'Unlocked — edit, then "Approve — prepare the quotation"')); open(cur);
+  async function unapprove() { if (dirty && !(await save(true))) return; if (await unlockEst([cur], `${L('فك اعتماد استيميشن', 'Unlock the estimation of')} ${cur.building}؟`)) { toast(L('اتفك الاعتماد — عدّل وبعدين "موافق — جهّز الكوتيشن"', 'Unlocked — edit, then "Approve — prepare the quotation"')); open(cur); } }
+  async function unlockEst(list, ask) {
+    const docs = await fetchAll(() => S.sb.from('quote_docs').select('id,rev,released_at,status').eq('rfq_id', r.id).order('rev', { ascending: false })), last = docs[0], nm = list.map(e => e.building).join(', ');
+    if (!(await confirmBox(`${ask}\n${last?.released_at ? L(`الكوتيشن Rev${last.rev} اتبعتت — لما توافق تاني هتطلع ريفيجن جديدة Rev${last.rev + 1}.`, `Quotation Rev${last.rev} was released — approving again makes Rev${last.rev + 1}.`) : last ? L(`الكوتيشن Rev${last.rev} لسه ما اتبعتتش — لما توافق تاني هتتحدث بنفس الريفيجن.`, `Quotation Rev${last.rev} is not released — approving again updates the same revision.`) : ''}`))) return false;
+    for (const e of list) {
+      const now = new Date().toISOString(), { error } = await S.sb.from('estimations').update({ status: 'draft', approved_by: null, approved_at: null, updated_at: now }).eq('id', e.id); if (error) { fail(error); return false; }
+      e.status = 'draft'; e.updated_at = now; delete e.approved_at; }
+    await logEvent(r, 'note', `🔓 ${L('فك اعتماد الاستيميشن', 'Estimation unlocked')} — ${nm} — ${myName()}`).catch(() => {});
+    await notify(['sales', 'dept:sales', 'ceo'], `🔓 ${r.pcode} — ${nm}: ${L('الاستيميشن اتفك اعتماده للتعديل — الكوتيشن هتتحدث بعد الموافقة تاني', 'estimation unlocked for changes — the quotation is updated after it is approved again')}`, { project_no: r.pcode, kind: 'est' }).catch(() => {});
+    return true;
+  }
+  // ---------- a building left without sizes beside one that has them (P0035: two halls, the reading filled one) ----------
+  const sized = e => ['B8', 'B9', 'B10'].every(a => Number(e.inputs?.['SUMMARY!' + a]) > 0), noSize = e => ['B8', 'B9', 'B10'].every(a => !e.inputs?.['SUMMARY!' + a]);
+  const twinOf = e => e && noSize(e) ? ests.find(x => x !== e && sized(x)) : null, dimsOf = e => ['B8', 'B9', 'B10'].map(a => e.inputs['SUMMARY!' + a]).join(' × ');
+  function twinHtml() {
+    if (!ed || (cur?.status === 'approved' && !canUnapprove() && !ests.some(e => e.status !== 'approved' && twinOf(e)))) return '';
+    return ests.map((e, i) => { const t = twinOf(e); if (!t || (e.status === 'approved' && !canUnapprove())) return '';
+      return `<div class="msg wait" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">⚠ <span><b class="ltr">${esc(e.building)}</b> ${L('مفيهوش مقاسات', 'has no sizes')}${e.status === 'approved' ? ` ${L('ومتعلّم معتمد، فالقراية ما كتبتش فيه', 'and is marked approved, so the reading wrote nothing in it')}` : ''}.</span>
+        <button type="button" class="btn sm" data-tw="${i}">${e.status === 'approved' ? '🔓 ' : ''}${L(`زي ${esc(t.building)}؟ انقل بياناته`, `Same as ${esc(t.building)}? Copy its data`)} <span class="ltr">(${esc(dimsOf(t))})</span></button></div>`; }).join('');
+  }
+  // sizes, cladding and what was read. Weights, design and prices stay out: they are made for the building itself
+  async function copyTwin(e) {
+    if (dirty && !(await save(true))) return; const t = twinOf(e); if (!t) return;
+    const ask = L(`تنقل بيانات ${t.building} (${dimsOf(t)}) لـ ${e.building}؟ المقاسات والتغطية والمعلومات بس، من غير أوزان ولا تصميم.`, `Copy the data of ${t.building} (${dimsOf(t)}) to ${e.building}? Sizes, cladding and information only, no weights and no design.`);
+    if (!(e.status === 'approved' ? await unlockEst([e], `${ask}\n\n🔓 ${L(`${e.building} معتمد، فهيتفك اعتماده الأول.`, `${e.building} is approved, it is unlocked first.`)}`) : await confirmBox(ask))) return;
+    if (!(await editGuard('estimations', e.id, e.updated_at))) return;
+    const info = JSON.parse(JSON.stringify(t.proposal?.info || [])), cells = Object.keys(t.inputs).filter(k => (/^SUMMARY!(B(7|8|9|1\d|74)|H1[24]|C4)$/.test(k) || info.some(x => x.cell === k)) && !EST_WEIGHTS.test(k));
+    const got = Object.fromEntries(cells.map(k => [k, t.inputs[k]])), inputs = { ...(e.inputs || {}), ...got }, now = new Date().toISOString();
+    const { agreed, prev, specs, ...told } = t.proposal || {}, sp = specs?.buildings?.find(x => x.name === t.building), all = sp ? { ...specs, buildings: specs.buildings.filter(x => x.name !== e.building).concat({ ...JSON.parse(JSON.stringify(sp)), name: e.building }) } : specs;
+    const base = Object.fromEntries(cells.map(k => [k, t.proposal?.inputs?.[k] ?? t.inputs[k]]));
+    const up = { inputs, results: Est.create({ ...defaults, ...inputs }).results(), status: 'proposed', proposal: { ...told, inputs: base, info, prev: e.inputs || {}, ...(all ? { specs: all } : {}), at: now }, updated_at: now };
+    const { error } = await S.sb.from('estimations').update(up).eq('id', e.id); if (error) return fail(error); Object.assign(e, up); estDrop(e.id);
+    if (sp) { const p2 = { ...t.proposal, specs: all }, q = await S.sb.from('estimations').update({ proposal: p2 }).eq('id', t.id); if (q.error) fail(q.error); else t.proposal = p2; }   // the quotation text is taken from the first building
+    await logEvent(r, 'note', `${e.building}: data copied from ${t.building} — ${myName()}`).catch(() => {});
+    toast(L(`${e.building} بقى فيه بيانات ${t.building}. راجعه.`, `${e.building} now has the data of ${t.building}. Review it.`)); open(e);
   }
   // a building without any price beside priced ones: the quotation would list it and charge nothing for it
   // a design that is done with its weights not in the sheet, or an order with no price at all: asked before approving, and the person may go on without them
