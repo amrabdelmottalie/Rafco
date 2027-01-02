@@ -4,10 +4,12 @@
 // (full with sections + client copy without sections, PDF + DXF) and the calculation note on RAFCO letterhead.
 const RF_URL = () => (localStorage.getItem('rf_engine') || 'http://127.0.0.1:8765').replace(/\/$/, '');
 let RF_FIELDS = null;
-async function rfGet(p) { const r = await fetch(RF_URL() + p, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('Engine ' + r.status)); return j; }
+async function rfGet(p) { const r = await fetch(RF_URL() + p, { cache: 'no-store' }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('Engine ' + r.status));
+  // "design_data" is the drawing data file of AutoCAD. The zip for the Tekla station has a kind of its own, whatever the engine calls it, so that the two are never mixed up
+  if (Array.isArray(j.result?.files)) j.result.files.forEach(f => { if (/design-data[^/]*\.zip$/i.test(f.name || '')) f.kind = 'tekla_data'; }); return j; }
 async function rfPost(p, body) { const r = await fetch(RF_URL() + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('Engine ' + r.status)); return j; }
 async function rfBlob(job, name) { const r = await fetch(RF_URL() + `/jobs/${job}/files/${encodeURIComponent(name)}`, { cache: 'no-store' }); if (!r.ok) throw new Error(name + ': ' + r.status); return r.blob(); }
-const RF_KIND = { drawings_client: L('رسومات البروبوزال — نسخة العميل (من غير سيكشنز)', 'Proposal drawings — client copy (no sections)'), drawings_full: L('رسومات البروبوزال — كاملة بالسيكشنز والتفاصيل (داخلي)', 'Proposal drawings — full, with sections and details (internal)'), calcnote: L('الكالكوليشن نوت', 'Calculation note'), results: L('ملف النتايج Excel', 'Results workbook') };
+const RF_KIND = { drawings_client: L('رسومات البروبوزال — نسخة العميل (من غير سيكشنز)', 'Proposal drawings — client copy (no sections)'), drawings_full: L('رسومات البروبوزال — كاملة بالسيكشنز والتفاصيل (داخلي)', 'Proposal drawings — full, with sections and details (internal)'), calcnote: L('الكالكوليشن نوت', 'Calculation note'), results: L('ملف النتايج Excel', 'Results workbook'), tekla_data: L('بيانات التصميم لمحطة Tekla', 'Design data for the Tekla station') };
 
 // ctx: { r, est() → current estimation row, eng, ed, blds, setCell(a1, v), save(quiet), markDirty(), redraw() }
 async function rfTab(el, ctx) {
@@ -190,7 +192,7 @@ function rfResult(root, ctx, j) {
       ${ro || locked ? '' : `<button class="btn" id="rf-apply" style="margin-top:6px">💰 ${L('حط الأوزان في التسعير', 'Apply to pricing')}</button>`}</div>
     <div class="panel wide"><h4>📄 ${L('رسومات البروبوزال والكالكوليشن نوت', 'Proposal drawings and calculation note')}</h4>
       <table class="erows"><thead><tr>${ro ? '' : '<th></th>'}<th>${L('الملف', 'File')}</th><th>${L('النوع', 'Kind')}</th><th></th></tr></thead><tbody>
-      ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${f.kind === 'results' ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(typeof rfKindLabel === 'function' ? rfKindLabel(f) : RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
+      ${files.map((f, i) => `<tr>${ro ? '' : `<td><input type="checkbox" data-rfs="${i}" ${['results', 'tekla_data'].includes(f.kind) ? '' : 'checked'}></td>`}<td class="ltr">${esc(f.name)}</td><td>${esc(typeof rfKindLabel === 'function' ? rfKindLabel(f) : RF_KIND[f.kind] || f.kind)}</td><td><a class="link" data-rfd="${i}">⬇ ${L('تحميل', 'Download')}</a></td></tr>`).join('')}</tbody></table>
       <div class="muted" style="margin-top:4px">${L('نسخة العميل من غير سيكشنز ولا تفاصيل وصلات — دي اللي تتبعت مع الكوتيشن. النسخة الكاملة داخلية.', 'The client copy has no sections or connection details — that one goes with the quotation. The full set is internal.')}</div>
       ${ro ? '' : `<button class="btn ghost" id="rf-save" style="margin-top:6px">📁 ${L('احفظ المختار في فولدر المشروع', 'Save selected to the project folder')}</button>`}</div>
     ${rfSavedFiles(R)}`;

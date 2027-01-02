@@ -252,7 +252,7 @@ async function nzProjectFiles(pno) {
   let fs = await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', pno)).catch(() => []);
   const isB = f => /_NEST_BUNDLE\.zip$/i.test(String(f.name || ''));
   const bundles = fs.filter(isB).sort((a, b) => a.id - b.id);
-  fs = fs.filter(f => !isB(f) && (/\.(dxf|zip|rar)$/i.test(f.name || '') || (/\.(xlsx|xls|csv)$/i.test(f.name || '') && /part/i.test(f.name || ''))));
+  fs = fs.filter(f => !isB(f) && !isTeklaData(f) && (/\.(dxf|zip|rar)$/i.test(f.name || '') || (/\.(xlsx|xls|csv)$/i.test(f.name || '') && /part/i.test(f.name || ''))));
   const det = new Set(jobs.map(j => j.id)), fromDet = fs.filter(f => det.has(f.job_id)); if (fromDet.length) fs = fromDet;
   // newest revision of each file name only
   const by = new Map(); fs.sort((a, b) => a.id - b.id).forEach(f => by.set(String(f.name).split('/').pop().toLowerCase(), f));

@@ -60,10 +60,14 @@ const KIND_AR = { ifc: 'IFC Model', erection: L('رسومات التركيب', '
 const JUNK_FILE = /(^|[\\/])(desktop\.ini|thumbs\.db|\.ds_store|~\$[^\\/]*)$|\.dwl2?$/i;
 const isJunk = f => JUNK_FILE.test(f.name || '');
 // files the engine writes for itself ("ERP internal works" on the Drive): not for Projects Management
-const isInternal = f => /(^|\/)(view3d|view_(front|side|plan|specs)|quote_page3)\.png$|(^|\/)P\d{4}\b[^/]* - (FOUNDATION CALCULATION NOTE|CALCULATION NOTE|DESIGN DATA|NESTING PLAN|STAAD 2D FRAMES|STAAD 3D MODEL)\b[^/]* Rev ?\d+|(^|\/)ERP internal works\//i.test(f.name || '');
+// the design data file that the Tekla station reads (RAFCO-Frame's zip, or its four files in a design job). Ours only (Amro, 2 Jan 2027): never in a ZIP, a mail or a list that goes to a client.
+// The plain names count only in the design folder: a client may send a members.xlsx of his own
+const isTeklaData = f => /(^|\/)[^/]*design-data[^/]*\.(zip|json)$/i.test(f.name || '') || (f.folder === 'design' && /(^|\/)((secondary-)?members|connections)\.xlsx$/i.test(f.name || ''));
+const teklaTag = f => (isTeklaData(f) ? ` <span class="pill ret" data-tkd-tag>${L('داخلي للتيكلا، مش للعميل', 'Internal for Tekla, not for the client')}</span>` : '');
+const isInternal = f => isTeklaData(f) || /(^|\/)(view3d|view_(front|side|plan|specs)|quote_page3)\.png$|(^|\/)P\d{4}\b[^/]* - (FOUNDATION CALCULATION NOTE|CALCULATION NOTE|DESIGN DATA|NESTING PLAN|STAAD 2D FRAMES|STAAD 3D MODEL)\b[^/]* Rev ?\d+|(^|\/)ERP internal works\//i.test(f.name || '');
 function filesHtml(rows, key = 'pf') {
   if (rows.every(isJunk)) return `<div class="muted">${L('لا توجد ملفات', 'No files')}</div>`;
-  return `<ul class="flist">${rows.map((f, i) => isJunk(f) ? '' : `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span> <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
+  return `<ul class="flist">${rows.map((f, i) => isJunk(f) ? '' : `<li><span class="pill gray">${esc(KIND_AR[f.kind] || f.kind || '')}</span> <span class="link ltr" data-${key}="${i}">${esc(f.name)}</span>${teklaTag(f)} <span class="muted">— ${esc(f.uploaded_by_name || '')} ${esc(String(f.created_at || '').slice(0, 10))}</span></li>`).join('')}</ul>`;
 }
 function wireFiles(el, rows, key = 'pf') { $$(`[data-${key}]`, el).forEach(a => a.onclick = () => { const f = rows[Number(a.dataset[key])]; downloadPath(fileRef(f), f.name); });
   $$(`[data-${key}]`, el).forEach(a => { const f = rows[Number(a.dataset[key])]; if (f && !a.nextElementSibling?.classList.contains('drv-l')) a.insertAdjacentHTML('afterend', drvA(fileRef(f))); }); }

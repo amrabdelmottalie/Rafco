@@ -304,6 +304,7 @@ document.addEventListener('click', e => {
 // the e-mail to the client, written and attached automatically: recipients from the project contacts (department first),
 // New e-mail or Reply on the client's latest mail about the project; onSent runs only after the mail really left
 async function composeToClient({ pno, dept, subject, html, files = [], fileChoices = null, words, extra = [], preferReply = false, onSent, title }) {
+  files = files.filter(f => !isTeklaData(f)); fileChoices = fileChoices && fileChoices.filter(f => !isTeklaData(f));      // whatever screen asks: this one never goes to a client
   let st; try { st = await mailCall('status'); } catch (e) { return fail(e); }
   if (!st.linked) { toast(L('اربط إيميلك الأول من RAFCO Mail', 'Link your e-mail first in RAFCO Mail'), true); return go('mail'); }
   MB.selfAddr = st.email; S._mailSig = st.signature || '';

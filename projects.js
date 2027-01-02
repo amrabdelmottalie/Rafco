@@ -1176,7 +1176,7 @@ async function pmSendPackage(p, stage, j, after) {
     foot: `<button class="btn ghost" id="ps-done">✔ ${L('اتبعت خلاص (من غير إيميل)', 'Already sent (no e-mail)')}</button><button class="btn green" id="ps-mail">✉ ${L('ابعت بالإيميل', 'Send by e-mail')}</button>` });
   $('#ps-done', m.el).onclick = async () => { m.close(); try { await markSent(''); } catch (e) { fail(e); } };
   $('#ps-mail', m.el).onclick = async () => { m.close(); const fs = await jobFiles(j.id);
-    const fileChoices = fs.map(f => ({ name: f.name, path: fileRef(f), size: f.size, on: /\.pdf$/i.test(f.name) }));
+    const fileChoices = fs.filter(f => !isTeklaData(f)).map(f => ({ name: f.name, path: fileRef(f), size: f.size, on: /\.pdf$/i.test(f.name) }));
     const html = `Dear Sir,<br><br>Please find attached the <b>${esc(STAGES[stage].en)} package — Phase ${j.phase || 1} Rev${revS(j.rev)}</b> for project <b>${esc(p.project_no)} — ${esc(p.name || '')}</b>, submitted for your review and approval.<br><br>Best regards,`;
     composeToClient({ pno: p.project_no, dept: 'technical', subject: `${tag} — ${p.name || ''} — For Approval`, html, fileChoices, words: `${p.project_no} ${p.name || ''}`, title: `📤 ${tag}`, onSent: () => markSent(L('بالإيميل', 'by e-mail')) }); };
 }

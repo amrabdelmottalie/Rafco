@@ -86,7 +86,7 @@ async function projectDocs(pno, el) {
   const seen = new Set(), rows = [];
   pf.forEach(f => { const path = fileRef(f); if (seen.has(path)) return; seen.add(path); rows.push({ ...f, folder: f.folder || 'project', path }); });
   legacy.forEach(x => { if (seen.has(x.path)) return; seen.add(x.path); rows.push({ name: x.name, path: x.path, folder: x.folder || 'project', created_at: x.at, uploaded_by_name: x.by }); });
-  const vis = rows.filter(r => !own || own.has(r.folder)).map(r => ({ ...r, name: `${lbl(r.folder)}/${r.name}` }));
+  const vis = rows.filter(r => !isTeklaData(r) && (!own || own.has(r.folder))).map(r => ({ ...r, name: `${lbl(r.folder)}/${r.name}` }));
   const box = el || modal({ wide: true, title: `📁 ${L('مستندات المشروع', 'Project documents')} — ${pno} ${pname(pno) || ''}`, body: '<div id="pd-b"></div>' }).el.querySelector('#pd-b');
   if (!vis.length) { box.innerHTML = `<div class="empty">${L('مفيش مستندات', 'No documents')}${own ? ' ' + L('في فولدرات قسمك', 'in your department folders') : ''}</div>`; return; }
   folderViewer(box, vis, { title: pno, zip: `${pno}_documents` });
