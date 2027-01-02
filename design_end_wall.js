@@ -38,7 +38,7 @@ function ewDraw(root, ctx) {
   base(root); const g = root._so; if (!g || !g.box.isConnected || !$('#rf-go', root) || !ewFrame(root)) return; const h = $('h4', g.box); if (!h) return;
   $('#ew-q', g.box)?.remove(); const x = ewBox(g.ctx, ewAnswer(g.ctx, root)); h.after(x); $$('input[name=ew]', x).forEach(i => i.onchange = () => ewSet(root, g.ctx, i.value));
 }; }
-// Estimation: a passing message was easy to miss, and the design looked started when nothing was sent (P0035). Ask in a window, and go on with the answer
+// Estimation: a passing message was easy to miss, and nothing was sent. Ask in a window, and go on with the answer
 function ewPick(root, ctx, next) {
   const m = modal({ title: L('التصميم لسه ما بدأش: أعمدة الحائط النهائي (الإند وول) شغالة إزاي؟', 'The design has not started yet: how do the end wall columns work?'),
     body: `<div style="display:flex;gap:10px;flex-wrap:wrap">${Object.entries(EW_SAY).map(([k, t]) => `<button type="button" class="btn" data-ew="${k}">${t}</button>`).join('')}</div><div class="muted" style="margin-top:8px">${L('التصميم هيبدأ أول ما تختار. لو قفلت النافذة مفيش حاجة هتتبعت.', 'The design starts as soon as you choose. If you close this window nothing is sent.')}</div>`, foot: '' });
