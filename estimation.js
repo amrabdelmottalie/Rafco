@@ -433,6 +433,7 @@ async function renderEstimation(B, r, blds) {
         ${cur && cur.status === 'approved' && canUnapprove() ? `<button class="btn ghost sm" id="ew-unl" title="${L('يرجّع المبنى ده مسودة علشان تعدّل وتحط أوزان جديدة في التسعير', 'Back to draft so you can edit and apply new weights')}">🔓 ${L('فك الاعتماد', 'Unlock')}</button>` : ''}
         ${cur && ed && ests.length > 1 ? `<button class="btn ghost sm" id="ew-del" title="${L('حذف المبنى ده', 'Delete this building')}">✕ ${esc(cur.building)}</button>` : ''}
         <span class="muted" id="ew-dirty"></span></div>
+      ${typeof rrStrip === 'function' ? rrStrip(ests) || '<span id="rr-strip"></span>' : ''}
       ${allApproved ? `<div class="msg ok">✔ الاستيميشن معتمد — العرض في تاب "عروض الأسعار".</div>` : ''}
       ${prop ? `<div class="ai-box"><div style="display:flex;gap:8px;align-items:center"><b>✨ RAFCO AI اقترح التسعير ده — راجع القيم (عليها علامة ✨) وعدّل لو محتاج، ثم اضغط "موافق".</b><div class="grow"></div>
           <button class="btn ghost sm" id="ew-rej">رفض الاقتراح</button></div>
@@ -440,6 +441,7 @@ async function renderEstimation(B, r, blds) {
           ${(prop.questions || []).length ? `<div style="margin-top:6px"><b>لازم تتأكد من:</b><ul class="ltr">${prop.questions.map(q => `<li>${esc(q)}</li>`).join('')}</ul></div>` : ''}</div>` : ''}
       ${cur?.proposal?.info?.length ? `<details class="ai-box ai-bld" id="ew-info" ${prop ? 'open' : ''}><summary><b>📋 ${L('معلومات المبنى من الملفات', 'What was read for this building')}</b> ${aiInfoCount(cur.proposal.info.filter(x => !aiChanged(x, cur)))}</summary>${canMark() ? `<div class="muted ai-hint">${L('دوس على الثقة قدام أي معلومة عشان تقول صح أو محتاجة تأكيد أو غلط.', 'Press the trust of any item to say it is right, to be checked, or wrong.')}</div>` : ''}${aiInfoHtml(cur.proposal.info, cur, canMark())}${aiToldHtml(cur.proposal, false)}</details>` : ''}
       ${cur ? `<div class="est-wrap"><div class="est-main" id="ew-body"></div><div class="est-side" id="ew-res"></div></div>` : `<div class="empty">${ed ? 'اضغط "✨ RAFCO AI — ابدأ التسعير" يقرأ ملفات المشروع ويملا الشيت، أو "+ مبنى" تبدأ يدوي.' : 'لا يوجد استيميشن بعد'}</div>`}`;
+    if (!B._rrOn) { B._rrOn = true; B.addEventListener('click', e => { const x = e.target.closest?.('[data-rr-open]'); if (x) RR.here?.open(x.dataset.rrOpen)?.catch?.(fail); }); }
     if (typeof psDraw === 'function') psDraw(B, { r, ed, ests: () => ests, cur: () => cur, ask: () => askClaudeEstimate(false, true), form: () => { if (!fixForm) { fixForm = document.createElement('div'); fixForm.className = 'ps-words'; askClaudeEstimate(true, false, fixForm); } return fixForm; }, field: cellField, save: setValues, add: () => addBuilding(), approve, agree,
       calc: e => e === cur ? eng : Est.create({ ...defaults, ...(e.inputs || {}) }),
       open: async e => { if (dirty && !(ed && cur?.status !== 'approved' ? await save(true) : await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return false; open(e); return true; }, show: v => { if (view !== v) { view = v; draw(); } } });
@@ -1048,7 +1050,15 @@ async function renderEstimation(B, r, blds) {
     const P = S._chatProposal.P; S._chatProposal = null;
     try { await applyProposal(P, 'ai:chat'); toast(L('اقتراح RAFCO AI اتطبق — راجع وعدل ثم اضغط موافق', 'RAFCO AI proposal applied — review, edit, approve')); } catch (e) { fail(e); }
   }
-  if (ests.length) open(ests.find(e => e.status === 'proposed') || ests[0]); else draw();
+  // designs that run or ended while the page was closed: design_reopen.js
+  if (typeof rrEsts === 'function') {
+    await rrEsts(r, ests).catch(e => console.warn(e));
+    RR.here = { rfq: r.id, box: B, refresh: async () => { await rrEsts(r, ests); const x = $('#rr-strip', B), h = rrStrip(ests); if (x) x.outerHTML = h || '<span id="rr-strip"></span>'; PS?.draw?.(); },
+      open: async id => { const e = ests.find(x => String(x.id) === String(id)); if (!e) return; if (e !== cur) { if (dirty && !(ed && cur?.status !== 'approved' ? await save(true) : await confirmBox('في تعديلات مش محفوظة. تكمل؟'))) return; view = 'bld'; open(e); } else if (view !== 'bld') { view = 'bld'; draw(); } rrScroll(); } };
+  }
+  const first = typeof rrFirst === 'function' ? rrFirst(ests) : null, asked = first && RR.go?.kind === 'e'; if (asked) RR.go = null;
+  if (ests.length) open(first || ests.find(e => e.status === 'proposed') || ests[0]); else draw();
+  if (asked) rrScroll();
 }
 
 

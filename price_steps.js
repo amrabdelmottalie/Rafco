@@ -32,6 +32,8 @@ function psBuilding(e, locked) {
   const moved = R.fields && rfGeoCells(R.fields).some(([a, v]) => ['B8', 'B9', 'B10'].includes(a) && nz(g(a)) > 0 && Math.abs(nz(g(a)) - nz(v)) > 0.001);
   const waits = R.job && (!R.applied_at || new Date(R.at) > new Date(R.applied_at));
   const design = done ? { s: 'ok', t: L('خلص', 'Done') } : moved && (R.summary || R.job) ? { s: 'warn', t: L('المقاسات اتغيرت بعد التصميم', 'Sizes changed after the design') }
+    : typeof rrStop === 'function' && rrStop(e) ? { s: 'warn', t: L('آخر تصميم وقف', 'The last design stopped') }
+    : waits && typeof rrRun === 'function' && rrLive(rrRun(e)) ? { s: 'run', t: L('بيتصمم', 'Designing') }
     : waits ? (R.summary ? { s: 'todo', t: L('خلص، حط الأوزان', 'Done, apply the weights'), apply: true } : { s: 'run', t: L('بيتصمم', 'Designing') })
     : R.applied_at && psSteel(e) ? (R.summary?.ok === false ? { s: 'warn', t: L('فيه أعضاء مش آمنة', 'Some members fail') } : { s: 'ok', t: L('اتصمم', 'Designed') })
     : psSteel(e) ? { s: 'ok', t: L('أوزان من غير تصميم', 'Weights without a design') } : { s: 'todo', t: L('لسه', 'Not yet') };
@@ -81,7 +83,7 @@ function psDraw(B, c) {
     if (force !== true && host.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;   // never under the person's hands
     const rows = c.ests().map(e => psBuilding(e)), { st, now } = psStates(rows), pick = PS.pick && PS.pick.rfq === c.r.id ? PS.pick.k : now, cur = c.cur(), mine = rows.find(x => x.e === cur);
     const ico = { ok: '✔', warn: '!', run: '⏳' };
-    const first = (pick === 'review' && rows.find(x => x.e.id === PS.b)) || rows.find(x => x[pick].s !== 'ok') || mine || rows[0], on = first?.e.building, many = rows.length > 1, at = many && on ? ` <b class="ltr">${esc(on)}</b>` : '';
+    const first = (pick === 'review' && rows.find(x => x.e.id === PS.b)) || (pick === 'design' && rows.find(x => x.design.apply)) || rows.find(x => x[pick].s !== 'ok') || mine || rows[0], on = first?.e.building, many = rows.length > 1, at = many && on ? ` <b class="ltr">${esc(on)}</b>` : '';
     const btn = (id, t, cls = '') => `<button class="btn ${cls}" data-ps="${id}">${t}</button>`, total = rows.reduce((a, x) => a + nz(x.e.results?.total), 0);
     const T = {
       read: () => [rows.length && st.read === 'ok' ? L('الملفات اتقرت والمباني جاهزة.', 'The files are read and the buildings are ready.') : L('RAFCO AI يقرا ملفات العميل مرة واحدة ويطلّع المباني ومقاساتها.', 'RAFCO AI reads the client files once and finds the buildings and their sizes.'),

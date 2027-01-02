@@ -530,7 +530,7 @@ async function pageStaadDesign(job, modelId, start) {
   const read = () => S.sb.from('design_models').select('*').eq('job_id', job.id).order('id'), ed = stEditable(job); let { data: models, error } = await read(), say = ''; if (error) return fail(error);
   if (ed && !models.length) { say = await stFromEstimation(job); ({ data: models, error } = await read()); if (error) return fail(error); }
   const every = models; models = stLive(every);
-  const cur = models.find(m => m.id === modelId) || models[0];
+  const cur = models.find(m => m.id === modelId) || (typeof rrModel === 'function' && await rrModel(models)) || models[0];
   $('#page').innerHTML = `<div class="page-head"><button class="btn ghost" id="sd-back">${L('رجوع للتصميم', 'Back to Design')}</button><h1>${L('التصميم على STAAD', 'STAAD design')} <span class="ltr">${esc(job.project_no)}</span></h1><div class="grow"></div><span class="muted" id="sd-save" role="status"></span></div>
     <div class="muted">${esc(pname(job.project_no))} · <span class="ltr">Phase ${esc(job.phase || 1)} · Rev${esc(String(job.rev ?? 0).padStart(2, '0'))}</span> · ${esc(job.assignee_name || '')}</div>
     ${ed ? '' : `<div class="msg wait">${L('للعرض بس. التعديل للمهندس المستلم الشغلانة وهي شغالة.', 'View only. The assigned engineer can edit while the job is in progress.')}</div>`}

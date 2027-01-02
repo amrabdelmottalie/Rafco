@@ -188,7 +188,7 @@ async function rfFindJob(ctx) {
 // the same values were designed already and the result is on the screen: ask before a new run that takes the office PC again
 document.addEventListener('click', async e => {
   const b = e.target.closest?.('#rf-go'), root = b?.closest('.rf'); if (!b || b.disabled || b._again || b._agreed || !root) return;
-  const F = root._rfDone || root.parentElement?._rfDone, form = $('#rf-form', root), out = $('#rf-out', root); if (!F || !form || !out?.innerHTML || RF_CTX?.design) return;
+  const F = root._rfDone || root.parentElement?._rfDone, form = $('#rf-form', root), out = $('#rf-out', root); if (!F || !form || !out?.innerHTML) return;
   const now = rfFields(form), eq = (x, y) => String(x ?? '').trim() === String(y ?? '').trim() || (String(x ?? '').trim() !== '' && String(y ?? '').trim() !== '' && Number(x) === Number(y));
   if (!Object.keys(now).every(k => F[k] == null || eq(F[k], now[k]))) return;
   e.stopImmediatePropagation(); e.preventDefault();
