@@ -166,3 +166,32 @@ async function rfWaitMsg(d) {
     box.insertAdjacentHTML('beforeend', `<div class="muted" id="rf-offnote" style="font-size:12px;margin-top:6px">${L('ومحرك المكتب كمان مش متصل دلوقتي (جهاز المكتب مقفول أو المحرك واقف) — أول ما يشتغل اضغط "حاول تاني" والتصميم هيتبعت له.', 'The office engine is offline too (office PC off or engine stopped) — once it is back press "Retry" and the design is sent to it.')}</div>`);
   }
 }; }
+
+// ======================================================================
+//  A design sent to the office PC is found again from its own row. Its number used to live only in the unsaved estimate:
+//  the page closed before "Save" and the building forgot a design that had finished. Shown only, nothing is written here.
+// ======================================================================
+{ const base = rfResult; rfResult = function (root, ctx, j) { root._rfDone = j.fields || null; return base(root, ctx, j); }; }
+async function rfFindJob(ctx) {
+  const e = ctx.est(); if (ctx.design || !e?.id || !ctx.r?.pcode) return;
+  const { data, error } = await S.sb.from('rf_jobs').select('id,fields,created_at').eq('est_id', String(e.id)).eq('pcode', ctx.r.pcode).in('status', ['queued', 'running', 'done']).order('id', { ascending: false }).limit(1);
+  const row = !error && (data || [])[0]; if (!row || ctx.est() !== e) return;
+  const R = e.inputs?._rframe || {}, id = 'off:' + row.id; if (R.job === id || (R.job && R.at && new Date(R.at) >= new Date(row.created_at))) return;
+  const { rates: _r, ...fields } = row.fields || {}, { summary: _s, ...keep } = R;
+  e.inputs = { ...(e.inputs || {}), _rframe: { ...keep, fields: R.fields || fields, job: id, at: row.created_at } };
+}
+{ const base = rfTab; rfTab = async function (el, ctx) {
+    await rfFindJob(ctx).catch(e => console.warn(e)); await base(el, ctx);
+    const job = ctx.est()?.inputs?._rframe?.job, out = $('#rf-out', el);   // no engine and no office PC at this moment: a finished design still shows
+    if (!ctx.design && out && !out.innerHTML && /^off:/.test(job || '') && !$('#rf-form', el)?.innerHTML) { try { const j = await rfGet('/jobs/' + job); if (j.status === 'done' && document.body.contains(out)) rfResult(el, ctx, j); } catch (e) { /* as before */ } }
+  }; }
+// the same values were designed already and the result is on the screen: ask before a new run that takes the office PC again
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('#rf-go'), root = b?.closest('.rf'); if (!b || b.disabled || b._again || b._agreed || !root) return;
+  const F = root._rfDone || root.parentElement?._rfDone, form = $('#rf-form', root), out = $('#rf-out', root); if (!F || !form || !out?.innerHTML || RF_CTX?.design) return;
+  const now = rfFields(form), eq = (x, y) => String(x ?? '').trim() === String(y ?? '').trim() || (String(x ?? '').trim() !== '' && String(y ?? '').trim() !== '' && Number(x) === Number(y));
+  if (!Object.keys(now).every(k => F[k] == null || eq(F[k], now[k]))) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (!(await confirmBox(L('التصميم ده موجود ومحفوظ بنفس القيم، ونتيجته تحت. تعيده من الأول؟', 'This design exists already with the same values, and its result is below. Design it again?')))) return;
+  b._again = true; try { b.click(); } finally { b._again = false; }
+}, true);

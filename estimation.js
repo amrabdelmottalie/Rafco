@@ -156,6 +156,25 @@ function cspecRF(get, C) {   // → RAFCO-Frame fields (engine 0.9.6 names)
   for (const [k] of CSPEC_F) if (String((C || {})[k] ?? '').trim()) out[k] = String(C[k]).trim();
   return out;
 }
+// the roof, walls and block wall of the sheet as RAFCO-Frame writes them; only what the sheet really says
+const BLD_SHELL = ['B11', 'B16', 'B17', 'B74'];
+function bldShell(get, blockSaid) {
+  const t = a => String(get(a) ?? '').trim(), one = v => { const o = { roof: v }; rfAiClad(o); return o.roof; }, out = {};
+  if (t('B16')) out.roof = one(t('B16'));
+  const w = [t('B17'), t('B74')].filter(Boolean); if (w.length) out.wall = one(w.find(accOn) || 'none');
+  const h = Number(get('B11')) || 0, e = Number(get('B10')) || 0;
+  if (h > 0) { out.block = 'Yes'; out.block_h = String(e > 0 ? Math.min(h, e) : h); } else if (blockSaid) out.block = 'No';
+  return out;
+}
+// a result on the screen that was designed with other values than the ones written now
+const RF_CMP = [['span', 'العرض', 'Width'], ['length', 'الطول', 'Length'], ['eave', 'الارتفاع', 'Eave height'], ['roof', 'السقف', 'Roof'], ['wall', 'الحوائط', 'Walls'], ['block', 'حائط البلوك', 'Block wall'], ['block_h', 'ارتفاع البلوك', 'Block wall height']];
+function rfDiff(el, form) {
+  const old = $('#rf-diff', el); if (old) old.outerHTML = '';
+  const F = ($('.rf', el) || el)._rfDone || el._rfDone, out = $('#rf-out', el); if (!F || !out?.innerHTML) return;
+  const now = Object.fromEntries($$('[data-rf]', form).map(i => [i.dataset.rf, i.value.trim()])), yes = f => /^y/i.test(f.block || ''), eq = (a, b) => a === b || (a !== '' && b !== '' && Number(a) === Number(b));
+  const d = RF_CMP.filter(([k]) => F[k] != null && now[k] != null && !(k === 'block_h' && !(yes(F) && yes(now))) && !eq(String(F[k]).trim(), now[k]));
+  if (d.length) out.insertAdjacentHTML('beforebegin', `<div class="msg err" id="rf-diff">⚠ <b>${L('التصميم ده اتعمل بقيم غير المكتوبة دلوقتي. صمّم تاني قبل ما تسعّر بيه.', 'This design was made with other values than the ones written now. Design again before pricing with it.')}</b><ul>${d.map(([k, ar, en]) => `<li>${L(ar, en)}: ${L('في التصميم', 'in the design')} <bdi>${esc(F[k])}</bdi>، ${L('ودلوقتي', 'now')} <bdi>${esc(now[k])}</bdi></li>`).join('')}</ul></div>`);
+}
 // Cladding accessories from the building's dimensions. Lengths in m. Only flashing and gutter have a cell in the sheet (C80, F79);
 // screws and sealant are in the sheet's consumables per m², so they are quantities for buying only.
 const ACC_RATE = { lap: 5, sr: 3, sw: 3, fl: 4, tube: 10 };
@@ -450,14 +469,20 @@ async function renderEstimation(B, r, blds) {
       set('span', g('B8')); set('length', g('B9')); set('eave', g('B10'));
       const nb = g('B12'), bi = rfIn('bays'); if (bi && nb) { const cur0 = rfGeoCells({ bays: bi.value, length: rfIn('length')?.value }).find(x => x[0] === 'B12'); if (!cur0 || cur0[1] !== nb) set('bays', nb); }
       const si = rfIn('slope'), r1 = g('F68'), r2 = g('H68'); if (si && r1 && r2) { const now = rfGeoCells({ slope: si.value }); const same = now.length && now[0][1] === r1 && now[1][1] === r2;
-        if (!same) set('slope', /:/.test(si.value) || !si.value.trim() ? `${r1}:${r2}` : Math.round(r1 / r2 * 10000) / 10000); } };
+        if (!same) set('slope', /:/.test(si.value) || !si.value.trim() ? `${r1}:${r2}` : Math.round(r1 / r2 * 10000) / 10000); }
+      // the cladding and the block wall too: they used to stay at the engine's own defaults (75 mm panels, no block wall)
+      const S0 = bldShell(a => eng.get('SUMMARY', a), (cur.inputs || {})['SUMMARY!B11'] != null);
+      for (const k of ['block', 'block_h', 'roof', 'wall']) { const i = rfIn(k); if (!i || S0[k] == null) continue;
+        if (i.tagName === 'SELECT' && ![...i.options].some(o => o.value === S0[k])) i.insertAdjacentHTML('beforeend', `<option value="${esc(S0[k])}">${esc(S0[k])}</option>`);
+        set(k, S0[k]); i.disabled = true; i.title = L('من بيانات المبنى فوق', 'From the building data above'); }
+      rfDiff(el, form); };
     toRF();
     const fromRF = () => { const f = {}; BLD_GEO.forEach(k => { const i = rfIn(k); if (i) f[k] = i.value.trim(); });
       let n = 0; for (const [a, v] of rfGeoCells(f)) if (String(eng.get('SUMMARY', a) ?? '') !== String(v)) { setC(a, v); n++; }
       if (n) { refreshVals(); markDirty(); } };
     BLD_GEO.forEach(k => rfIn(k)?.addEventListener('change', fromRF));
     if (!['B8', 'B9', 'B10'].every(a => Number(eng.get('SUMMARY', a)) > 0)) fromRF();   // an older estimate: the dimensions were only in the design
-    $$('[data-a]', $('.panels', B)).forEach(i => { if (BLD_CELL.includes(i.dataset.a)) i.addEventListener('change', () => setTimeout(toRF, 0)); });
+    $$('[data-a]', $('.panels', B)).forEach(i => { if (BLD_CELL.includes(i.dataset.a) || BLD_SHELL.includes(i.dataset.a)) i.addEventListener('change', () => setTimeout(toRF, 0)); });
   }
   // the extra cladding specification (quotation + design), stored with the estimate in inputs._cspec
   function cspecUI() {
