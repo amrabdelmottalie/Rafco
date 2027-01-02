@@ -394,7 +394,7 @@ function rf75Apply(root, ctx, vals) {
     // files: client copy / internal tags, open IFC / DXF in the ERP viewers
     const files = (res.files || []).filter(f => f.kind !== 'results').concat((res.files || []).filter(f => f.kind === 'results'));
     $$('[data-rfd]', out).forEach(a => { const f = files[+a.dataset.rfd]; if (!f) return; const td = a.closest('td');
-      const tag = RF75_CLIENT.has(f.kind) ? `<span class="pill in">${L('للعميل', 'Client')}</span>` : /^(shop_drawings|erection_drawings|nc|shop_lists)$/.test(f.kind) ? `<span class="pill">${L('تصنيع — داخلي', 'Fabrication — internal')}</span>` : '';
+      const tag = RF75_CLIENT.has(f.kind) ? `<span class="pill in">${L('للعميل', 'Client')}</span>` : /^(shop_drawings|erection_drawings|nc|shop_lists)$/.test(f.kind) ? `<span class="pill">${L('تصنيع — داخلي', 'Fabrication — internal')}</span>` : f.kind === 'tekla_data' ? `<span class="pill ret">${L('داخلي للتيكلا، مش للعميل', 'Internal for Tekla, not for the client')}</span>` : '';
       if (tag) a.closest('tr').children[a.closest('tr').children.length - 2]?.insertAdjacentHTML('beforeend', ' ' + tag);
       if (/\.(ifc|dxf)$/i.test(f.name) && typeof ifcView === 'function') { td.insertAdjacentHTML('beforeend', ` · <a class="link" data-rf75v>${/\.ifc$/i.test(f.name) ? '🧊' : '👁'} ${L('افتح', 'Open')}</a>`); $('[data-rf75v]', td).onclick = () => rf75Open(j.id, f, ctx.r?.pcode || ''); } });
     if (ctx.ed) { const R2 = ctx.est().inputs?._rframe; if (R2) { if (res.pricing) R2.pricing = { total_excl_vat: res.pricing.total_excl_vat, price_per_m2: res.pricing.price_per_m2, steel_t: res.pricing.steel_t, at: new Date().toISOString() }; if (ed) R2.edited = !!ed.edited; } }

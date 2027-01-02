@@ -404,7 +404,7 @@ function gradeNorm(m) { const s = String(m || '').toUpperCase().replace(/\s+/g, 
 // ======================================================================
 const QCF_CLIENT = /drawings?_client|calcnote_client|client[ _-]?copy|نسخة العميل|without[ _-]?sections|no[ _-]?sections|بدون[ _-]?قطاعات/i;
 async function qcfDoc(r) { const { data } = await S.sb.from('quote_docs').select('id,rev,data').eq('rfq_id', r.id).not('released_at', 'is', null).order('rev', { ascending: false }).limit(1).maybeSingle(); return data; }
-async function qcfAll(r) { return (await listFiles(r.pcode).catch(() => [])).filter(f => ['estimation', 'quotation'].includes(f.folder) && !/^RAFCO_Quotation_/i.test(f.name) && !/^desktop\.ini$/i.test(f.name)); }
+async function qcfAll(r) { return (await listFiles(r.pcode).catch(() => [])).filter(f => !isTeklaData(f) && ['estimation', 'quotation'].includes(f.folder) && !/^RAFCO_Quotation_/i.test(f.name) && !/^desktop\.ini$/i.test(f.name)); }
 const qcfCanEdit = () => isCEO() || estRole() === 'engineering';
 async function qcfPick(r, o = {}) {
   const d = await qcfDoc(r); if (!d) return toast(L('مفيش كوتيشن متصدرة', 'No released quotation'), true);

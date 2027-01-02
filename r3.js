@@ -233,7 +233,7 @@ fabProject = async function (pno, el, kind = 'assembly') {
 // detailing / design files of a project, by phase and revision (note 9)
 async function projectFiles(el, pno, stages = ['detailing', 'design']) {
   const jobs = await fetchAll(() => S.sb.from('eng_jobs').select('id,stage,phase,rev,status,client_code').eq('project_no', pno).in('stage', stages)).catch(() => []);
-  const fs = jobs.length ? await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', pno).in('job_id', jobs.map(j => j.id)).order('id')).catch(() => []) : [];
+  const fs = jobs.length ? (await fetchAll(() => S.sb.from('project_files').select('*').eq('pcode', pno).in('job_id', jobs.map(j => j.id)).order('id')).catch(() => [])).filter(f => !isTeklaData(f)) : [];
   if (!fs.length) { el.innerHTML = `<div class="empty">${L('لسه مفيش ملفات مرفوعة', 'No files yet')}</div>`; return; }
   const groups = []; for (const st of stages) { const js = jobs.filter(j => j.stage === st).sort((a, b) => (a.phase || 1) - (b.phase || 1) || b.rev - a.rev);
     for (const j of js) { const f = fs.filter(x => x.job_id === j.id); if (!f.length) continue; const latest = !js.some(o => (o.phase || 1) === (j.phase || 1) && o.rev > j.rev && fs.some(x => x.job_id === o.id)); groups.push({ j, f, latest }); } }
