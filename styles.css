@@ -1028,3 +1028,20 @@ li:not(.tk-q) > .tk-pics img { height: 80px; min-width: 0; }
 .ai-info td { vertical-align: top; white-space: normal; }
 button.pill.ai-set { border: 0; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 34px; text-align: start; }
 .ai-by, .ai-hint { font-size: 12px; margin-top: 4px; }
+
+/* ---------- estimation in five steps (price_steps.js) ---------- */
+#ps { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.ps-bar { display: flex; gap: 6px; }
+.ps-st { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--muted); font-weight: 600; cursor: pointer; }
+.ps-st i { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; background: var(--line); color: var(--text); }
+.ps-st.ok { background: var(--in); color: var(--green); } .ps-st.ok i { background: var(--green); color: #fff; }
+.ps-st.warn { background: var(--ret); color: var(--amber); } .ps-st.warn i { background: var(--amber); color: #fff; }
+.ps-st.on { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); color: var(--navy); }
+.ps-now { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 12px 2px; }
+.ps-say { flex: 1 1 260px; font-size: 14.5px; } .ps-act { display: flex; gap: 8px; flex-wrap: wrap; }
+.ps-tb { width: 100%; border-collapse: collapse; } .ps-tb th { font-size: 12px; color: var(--muted); font-weight: 600; text-align: start; padding: 4px 8px; }
+.ps-tb td { border-top: 1px solid var(--line); padding: 7px 8px; } .ps-tb tbody tr { cursor: pointer; } .ps-tb tbody tr.on { background: var(--bg); }
+.ps-t { color: var(--muted); } .ps-t.ok { color: var(--green); } .ps-t.warn { color: var(--amber); font-weight: 600; } .ps-t.run { color: var(--navy2); font-weight: 600; }
+.ps-cost { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; font-size: 12.5px; color: var(--muted); } .ps-cost.over { color: var(--red); }
+@media (max-width: 700px) { .ps-st { flex-direction: column; gap: 3px; padding: 6px 2px; font-size: 11px; } .ps-act .btn { flex: 1 1 auto; min-height: 38px; } }
+.ps-b h3 { margin: 10px 0; } .ps-b h4 { margin: 16px 0 6px; color: var(--navy); } .ps-f { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 8px; } .ps-pick { display: flex; gap: 6px; flex-wrap: wrap; }
